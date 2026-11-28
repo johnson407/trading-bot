@@ -79,23 +79,11 @@ The server listens on `ENGINE_LISTEN_ADDR` (default `:8080`). The Compose
 healthcheck runs `/engine healthcheck`, which performs an in-container
 `GET /healthz`; it never contacts an exchange.
 
-### Paper-fill and strategy ports (phase 4.2–4.8)
+### Decimal and strategy ports (phase 4.2–4.8)
 
 `internal/decimal` implements PHP `Decimal` scale-16 bcmath semantics: add/sub
 and multiply truncate at 16 places, divide truncates at 17 then rounds half-up
 to 16, comparisons truncate at 16, and values reject floats.
-
-### Paper fills (phase 4.4)
-
-`internal/paperfill` ports `PaperExchangeClient::qualifyingFills`: open and
-partially filled limit orders fill when the tick's observed last price crosses
-their limit (buy at or below, sell at or above). Fills are ordered
-closest-to-market first, ties break on the lower price, quantities are the
-remaining amount, and the fee is `price * quantity * fee_rate`. It is a pure
-library and only sees the price observed by a tick, so an intra-tick print that
-crosses and returns before the next tick does not fill an order. The package is
-proven against the committed `paper_fills.json` fixture, including the
-cross-and-recross-between-ticks scenario. Nothing places or persists orders yet.
 
 ### Strategies
 
@@ -133,7 +121,7 @@ and sell-inventory limits, per-bot and account-wide daily loss, protective
 exits, and the consecutive-failure threshold. The exchange factory enforces
 `TRADING_EXCHANGES` at start and placement.
 
-`internal/risk` now contains only the pure protective-exit rule evaluator:
+`internal/execution` now contains the pure protective-exit rule evaluator:
 stop-loss, take-profit, and range exits with stop-loss → take-profit → range
 precedence. It pauses and cancels but never market-flattens, and a second
 evaluation of a paused bot is a no-op. It is proven against the `exit_guard`
@@ -284,9 +272,9 @@ engine/
   internal/plan/              internal setup-plan evaluator and HTTP handler
   internal/exchange/          gated live clients (Binance, MAX), rules, redaction
   internal/decimal/           PHP Decimal scale-16 bcmath-compatible arithmetic
-  internal/paperfill/         qualifyingFills paper-fill selection
+  internal/execution/         order admission, matching, grid reconcile, portfolio accounting
   internal/strategy/          pure simple/dynamic/martingale/trailing strategies
-  internal/risk/              pure protective-exit rules
+  internal/execution/          order admission, matching, grid reconcile, exit rules
   internal/credentials/       AES-256-CBC Crypt::encryptString-compatible decryption
   internal/backtest/          deterministic replay, sweep plans, Postgres runner, stale failer
   internal/goldenfixture/     locates tests/golden/engine for parity tests

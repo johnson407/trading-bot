@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/johnson407/trading-bot/engine/internal/decimal"
+	"github.com/johnson407/trading-bot/engine/internal/execution"
 	"github.com/johnson407/trading-bot/engine/internal/strategy"
 )
 
@@ -129,29 +130,36 @@ func (b *SimulatedOrderBook) QualifyingOrders(close decimal.Decimal, candleIndex
 	return qualifying
 }
 
-// Fill fills the order's remaining quantity and returns the fill. The fill
-// price is the better of the order's limit and the candle close, so a market
-// that gaps through a limit does not fill at a stale price.
+// Fill fills the order's remaining quantity using the shared matcher. The
+// fill price is the better of the order's limit and the candle close, so a
+// market that gaps through a limit does not fill at a stale price.
 func (b *SimulatedOrderBook) Fill(order *SimulatedOrder, filledAt time.Time, market, feeRate decimal.Decimal) Fill {
-	quantity := order.Remaining()
-	fillPrice := order.Price
-	if order.Side == strategy.SideBuy && market.LessThan(fillPrice) {
-		fillPrice = market
-	}
-	if order.Side == strategy.SideSell && market.GreaterThan(fillPrice) {
-		fillPrice = market
+	matched := execution.Match(
+		[]execution.Order{{
+			ClientOrderID:  order.ClientOrderID,
+			Side:           execution.Side(order.Side),
+			Price:          order.Price,
+			Quantity:       order.Quantity,
+			FilledQuantity: order.FilledQuantity,
+			LevelSequence:  order.GridLevelSequence,
+		}},
+		execution.PricePath{Last: market},
+		feeRate,
+	)
+	if len(matched) == 0 {
+		return Fill{}
 	}
 
-	fee := fillPrice.Mul(quantity).Mul(feeRate)
+	fill := matched[0]
 	order.FilledQuantity = order.Quantity
 	order.Status = OrderFilled
 
-	fill := Fill{
+	result := Fill{
 		Sequence:          b.nextFillSequence,
-		Side:              order.Side,
-		Price:             fillPrice,
-		Quantity:          quantity,
-		Fee:               fee,
+		Side:              strategy.Side(fill.Side),
+		Price:             fill.Price,
+		Quantity:          fill.Quantity,
+		Fee:               fill.Fee,
 		FeeCurrency:       b.quoteCurrency,
 		FilledAt:          filledAt,
 		ClientOrderID:     order.ClientOrderID,
@@ -159,7 +167,7 @@ func (b *SimulatedOrderBook) Fill(order *SimulatedOrder, filledAt time.Time, mar
 	}
 	b.nextFillSequence++
 
-	return fill
+	return result
 }
 
 // Cancel cancels an open order by client order id.

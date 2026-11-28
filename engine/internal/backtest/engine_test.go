@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/johnson407/trading-bot/engine/internal/decimal"
-	"github.com/johnson407/trading-bot/engine/internal/risk"
+	"github.com/johnson407/trading-bot/engine/internal/execution"
 	"github.com/johnson407/trading-bot/engine/internal/strategy"
 )
 
@@ -65,7 +65,7 @@ func TestDynamicFirstCandlePlacesLadder(t *testing.T) {
 			MaxOpenOrders:       20,
 			DailyLossLimit:      mustDecimal(t, "100"),
 		},
-		ExitRules: risk.NewExitRules(nil, nil, nil, nil),
+		ExitRules: execution.NewExitRules(nil, nil, nil, nil),
 	}, candles, nil)
 	if err != nil {
 		t.Fatalf("run replay: %v", err)
@@ -156,7 +156,7 @@ func TestDynamicReplacementReplenishesSharedPricesInReplay(t *testing.T) {
 			MaxOpenOrders:       20,
 			DailyLossLimit:      mustDecimal(t, "100"),
 		},
-		ExitRules: risk.NewExitRules(nil, nil, nil, nil),
+		ExitRules: execution.NewExitRules(nil, nil, nil, nil),
 	}, candles, nil)
 	if err != nil {
 		t.Fatalf("run replay: %v", err)

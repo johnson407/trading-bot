@@ -600,3 +600,42 @@ func TestLiveStartRefusedWhenGateClosed(t *testing.T) {
 		t.Errorf("placed = %d, want no placement while the gate is closed", len(fake.placed))
 	}
 }
+
+func TestLiveAdmissionReservesFeeOnRestingBuy(t *testing.T) {
+	pool := liveTestPool(t)
+	ctx := context.Background()
+	userID, botID := seedLiveBot(t, pool, "1")
+	fake := newFakeLive()
+	trading := liveRuntime(pool, fake, true)
+
+	// A 90.00 buy with a 0.1% fee needs 90.09 of quote. At 90.08 the kernel
+	// must reject it; the old live check also did, but this pins the shared
+	// fee-inclusive rule that replay and paper now use too.
+	if _, err := pool.Exec(ctx,
+		`UPDATE bots SET quote_inventory = '90.08', fee_rate = '0.001' WHERE id = $1`, botID,
+	); err != nil {
+		t.Fatalf("set tight quote: %v", err)
+	}
+	startBot(t, ctx, trading, userID, botID)
+	if err := trading.TickBot(ctx, botID); err != nil {
+		t.Fatalf("tick: %v", err)
+	}
+	if len(fake.placed) != 0 {
+		t.Fatalf("placed = %d, want none when the fee does not fit", len(fake.placed))
+	}
+
+	if _, err := pool.Exec(ctx,
+		`UPDATE bots SET quote_inventory = '90.09' WHERE id = $1`, botID,
+	); err != nil {
+		t.Fatalf("raise quote: %v", err)
+	}
+	if err := trading.TickBot(ctx, botID); err != nil {
+		t.Fatalf("funded tick: %v", err)
+	}
+	if len(fake.placed) != 1 {
+		t.Fatalf("placed = %d, want one funded buy", len(fake.placed))
+	}
+	if fake.placed[0].Side != exchange.SideBuy || fake.placed[0].Price.String() != "90" {
+		t.Errorf("placed %s at %s, want a buy at 90", fake.placed[0].Side, fake.placed[0].Price.String())
+	}
+}

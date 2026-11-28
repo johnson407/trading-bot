@@ -396,10 +396,47 @@ See [`../tests/golden/README.md`](../tests/golden/README.md) for the fixture
 layout, coverage mapping, determinism rules (fixed clock, fixed paper fee,
 `Decimal` scale 16), and the exact regeneration command.
 
-`internal/paperfill` is a pure library proven against `paper_fills.json`. The
+`internal/execution` owns order admission, matching, grid reconciliation, and
+portfolio accounting; `paper_fills.json` remains the matching fixture. The
 runtime's due-check is the SQL scheduler in `internal/runtime`, and grid levels
 are persisted directly by the runtime. `internal/decimal` matches PHP bcmath at scale 16 (truncating multiply/add,
 17-digit divide rounded half-up to 16) and rejects floats.
+
+## Shared execution semantics
+
+Paper ticks and deterministic replay call the same `internal/execution` kernel,
+so an order decision, fill, grid change, or inventory movement has one meaning
+in both modes. Live execution consumes venue-confirmed fills but uses the same
+admission, grid reconciliation, and portfolio accounting rules.
+
+- **Admission.** A candidate order is accepted only when it is positive; a buy
+  reserves its own notional and fee plus the notional and fee of every resting
+  buy against free quote; projected position notional
+  (`abs(base) * price + resting buy notional`) stays within the configured
+  maximum; and the open-order count stays within the configured cap. Rejections
+  use stable `risk.*` reasons. Capital reservation includes fees, so an order at
+  the exact notional boundary may be rejected where the old fee-exclusive rule
+  accepted it.
+- **Risk.** Protective exits are evaluated before daily loss. A breach pauses
+  the bot; a daily-loss or exit breach also cancels open orders. Risk checks
+  never reject an individual order. Live and paper persist the pause and a risk
+  event; replay ends in `risk_pause` or the existing terminal protective-exit
+  outcome and writes no bot, risk, or activity records.
+- **Fill matching.** A buy crosses when the observed price is at or below its
+  limit; a sell crosses when the observed price is at or above its limit. A
+  crossed order fills its full remaining quantity at the better of the limit and
+  the observed price, and the fee is `price * quantity * fee_rate`.
+- **Grid reconciliation.** An exact ladder match makes no change. Any other
+  ladder cancels every open order from the previous grid and places the full
+  desired ladder, including prices shared by both ladders.
+- **Portfolio accounting.** Buys update weighted average entry; sells realize
+  profit or loss against that average; quote-denominated fees reduce quote
+  inventory, realized profit or loss, and increase fees paid. Paper and replay
+  start flat with the allocated quote capital; live starts from the bot's loaded
+  inventory.
+
+The live-enabled gate, credential check, balance check, confirmation string,
+kill switch, and auto-resume rules stay outside the kernel.
 
 ## Risk gates and credential decryption
 
@@ -412,7 +449,7 @@ and the consecutive-failure threshold; the exchange factory enforces
 account → default per column, and the tick fails closed when account realized
 P&L or a day-start baseline cannot be read.
 
-`internal/risk` now contains only the pure protective-exit rule evaluator
+`internal/execution` contains the pure protective-exit rule evaluator
 (`ExitRules`) used by both the tick path and replay: stop-loss, take-profit, and
 range exits in that precedence, pause/cancel only, no market flatten, and no
 automatic resume. It is proven against the `exit_guard` cases in

@@ -1,0 +1,179 @@
+{
+  "admission": [
+    {
+      "label": "inside every limit",
+      "candidate": {"side": "buy", "price": "100", "quantity": "1"},
+      "state": {"free_quote": "1000", "base_inventory": "0", "open_buy_notional": "0", "open_buy_fee": "0", "open_order_count": 0},
+      "limits": {"fee_rate": "0.001", "max_position_notional": "1000", "max_open_orders": 20},
+      "expect": {"allowed": true, "reason": ""}
+    },
+    {
+      "label": "buy exceeds available capital",
+      "candidate": {"side": "buy", "price": "100", "quantity": "1"},
+      "state": {"free_quote": "100", "base_inventory": "0", "open_buy_notional": "0", "open_buy_fee": "0", "open_order_count": 0},
+      "limits": {"fee_rate": "0.001", "max_position_notional": "1000", "max_open_orders": 20},
+      "expect": {"allowed": false, "reason": "risk.insufficient_capital"}
+    },
+    {
+      "label": "resting buy fees are reserved",
+      "candidate": {"side": "buy", "price": "100", "quantity": "1"},
+      "state": {"free_quote": "200", "base_inventory": "0", "open_buy_notional": "100", "open_buy_fee": "0.1", "open_order_count": 1},
+      "limits": {"fee_rate": "0.001", "max_position_notional": "1000", "max_open_orders": 20},
+      "expect": {"allowed": false, "reason": "risk.insufficient_capital"}
+    },
+    {
+      "label": "position notional exceeded",
+      "candidate": {"side": "buy", "price": "100", "quantity": "1"},
+      "state": {"free_quote": "1000", "base_inventory": "9.5", "open_buy_notional": "0", "open_buy_fee": "0", "open_order_count": 0},
+      "limits": {"fee_rate": "0.001", "max_position_notional": "1000", "max_open_orders": 20},
+      "expect": {"allowed": false, "reason": "risk.position_limit"}
+    },
+    {
+      "label": "open-order cap reached",
+      "candidate": {"side": "buy", "price": "100", "quantity": "1"},
+      "state": {"free_quote": "1000", "base_inventory": "0", "open_buy_notional": "0", "open_buy_fee": "0", "open_order_count": 20},
+      "limits": {"fee_rate": "0.001", "max_position_notional": "1000", "max_open_orders": 20},
+      "expect": {"allowed": false, "reason": "risk.open_order_limit"}
+    }
+  ],
+  "risk": [
+    {
+      "label": "daily loss pauses rather than rejects",
+      "state": {"realized_pnl": "-100", "day_start_realized": "0", "mark_price": "100", "average_entry": "100", "base_inventory": "1"},
+      "limits": {"daily_loss_limit": "100"},
+      "expect": {"action": "pause_and_cancel", "reason": "risk.daily_loss"}
+    },
+    {
+      "label": "baseline reset clears the loss",
+      "state": {"realized_pnl": "-50", "day_start_realized": "-50", "mark_price": "100", "average_entry": "100", "base_inventory": "1"},
+      "limits": {"daily_loss_limit": "100"},
+      "expect": {"action": "none", "reason": ""}
+    },
+    {
+      "label": "protective exit triggers",
+      "state": {"realized_pnl": "0", "day_start_realized": "0", "mark_price": "90", "average_entry": "100", "base_inventory": "1"},
+      "limits": {"daily_loss_limit": "100", "stop_loss_percent": "5"},
+      "expect": {"action": "pause_and_cancel", "reason": "risk.stop_loss_triggered"}
+    },
+    {
+      "label": "account loss supplied by the caller",
+      "state": {"realized_pnl": "0", "day_start_realized": "0", "mark_price": "100", "average_entry": "100", "base_inventory": "1", "daily_loss": "150"},
+      "limits": {"daily_loss_limit": "100"},
+      "expect": {"action": "pause_and_cancel", "reason": "risk.daily_loss"}
+    }
+  ],
+  "fill": [
+    {
+      "label": "buy limit crossed",
+      "orders": [{"client_order_id": "b1", "side": "buy", "price": "100", "quantity": "1"}],
+      "last": "95",
+      "fee_rate": "0.001",
+      "expect": {"fills": [{"client_order_id": "b1", "price": "95", "quantity": "1", "fee": "0.095", "quote_fee": "0.095"}]}
+    },
+    {
+      "label": "sell limit crossed",
+      "orders": [{"client_order_id": "s1", "side": "sell", "price": "110", "quantity": "1"}],
+      "last": "115",
+      "fee_rate": "0.001",
+      "expect": {"fills": [{"client_order_id": "s1", "price": "115", "quantity": "1", "fee": "0.115", "quote_fee": "0.115"}]}
+    },
+    {
+      "label": "gap through a buy",
+      "orders": [{"client_order_id": "b1", "side": "buy", "price": "100", "quantity": "1"}],
+      "last": "80",
+      "fee_rate": "0.001",
+      "expect": {"fills": [{"client_order_id": "b1", "price": "80", "quantity": "1", "fee": "0.08", "quote_fee": "0.08"}]}
+    },
+    {
+      "label": "no cross",
+      "orders": [
+        {"client_order_id": "b1", "side": "buy", "price": "100", "quantity": "1"},
+        {"client_order_id": "s1", "side": "sell", "price": "110", "quantity": "1"}
+      ],
+      "last": "105",
+      "fee_rate": "0.001",
+      "expect": {"fills": []}
+    },
+    {
+      "label": "fee applied identically",
+      "orders": [{"client_order_id": "b1", "side": "buy", "price": "100", "quantity": "1"}],
+      "last": "95",
+      "fee_rate": "0.001",
+      "expect": {"fills": [{"client_order_id": "b1", "price": "95", "quantity": "1", "fee": "0.095", "quote_fee": "0.095"}]}
+    }
+  ],
+  "grid": [
+    {
+      "label": "matching ladder",
+      "current": {
+        "levels": [{"sequence": 0, "price": "90", "side": "buy"}, {"sequence": 1, "price": "110", "side": "sell"}],
+        "open_orders": [{"client_order_id": "b1", "side": "buy", "price": "90", "quantity": "1", "level_sequence": 0}]
+      },
+      "desired": [{"sequence": 0, "price": "90", "side": "buy"}, {"sequence": 1, "price": "110", "side": "sell"}],
+      "expect": {"replaced": false, "placements": [], "cancellations": []}
+    },
+    {
+      "label": "changed ladder",
+      "current": {
+        "levels": [{"sequence": 0, "price": "90", "side": "buy"}, {"sequence": 1, "price": "110", "side": "sell"}],
+        "open_orders": [{"client_order_id": "b1", "side": "buy", "price": "90", "quantity": "1", "level_sequence": 0}]
+      },
+      "desired": [{"sequence": 0, "price": "80", "side": "buy"}, {"sequence": 1, "price": "120", "side": "sell"}],
+      "expect": {"replaced": true, "placements": [{"sequence": 0, "price": "80", "side": "buy"}, {"sequence": 1, "price": "120", "side": "sell"}], "cancellations": [{"client_order_id": "b1", "side": "buy", "price": "90", "quantity": "1", "level_sequence": 0}]}
+    },
+    {
+      "label": "shared level after replacement",
+      "current": {
+        "levels": [{"sequence": 0, "price": "90", "side": "buy"}],
+        "open_orders": [{"client_order_id": "b1", "side": "buy", "price": "90", "quantity": "1", "level_sequence": 0}]
+      },
+      "desired": [{"sequence": 0, "price": "90", "side": "buy"}, {"sequence": 1, "price": "110", "side": "sell"}],
+      "expect": {"replaced": true, "placements": [{"sequence": 0, "price": "90", "side": "buy"}, {"sequence": 1, "price": "110", "side": "sell"}], "cancellations": [{"client_order_id": "b1", "side": "buy", "price": "90", "quantity": "1", "level_sequence": 0}]}
+    }
+  ],
+  "accounting": [
+    {
+      "label": "buy then sell",
+      "capital": "1000",
+      "fills": [
+        {"side": "buy", "price": "100", "quantity": "1", "fee": "0.1", "quote_fee": "0.1"},
+        {"side": "sell", "price": "110", "quantity": "1", "fee": "0.11", "quote_fee": "0.11"}
+      ],
+      "expect": {"base": "0", "quote": "1009.79", "average_entry": "0", "realized_pnl": "9.79", "fees": "0.21"}
+    },
+    {
+      "label": "paper and replay start flat",
+      "capital": "1000",
+      "fills": [],
+      "expect": {"base": "0", "quote": "1000", "average_entry": "0", "realized_pnl": "0", "fees": "0"}
+    },
+    {
+      "label": "fees reduce profit",
+      "capital": "1000",
+      "fills": [
+        {"side": "buy", "price": "100", "quantity": "1", "fee": "0", "quote_fee": "0"},
+        {"side": "sell", "price": "110", "quantity": "1", "fee": "0", "quote_fee": "0"}
+      ],
+      "expect": {"base": "0", "quote": "1010", "average_entry": "0", "realized_pnl": "10", "fees": "0"}
+    }
+  ],
+  "live_venue": [
+    {
+      "label": "fake venue admission, replacement, and fill",
+      "candidate": {"side": "buy", "price": "100", "quantity": "1"},
+      "state": {"free_quote": "1000", "base_inventory": "0", "open_buy_notional": "0", "open_buy_fee": "0", "open_order_count": 0},
+      "limits": {"fee_rate": "0.001", "max_position_notional": "1000", "max_open_orders": 20},
+      "current": {
+        "levels": [{"sequence": 0, "price": "90", "side": "buy"}],
+        "open_orders": [{"client_order_id": "old", "side": "buy", "price": "90", "quantity": "1", "level_sequence": 0}]
+      },
+      "desired": [{"sequence": 0, "price": "90", "side": "buy"}, {"sequence": 1, "price": "110", "side": "sell"}],
+      "fill": {"side": "buy", "price": "95", "quantity": "1", "fee": "0.095", "quote_fee": "0.095"},
+      "expect": {"admitted": true, "replaced": true, "base": "1", "quote": "904.905", "realized_pnl": "-0.095", "fees": "0.095"}
+    }
+  ],
+  "resolution": [
+    {"label": "known key", "key": "simple-grid", "expect": {"registered": true, "error": false}},
+    {"label": "unknown key", "key": "not-a-strategy", "expect": {"registered": false, "error": true}}
+  ]
+}

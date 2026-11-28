@@ -46,6 +46,10 @@ type Bot struct {
 
 func (b *Bot) live() bool { return b.Mode == "live" }
 
+func resolveStrategy(key string) (strategy.Strategy, error) {
+	return strategy.NewStrategy(key)
+}
+
 func (r *Runtime) loadBot(ctx context.Context, id int64) (*Bot, error) {
 	var bot Bot
 	var settings []byte

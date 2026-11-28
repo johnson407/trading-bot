@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/johnson407/trading-bot/engine/internal/decimal"
+	"github.com/johnson407/trading-bot/engine/internal/execution"
 	"github.com/johnson407/trading-bot/engine/internal/strategy"
 )
 
@@ -133,7 +134,7 @@ func (e *Engine) RunContext(ctx context.Context, configuration Configuration, ca
 		day := at.Format("2006-01-02")
 		if dayKey == "" || day != dayKey {
 			dayKey = day
-			dayStartRealized = portfolio.Realized
+			dayStartRealized = portfolio.RealizedPnL
 		}
 
 		market := strategy.MarketSnapshot{
@@ -145,22 +146,20 @@ func (e *Engine) RunContext(ctx context.Context, configuration Configuration, ca
 			Timestamp:    timePointer(at),
 		}
 
-		if signal := configuration.ExitRules.Evaluate(
-			closePrice.String(),
-			portfolio.AverageEntry.String(),
-			portfolio.Base.String(),
-		); signal != nil {
-			state, err = e.cancelAll(replayStrategy, configuration, strategyConfiguration, state, portfolio, book, market)
-			if err != nil {
-				return Result{}, err
-			}
-			equity = append(equity, EquityPoint{At: at, Equity: portfolio.Equity(closePrice)})
-			processed++
-			endReason = string(signal.Rule)
-			break
-		}
-
-		if dailyLossBreached(riskGuard, portfolio, closePrice, dayStartRealized) {
+		risk := execution.CheckRisk(
+			execution.RiskState{
+				RealizedPnL:      portfolio.RealizedPnL,
+				DayStartRealized: dayStartRealized,
+				MarkPrice:        closePrice,
+				AverageEntry:     portfolio.AverageEntry,
+				BaseInventory:    portfolio.Base,
+			},
+			execution.RiskLimits{
+				DailyLossLimit: configuration.RiskLimits.DailyLossLimit,
+				ExitRules:      configuration.ExitRules,
+			},
+		)
+		if risk.Action != execution.RiskNone {
 			state, err = e.cancelAll(replayStrategy, configuration, strategyConfiguration, state, portfolio, book, market)
 			if err != nil {
 				return Result{}, err
@@ -168,6 +167,9 @@ func (e *Engine) RunContext(ctx context.Context, configuration Configuration, ca
 			equity = append(equity, EquityPoint{At: at, Equity: portfolio.Equity(closePrice)})
 			processed++
 			endReason = "risk_pause"
+			if risk.Signal != nil {
+				endReason = string(risk.Signal.Rule)
+			}
 			break
 		}
 
@@ -242,23 +244,30 @@ func (e *Engine) RunContext(ctx context.Context, configuration Configuration, ca
 			}
 
 			fill := book.Fill(order, at, closePrice, configuration.FeeRate)
-			if applyErr := portfolio.Apply(fill); applyErr != nil {
+			if applyErr := portfolio.Apply(execution.Fill{
+				ClientOrderID: fill.ClientOrderID,
+				Side:          execution.Side(fill.Side),
+				Price:         fill.Price,
+				Quantity:      fill.Quantity,
+				Fee:           fill.Fee,
+				FeeCurrency:   fill.FeeCurrency,
+				QuoteFee:      fill.Fee,
+				LevelSequence: fill.GridLevelSequence,
+			}); applyErr != nil {
 				return Result{}, applyErr
 			}
 			fills = append(fills, fill)
 
 			fillDecision, fillErr := replayStrategy.OnFill(
 				e.inputFor(configuration, strategyConfiguration, portfolio, book, state, market),
-				strategy.FillEvent{
-					ExchangeFillID:    "backtest-" + itoa(fill.Sequence),
-					Side:              fill.Side,
-					Price:             fill.Price,
-					OrderPrice:        order.Price,
-					Quantity:          fill.Quantity,
-					Fee:               fill.Fee,
-					ClientOrderID:     stringPointer(fill.ClientOrderID),
-					GridLevelSequence: fill.GridLevelSequence,
-				},
+				strategy.ExecutionFillEvent(execution.Fill{
+					ClientOrderID: fill.ClientOrderID,
+					Side:          execution.Side(fill.Side),
+					Price:         fill.Price,
+					Quantity:      fill.Quantity,
+					Fee:           fill.Fee,
+					LevelSequence: fill.GridLevelSequence,
+				}, "backtest-"+itoa(fill.Sequence), order.Price),
 			)
 			if fillErr != nil {
 				return Result{}, fillErr
@@ -292,7 +301,7 @@ func (e *Engine) RunContext(ctx context.Context, configuration Configuration, ca
 			}
 		}
 
-		if dailyLossBreached(riskGuard, portfolio, closePrice, dayStartRealized) {
+		if dailyLossBreached(portfolio, closePrice, dayStartRealized, configuration.RiskLimits.DailyLossLimit) {
 			state, err = e.cancelAll(replayStrategy, configuration, strategyConfiguration, state, portfolio, book, market)
 			if err != nil {
 				return Result{}, err
@@ -482,7 +491,7 @@ func (e *Engine) inputFor(
 			BaseInventory:     portfolio.Base,
 			QuoteInventory:    portfolio.Quote,
 			AverageEntryPrice: portfolio.AverageEntry,
-			RealizedPnL:       portfolio.Realized,
+			RealizedPnL:       portfolio.RealizedPnL,
 			CapitalAllocation: configuration.CapitalAllocation,
 			OpenOrders:        openOrders,
 		},
@@ -520,13 +529,23 @@ func oppositeIntent(levels []strategy.GridLevelPlan, fill Fill) *strategy.OrderI
 }
 
 func dailyLossBreached(
-	riskGuard *BacktestRiskGuard,
 	portfolio *InMemoryPortfolio,
 	mark decimal.Decimal,
 	dayStartRealized decimal.Decimal,
+	limit decimal.Decimal,
 ) bool {
-	return riskGuard.DailyLoss(portfolio.Realized, portfolio.Unrealized(mark), dayStartRealized).
-		GreaterThanOrEqual(riskGuard.DailyLossLimit())
+	decision := execution.CheckRisk(
+		execution.RiskState{
+			RealizedPnL:      portfolio.RealizedPnL,
+			DayStartRealized: dayStartRealized,
+			MarkPrice:        mark,
+			AverageEntry:     portfolio.AverageEntry,
+			BaseInventory:    portfolio.Base,
+		},
+		execution.RiskLimits{DailyLossLimit: limit},
+	)
+
+	return decision.Action != execution.RiskNone
 }
 
 func quoteAsset(symbol string) string {
@@ -543,9 +562,5 @@ func decimalPointer(value decimal.Decimal) *decimal.Decimal {
 }
 
 func timePointer(value time.Time) *time.Time {
-	return &value
-}
-
-func stringPointer(value string) *string {
 	return &value
 }

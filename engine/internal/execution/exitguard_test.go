@@ -1,12 +1,12 @@
-package risk_test
+package execution_test
 
 import (
 	"encoding/json"
 	"reflect"
 	"testing"
 
+	"github.com/johnson407/trading-bot/engine/internal/execution"
 	"github.com/johnson407/trading-bot/engine/internal/goldenfixture"
-	"github.com/johnson407/trading-bot/engine/internal/risk"
 )
 
 const fixtureClock = "2026-11-23T00:00:00+00:00"
@@ -50,7 +50,7 @@ func TestExitRulesGolden(t *testing.T) {
 
 	for index, testCase := range fixture.ExitGuard.RuleCases {
 		t.Run(testCase.Label, func(t *testing.T) {
-			rules := risk.NewExitRules(
+			rules := execution.NewExitRules(
 				testCase.Rules.StopLossPercent,
 				testCase.Rules.TakeProfitPercent,
 				testCase.Rules.RangeLow,
@@ -135,7 +135,7 @@ func normalizeJSONValue(value any) any {
 	return normalized
 }
 
-func signalState(signal *risk.ExitSignal) any {
+func signalState(signal *execution.ExitSignal) any {
 	if signal == nil {
 		return nil
 	}

@@ -13,7 +13,7 @@ import (
 
 	"github.com/johnson407/trading-bot/engine/internal/decimal"
 	"github.com/johnson407/trading-bot/engine/internal/exchange"
-	"github.com/johnson407/trading-bot/engine/internal/paperfill"
+	"github.com/johnson407/trading-bot/engine/internal/execution"
 	"github.com/johnson407/trading-bot/engine/internal/strategy"
 )
 
@@ -204,6 +204,7 @@ func (r *Runtime) placeLiveOrders(ctx context.Context, bot *Bot, active *gridSta
 
 	maxOpen, maxNotional := r.riskLimits(ctx, bot)
 	atPrice, atSequence, openBuyNotional, reservedSell := orderRiskState(open)
+	openBuyFee := openBuyNotional.Mul(bot.FeeRate)
 
 	placed := 0
 	positionLimitSkips := 0
@@ -213,6 +214,7 @@ func (r *Runtime) placeLiveOrders(ctx context.Context, bot *Bot, active *gridSta
 		r.recordPositionLimitSkips(ctx, bot, positionLimitSkips, projectedNotional)
 		r.recordInvalidOrderSkips(ctx, bot, skips)
 	}()
+placementLoop:
 	for _, intent := range intents {
 		if !intent.Price.IsPositive() || !intent.Quantity.IsPositive() {
 			skips.add("non_positive")
@@ -247,9 +249,6 @@ func (r *Runtime) placeLiveOrders(ctx context.Context, bot *Bot, active *gridSta
 		if intent.GridLevelSequence != nil && atSequence[*intent.GridLevelSequence] {
 			continue
 		}
-		if openCount+placed >= maxOpen {
-			break
-		}
 		if rules.MinAmount.IsPositive() && intent.Quantity.LessThan(rules.MinAmount) {
 			skips.add("below_min_amount")
 			continue
@@ -258,29 +257,35 @@ func (r *Runtime) placeLiveOrders(ctx context.Context, bot *Bot, active *gridSta
 			skips.add("below_min_notional")
 			continue
 		}
-
-		notional := intent.Price.Mul(intent.Quantity)
-		fee := notional.Mul(bot.FeeRate)
-		if intent.Side == strategy.SideBuy {
-			if notional.Add(fee).Add(openBuyNotional).GreaterThan(bot.Quote) {
-				continue
-			}
-		} else if intent.Quantity.Add(reservedSell).GreaterThan(bot.Base) {
+		if intent.Side == strategy.SideSell && intent.Quantity.Add(reservedSell).GreaterThan(bot.Base) {
 			continue
 		}
 
-		projected := bot.Base.Abs().Mul(intent.Price).Add(openBuyNotional)
-		if intent.Side == strategy.SideBuy {
-			projected = projected.Add(notional)
-		} else {
-			projected = projected.Sub(notional)
-			if projected.IsNegative() {
-				projected = decimal.Zero()
+		verdict := execution.Admit(
+			execution.Candidate{Side: execution.Side(intent.Side), Price: intent.Price, Quantity: intent.Quantity},
+			execution.AdmissionState{
+				FreeQuote:       bot.Quote,
+				BaseInventory:   bot.Base,
+				OpenBuyNotional: openBuyNotional,
+				OpenBuyFee:      openBuyFee,
+				OpenOrderCount:  openCount + placed,
+			},
+			execution.AdmissionLimits{
+				FeeRate:             bot.FeeRate,
+				MaxPositionNotional: maxNotional,
+				MaxOpenOrders:       maxOpen,
+			},
+		)
+		if !verdict.Allowed {
+			switch verdict.Reason {
+			case execution.ReasonOpenOrderLimit:
+				break placementLoop
+			case execution.ReasonPositionLimit:
+				positionLimitSkips++
+				projectedNotional = verdict.ProjectedNotional.String()
+			case execution.ReasonInvalidOrder:
+				skips.add("non_positive")
 			}
-		}
-		if projected.GreaterThan(maxNotional) {
-			positionLimitSkips++
-			projectedNotional = projected.String()
 			continue
 		}
 
@@ -436,7 +441,8 @@ func (r *Runtime) placeLiveOrders(ctx context.Context, bot *Bot, active *gridSta
 			atSequence[*intent.GridLevelSequence] = true
 		}
 		if intent.Side == strategy.SideBuy {
-			openBuyNotional = openBuyNotional.Add(notional)
+			openBuyNotional = openBuyNotional.Add(intent.Price.Mul(intent.Quantity))
+			openBuyFee = openBuyNotional.Mul(bot.FeeRate)
 		} else {
 			reservedSell = reservedSell.Add(intent.Quantity)
 		}
@@ -584,12 +590,14 @@ func (r *Runtime) applyLiveOrder(ctx context.Context, bot *Bot, orderID int64, p
 			}
 		}
 
-		fill := paperfill.Fill{
+		fill := execution.Fill{
 			ClientOrderID: remote.ClientOrderID,
-			Side:          paperfill.Side(strings.ToLower(string(remote.Side))),
+			Side:          execution.Side(strings.ToLower(string(remote.Side))),
 			Price:         price,
 			Quantity:      delta,
 			Fee:           fee,
+			FeeCurrency:   remote.FeeCurrency,
+			QuoteFee:      fee,
 		}
 		fillID := remote.ClientOrderID + "-" + remote.FilledQuantity.String()
 
@@ -616,7 +624,7 @@ func (r *Runtime) applyLiveOrder(ctx context.Context, bot *Bot, orderID int64, p
 			// silently converted into the quote balance at an invented price.
 			inventoryFill := fill
 			if remote.FeeCurrency != "" && !strings.EqualFold(remote.FeeCurrency, quoteAsset(bot.Symbol)) {
-				inventoryFill.Fee = decimal.Zero()
+				inventoryFill.QuoteFee = decimal.Zero()
 			}
 
 			newBase, newQuote, newAverage, newRealized, newFees := applyInventory(bot, inventoryFill)
