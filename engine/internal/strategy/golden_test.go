@@ -200,8 +200,8 @@ func runGoldenCase(t *testing.T, implementation strategy.Strategy, testCase fixt
 
 	input := buildInput(t, testCase)
 
-	if testCase.Operation == "getGridLevels" {
-		levels, err := implementation.GetGridLevels(input)
+	if testCase.Operation == "gridLevels" {
+		levels, err := strategy.GridLevelsForTest(implementation, input)
 		if testCase.Error != nil {
 			assertError(t, err, testCase.Error)
 			return

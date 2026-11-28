@@ -73,25 +73,6 @@ func NewEngine(options ...Option) *Engine {
 	return engine
 }
 
-// NewStrategy returns the built-in strategy for a persisted key.
-func NewStrategy(key string) (strategy.Strategy, error) {
-	switch key {
-	case "simple-grid":
-		return strategy.NewSimpleGrid(), nil
-	case "dynamic-grid":
-		return strategy.NewDynamicGrid(), nil
-	case "martingale-grid":
-		return strategy.NewMartingaleGrid(), nil
-	case "trailing-grid":
-		return strategy.NewTrailingGrid(), nil
-	default:
-		return nil, fmt.Errorf(
-			"Unknown strategy [%s]. Known strategies: simple-grid, trailing-grid, martingale-grid, dynamic-grid.",
-			key,
-		)
-	}
-}
-
 // Run executes a configuration against a contiguous candle sequence.
 func (e *Engine) Run(configuration Configuration, candles []Candle, onProgress func(int)) (Result, error) {
 	return e.RunContext(context.Background(), configuration, candles, onProgress)
@@ -105,7 +86,7 @@ func (e *Engine) RunContext(ctx context.Context, configuration Configuration, ca
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}
-	replayStrategy, err := NewStrategy(configuration.StrategyKey)
+	replayStrategy, err := strategy.NewStrategy(configuration.StrategyKey)
 	if err != nil {
 		return Result{}, err
 	}

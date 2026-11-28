@@ -94,7 +94,7 @@ func (m *MartingaleGrid) OnTick(input Input) (Decision, error) {
 		return Decision{}, err
 	}
 
-	levels, err := m.GetGridLevels(input)
+	levels, err := m.getGridLevels(input)
 	if err != nil {
 		return Decision{}, err
 	}
@@ -185,7 +185,7 @@ func (m *MartingaleGrid) OnFill(input Input, fill FillEvent) (Decision, error) {
 		"cap_reached":      capReached,
 	})
 
-	levels, err := m.GetGridLevels(input.WithState(state))
+	levels, err := m.getGridLevels(input.WithState(state))
 	if err != nil {
 		return Decision{}, err
 	}
@@ -226,8 +226,8 @@ func (m *MartingaleGrid) ShouldStop(input Input) bool {
 	return false
 }
 
-// GetGridLevels mirrors MartingaleGridStrategy::getGridLevels.
-func (m *MartingaleGrid) GetGridLevels(input Input) ([]GridLevelPlan, error) {
+// getGridLevels mirrors MartingaleGridStrategy::getGridLevels.
+func (m *MartingaleGrid) getGridLevels(input Input) ([]GridLevelPlan, error) {
 	if input.State.IsNew() {
 		center, err := m.centerPrice(input)
 		if err != nil {

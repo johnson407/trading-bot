@@ -736,7 +736,7 @@ func TestReconcilerIgnoresArchivedBots(t *testing.T) {
 	assertCount(t, pool, `SELECT COUNT(*) FROM risk_events WHERE bot_id=$1`, 0, botID)
 }
 
-func TestSourceExcludesArchivedBots(t *testing.T) {
+func TestDueSelectionExcludesArchivedBots(t *testing.T) {
 	dsn := os.Getenv("RUNTIME_TEST_DSN")
 	if dsn == "" {
 		t.Skip("set RUNTIME_TEST_DSN to run the PostgreSQL runtime test")
@@ -779,23 +779,19 @@ func TestSourceExcludesArchivedBots(t *testing.T) {
 	archivedID := insert("Archived source bot", true)
 	activeID := insert("Active source bot", false)
 
-	trading := runtime.New(pool, &fixedMarket{price: "100"}, nil)
-	bots, err := trading.Source(ctx)
-	if err != nil {
-		t.Fatalf("source: %v", err)
-	}
+	bots := queryDueBotIDs(t, ctx, pool)
 
 	foundActive := false
-	for _, bot := range bots {
-		if bot.ID == archivedID {
-			t.Fatalf("archived bot %d was returned by Source", archivedID)
+	for _, botID := range bots {
+		if botID == archivedID {
+			t.Fatalf("archived bot %d was returned by the due query", archivedID)
 		}
-		if bot.ID == activeID {
+		if botID == activeID {
 			foundActive = true
 		}
 	}
 	if !foundActive {
-		t.Fatalf("active bot %d was not returned by Source", activeID)
+		t.Fatalf("active bot %d was not returned by the due query", activeID)
 	}
 }
 

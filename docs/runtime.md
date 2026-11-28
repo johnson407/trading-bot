@@ -19,8 +19,9 @@
 | Redis | `redis-server` | `engine.commands`/`engine.events` streams, heartbeat, cache, Horizon |
 
 Laravel is no longer the tick, order, or backtest worker. The PHP classes for
-those paths were removed in phase 8; only the preview-only PHP strategies remain
-for the create/edit ladder preview.
+those paths were removed in phase 8; only the strategy-key catalog in
+`App\Domain\Strategy\StrategyRegistry` remains for form validation and backtest
+prefill. There are no PHP strategy implementations.
 
 ## First start
 

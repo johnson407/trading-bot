@@ -33,7 +33,7 @@ const (
 
 // Strategy is the Go equivalent of App\Domain\Strategy\Contracts\
 // StrategyInterface. The PHP contract is idempotent initialize, tick, fill,
-// cancel, stop, and a level plan query.
+// cancel, and stop.
 type Strategy interface {
 	Key() string
 	Initialize(input Input) (Decision, error)
@@ -41,7 +41,6 @@ type Strategy interface {
 	OnFill(input Input, fill FillEvent) (Decision, error)
 	OnCancel(input Input, cancel CancelEvent) (Decision, error)
 	ShouldStop(input Input) bool
-	GetGridLevels(input Input) ([]GridLevelPlan, error)
 }
 
 // MarketSnapshot mirrors App\Domain\Strategy\ValueObjects\MarketSnapshot.

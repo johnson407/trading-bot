@@ -14,7 +14,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"strings"
 	"sync"
 	"time"
 
@@ -24,7 +23,6 @@ import (
 	"github.com/johnson407/trading-bot/engine/internal/decimal"
 	"github.com/johnson407/trading-bot/engine/internal/exchange"
 	"github.com/johnson407/trading-bot/engine/internal/protocol"
-	"github.com/johnson407/trading-bot/engine/internal/tick"
 )
 
 const (
@@ -1242,29 +1240,6 @@ func (r *Runtime) FeedSymbols(ctx context.Context) ([]string, error) {
 	return symbols, rows.Err()
 }
 
-// Source adapts the runtime to tick.Source for callers that want the pure
-// due-check helper.
-func (r *Runtime) Source(ctx context.Context) ([]tick.Bot, error) {
-	rows, err := r.pool.Query(ctx,
-		`SELECT id, status, tick_interval_seconds, last_tick_at FROM bots WHERE status = 'running' AND deleted_at IS NULL`,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var bots []tick.Bot
-	for rows.Next() {
-		var bot tick.Bot
-		if err := rows.Scan(&bot.ID, &bot.Status, &bot.TickIntervalSeconds, &bot.LastTickAt); err != nil {
-			return nil, err
-		}
-		bots = append(bots, bot)
-	}
-
-	return bots, rows.Err()
-}
-
 func (r *Runtime) activity(ctx context.Context, userID, botID int64, typ, severity, message string, context map[string]any) {
 	encoded, _ := json.Marshal(withTickCorrelation(ctx, context))
 	_, err := r.pool.Exec(ctx,
@@ -1295,20 +1270,3 @@ func (r *Runtime) riskEvent(ctx context.Context, userID, botID int64, typ, sever
 
 	return nil
 }
-
-func fixed(value decimal.Decimal) string {
-	return value.String()
-}
-
-func parseOptional(raw *string) *string {
-	if raw == nil {
-		return nil
-	}
-	trimmed := strings.TrimSpace(*raw)
-	if trimmed == "" {
-		return nil
-	}
-	return &trimmed
-}
-
-func boolPointer(value bool) *bool { return &value }

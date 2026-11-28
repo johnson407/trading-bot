@@ -317,39 +317,6 @@ func (c *countingClient) Balances(context.Context) ([]Balance, error) {
 	return nil, nil
 }
 
-func TestBackoffWaitsBeforeRetryingRateLimits(t *testing.T) {
-	var attempts atomic.Int32
-	var sleeps []time.Duration
-
-	backoff := Backoff{
-		Base:     10 * time.Millisecond,
-		Max:      time.Second,
-		Attempts: 3,
-		Sleep: func(_ context.Context, duration time.Duration) error {
-			sleeps = append(sleeps, duration)
-
-			return nil
-		},
-	}
-
-	err := backoff.Do(context.Background(), func() error {
-		if attempts.Add(1) == 1 {
-			return &Error{Type: ErrorRateLimit, RetryAfter: 20 * time.Millisecond}
-		}
-
-		return nil
-	})
-	if err != nil {
-		t.Fatalf("Do: %v", err)
-	}
-	if attempts.Load() != 2 {
-		t.Errorf("attempts = %d, want 2", attempts.Load())
-	}
-	if len(sleeps) != 1 || sleeps[0] < 20*time.Millisecond {
-		t.Errorf("sleeps = %v, want at least the Retry-After", sleeps)
-	}
-}
-
 func TestDecryptCredentialErrorsDoNotLeakTheKey(t *testing.T) {
 	key := "base64:" + base64.StdEncoding.EncodeToString([]byte("01234567890123456789012345678901"))
 

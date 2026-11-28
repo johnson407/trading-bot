@@ -162,7 +162,7 @@ cancel open orders on the user's **live** bots via `CancelBotOrders` /
 succeeds. Laravel still does not write `status` or `last_error`. For paper bots,
 writing `desired_status` is enough while the engine is down. Stop of a live bot
 uses the same emergency cancel under the same conditions. `CancelBotOrders` is
-retained after the PHP engine is deleted.
+retained for that emergency path.
 
 The Laravel side of this wiring is implemented: start, pause, stop, single-order
 cancel, and the kill-switch write `desired_status` and publish their command.
@@ -383,45 +383,44 @@ and `engine` services, and rotate it by updating both services together.
 `plan-server` is a DB/Redis-free subcommand used by the Laravel contract tests:
 `/engine plan-server`.
 
-## PHP golden engine fixtures (phase 4 capture)
+## Golden engine fixtures
 
-Before any PHP engine code is removed, task 4.1 captures deterministic golden
-fixtures from the current PHP tick pipeline, grid sync, paper fills, and the
-four strategies. They live in `tests/golden/engine/` and are verified by
-`tests/Feature/GoldenEngineFixturesTest.php`. Later phase-4 tasks consume them
-for Go parity tests; the fixtures do not change runtime behaviour.
+The deterministic fixtures in `tests/golden/engine/` were captured from the
+former PHP engine before it was removed and are now immutable baselines for the
+Go tests. They cover the tick loop, grid generation and sync, paper fills, risk
+and exit rules, the four strategies, credential ciphertexts, and backtests. Go
+packages load them through `internal/goldenfixture`; they are not regenerated
+from the code under test.
 
 See [`../tests/golden/README.md`](../tests/golden/README.md) for the fixture
 layout, coverage mapping, determinism rules (fixed clock, fixed paper fee,
 `Decimal` scale 16), and the exact regeneration command.
 
-`internal/tick`, `internal/grid`, and `internal/paperfill` are pure libraries
-proven against `tick_loop.json`, `grid_generation.json`, `grid_sync.json`, and
-`paper_fills.json`. They are now used by the runtime: `main` starts the tick scheduler and grid sync,
-and paper fills are persisted by `internal/runtime`. `internal/decimal` matches PHP bcmath at scale 16 (truncating multiply/add,
+`internal/paperfill` is a pure library proven against `paper_fills.json`. The
+runtime's due-check is the SQL scheduler in `internal/runtime`, and grid levels
+are persisted directly by the runtime. `internal/decimal` matches PHP bcmath at scale 16 (truncating multiply/add,
 17-digit divide rounded half-up to 16) and rejects floats.
 
-## Risk gates and credential decryption (phase 5)
+## Risk gates and credential decryption
 
-`internal/risk` provides the blocking guards used by the paper runtime:
+Risk checks live with the path that acts on them: the runtime's live path
+enforces `TRADING_LIVE_ENABLED`, the exact start confirmation, and the free
+quote balance; the tick path enforces position notional, open-order and
+sell-inventory limits, per-bot and account-wide daily loss, protective exits,
+and the consecutive-failure threshold; the exchange factory enforces
+`TRADING_EXCHANGES` at start and placement. Limits resolve bot override →
+account → default per column, and the tick fails closed when account realized
+P&L or a day-start baseline cannot be read.
 
-- live gate and start checks (`TRADING_LIVE_ENABLED` defaults false, exact
-  confirmation, free quote balance, no live-to-paper fallback);
-- position notional, open-order, and sell-inventory reservation checks;
-- per-bot and account-wide daily loss pause/cancel with engine-owned baselines;
-  the runtime resolves limits bot override → account → default per column and
-  fails the tick closed and retries next tick when the account realized P&L,
-  an existing account day-start baseline, or the rollover write fails; archived
-  bots' realized P&L and inventory stay in the account total;
-- protective stop-loss, take-profit, and range exits (pause/cancel only, no
-  market flatten, no automatic resume);
-- consecutive exchange failure threshold pause/cancel;
-- `TRADING_EXCHANGES` creation validation plus Go start/placement blocks.
+`internal/risk` now contains only the pure protective-exit rule evaluator
+(`ExitRules`) used by both the tick path and replay: stop-loss, take-profit, and
+range exits in that precedence, pause/cancel only, no market flatten, and no
+automatic resume. It is proven against the `exit_guard` cases in
+`tests/golden/engine/risk.json`. The former in-memory guard monitors were
+removed once the SQL runtime path became authoritative.
 
-These packages are proven against every case in `tests/golden/engine/risk.json`,
-including the fixture's `direct_insert_current_php` cases that document the
-PHP-only gap. `internal/credentials` implements the same AES-256-CBC payload as
-Eloquent `encrypted` / `Crypt::encryptString` (HMAC-SHA256 MAC, JSON
+`internal/credentials` implements the same AES-256-CBC payload as Eloquent
+`encrypted` / `Crypt::encryptString` (HMAC-SHA256 MAC, JSON
 `iv`/`value`/`mac`/`tag`, no PHP serialization, current then previous keys) and
 is proven against the committed stub ciphertexts in
 `tests/golden/engine/credentials_ciphertext.json`. It never reads `APP_KEY` or

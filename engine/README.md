@@ -79,22 +79,7 @@ The server listens on `ENGINE_LISTEN_ADDR` (default `:8080`). The Compose
 healthcheck runs `/engine healthcheck`, which performs an in-container
 `GET /healthz`; it never contacts an exchange.
 
-### Tick, grid, paper-fill, and strategy ports (phase 4.2–4.8)
-
-`internal/tick` ports the PHP `bots:dispatch` due-check (10s default, 1s
-minimum), the per-interval cache guard, the `RunBotTick` unique/overlap policy,
-and `BotHealthMonitor`'s `max(stale, interval + health)` threshold. It also
-provides an in-process scheduler and one-evaluation-per-bot tracker. None of it
-is started by `main`, and it has no database or Redis source yet.
-
-`internal/grid` ports `GridGenerator` (arithmetic, geometric, and dynamic
-ladders plus validation), `GridDerivation`, and the `BotTickPipeline` grid
-create/match/cancel/recenter path. These packages are proven against the
-committed `tick_loop.json`, `grid_generation.json`, and `grid_sync.json`
-fixtures. The `grid_sync` fixture is end-to-end for the PHP pipeline; the test
-asserts its grid and order lifecycle, and after the strategy port it also
-models the simple-grid paper fill/re-arm so the fill steps match the exact
-orders and level states.
+### Paper-fill and strategy ports (phase 4.2–4.8)
 
 `internal/decimal` implements PHP `Decimal` scale-16 bcmath semantics: add/sub
 and multiply truncate at 16 places, divide truncates at 17 then rounds half-up
@@ -112,64 +97,48 @@ crosses and returns before the next tick does not fill an order. The package is
 proven against the committed `paper_fills.json` fixture, including the
 cross-and-recross-between-ticks scenario. Nothing places or persists orders yet.
 
-### Strategies (phase 4.5–4.8)
+### Strategies
 
-`internal/strategy` ports the pure PHP strategy value objects and
-`SimpleGridStrategy` / `DynamicGridStrategy` / `MartingaleGridStrategy` /
-`TrailingGridStrategy`: initialize, tick, fill, cancel, `shouldStop`, and
-`getGridLevels`. It also ports the shared `GeneratesGridLevels` ladder,
-stable-price sort, duplicate detection, and disarmed-level re-arm behaviour.
-Strategies stay pure: they receive an `Input` and return a `Decision`; they
-never read the database, an exchange, or PHP state.
+`internal/strategy` implements the simple, dynamic, martingale, and trailing
+grid strategies: initialize, tick, fill, cancel, `shouldStop`, and the private
+ladder builder. It also implements the shared ladder, stable-price sort,
+duplicate detection, and disarmed-level re-arm behaviour. Strategies stay pure:
+they receive an `Input` and return a `Decision`; they never read the database,
+an exchange, or PHP state.
 
-All four strategies are proven against every case in the committed
-`strategies.json` fixture (`simple-grid`, `dynamic-grid`, `martingale-grid`, and
-`trailing-grid`), including arithmetic and geometric ladders, order suppression
-at open levels, adjacent opposite orders after a fill, fill/pair re-arming on
-the next tick, dynamic volatility spacing, interval suppression, recalculation
-with order cancels and re-orders, martingale size growth with the max-quantity
-and max-increases caps, trailing recenter beyond the configured distance with
-outside-order cancellation, cancel bookkeeping, and the recorded validation
-errors. The `grid_sync.json` simple-grid and trailing-grid scenarios also model
-the paper fill/re-arm and recenter path, so their steps assert the exact orders
-and grid level states instead of only the grid structure. A level keeps its
-center-based plan side; the post-fill order can be the opposite side at that
-level, and the order side is authoritative for fills and inventory.
+The runtime resolves strategies through `strategy.NewStrategy`; replay uses the
+same factory, so there is one catalog. All four are proven against every case
+in the committed `strategies.json` fixture (`simple-grid`, `dynamic-grid`,
+`martingale-grid`, and `trailing-grid`), including arithmetic and geometric
+ladders, order suppression at open levels, adjacent opposite orders after a
+fill, fill/pair re-arming on the next tick, dynamic volatility spacing, interval
+suppression, recalculation with order cancels and re-orders, martingale size
+growth with the max-quantity and max-increases caps, trailing recenter beyond
+the configured distance with outside-order cancellation, cancel bookkeeping,
+and the recorded validation errors. The `grid_sync.json` simple-grid and
+trailing-grid scenarios also model the paper fill/re-arm and recenter path, so
+their steps assert the exact orders and grid level states instead of only the
+grid structure. A level keeps its center-based plan side; the post-fill order
+can be the opposite side at that level, and the order side is authoritative for
+fills and inventory.
 
-Nothing here is wired into `main`, dispatched as a tick, placed, persisted, or
-connected to an exchange.
+### Risk gates and credential decryption
 
-### Risk gates and credential decryption (phase 5.1–5.7)
+Risk checks live with the path that acts on them. The live path enforces
+`TRADING_LIVE_ENABLED`, the exact `<bot name> on <exchange>` confirmation, and
+the free quote balance before any private call; a rejected start stays idle, and
+a live bot whose gate closes mid-run is paused and its open orders canceled,
+never converted to paper. The tick path enforces position notional, open-order
+and sell-inventory limits, per-bot and account-wide daily loss, protective
+exits, and the consecutive-failure threshold. The exchange factory enforces
+`TRADING_EXCHANGES` at start and placement.
 
-`internal/risk` ports the blocking PHP risk gates as an in-memory library. It
-never opens an exchange connection, never signs a request, and never places an
-order.
-
-- `LiveModeGuard` enforces `TRADING_LIVE_ENABLED`, which defaults to `false`,
-  before any private call. A live start also requires the exact
-  `<bot name> on <exchange>` confirmation and enough free quote balance. A
-  rejected start stays idle; a live bot whose gate closes mid-run is paused and
-  its open orders are canceled, never converted to paper.
-- `RiskGuard` blocks non-positive orders, sells above uncommitted inventory
-  (without a risk event), projected position notional above the limit, and
-  orders above the open-order cap.
-- `DailyLossMonitor` pauses and cancels on per-bot and account-wide loss,
-  keeping a bot-scope baseline in the engine-owned
-  `settings.daily_loss_baseline` key and the account baseline on the user
-  `risk_limits` row. It never resumes a paused bot.
-- `Runtime.dailyLoss` (the SQL-backed tick path) resolves the per-bot limit
-  from a bot-scope override, then the account row, then the built-in default,
-  per column. An unreadable stored limit or account day-start baseline fails
-  the tick closed instead of trading on fallback values.
-- `ExitGuardMonitor` implements stop-loss, take-profit, and range exits with
-  stop-loss → take-profit → range precedence. It pauses and cancels but never
-  market-flattens, and a second evaluation of a paused bot is a no-op.
-- `ConsecutiveFailureTracker` pauses at the configured threshold, cancels open
-  orders, and keeps a stopped bot stopped while still reporting the failure.
-- `ExchangeAllowlist` ports `TRADING_EXCHANGES` creation validation and adds
-  the missing Go start/placement blocks, so a directly inserted non-allowlisted
-  exchange cannot start or place. The committed fixture's
-  `direct_insert_current_php` cases document the current-PHP gap only.
+`internal/risk` now contains only the pure protective-exit rule evaluator:
+stop-loss, take-profit, and range exits with stop-loss → take-profit → range
+precedence. It pauses and cancels but never market-flattens, and a second
+evaluation of a paused bot is a no-op. It is proven against the `exit_guard`
+cases in `risk.json`. The former in-memory guard monitors were removed once the
+SQL runtime path became authoritative.
 
 `internal/credentials` decrypts Eloquent `encrypted` / `Crypt::encryptString`
 payloads in memory: AES-256-CBC, `base64:` 32-byte keys, HMAC-SHA256 over
@@ -273,7 +242,7 @@ All values come from the environment, mirroring the `app` service:
 | `DB_SSLMODE` | `disable` | Local Compose Postgres has no TLS |
 | `REDIS_HOST` / `REDIS_PORT` | `127.0.0.1` / `6379` | Compose sets `redis` / `6379` |
 | `REDIS_PASSWORD` / `REDIS_DB` | empty / `0` | Optional |
-| `TRADING_LIVE_ENABLED` | `false` | Live gate enforced by `internal/risk`; false keeps live bots paused |
+| `TRADING_LIVE_ENABLED` | `false` | Live gate enforced by the runtime live path; false keeps live bots paused |
 | `TRADING_TICK_INTERVAL` | `10` | Seconds; sets the default stale-price bound (`max(15s, interval / 2)`) |
 | `TRADING_EXCHANGES` | `binance` | Comma-separated, case-sensitive exchange allowlist |
 | `TRADING_DEFAULT_EXCHANGE` | `binance` | Used when bot creation submits a blank exchange |
@@ -313,13 +282,11 @@ engine/
   internal/heartbeat/         engine:heartbeat writer and freshness check
   internal/marketdata/        public Binance WS feed, gap/quiet recovery, REST fallback
   internal/plan/              internal setup-plan evaluator and HTTP handler
-  internal/exchange/          gated live clients (Binance, MAX), rules, backoff, redaction
+  internal/exchange/          gated live clients (Binance, MAX), rules, redaction
   internal/decimal/           PHP Decimal scale-16 bcmath-compatible arithmetic
-  internal/tick/              bots:dispatch due-check, overlap, stale threshold
-  internal/grid/              grid generation, derivation, create/match/recenter
   internal/paperfill/         qualifyingFills paper-fill selection
-  internal/strategy/          pure simple/dynamic/martingale/trailing strategy ports
-  internal/risk/              live gate, risk/loss/exit/failure gates, exchange allowlist
+  internal/strategy/          pure simple/dynamic/martingale/trailing strategies
+  internal/risk/              pure protective-exit rules
   internal/credentials/       AES-256-CBC Crypt::encryptString-compatible decryption
   internal/backtest/          deterministic replay, sweep plans, Postgres runner, stale failer
   internal/goldenfixture/     locates tests/golden/engine for parity tests
@@ -372,12 +339,10 @@ reconnect with backoff, trade-id gap detection, quiet-period recovery, periodic
 REST fallback, and disconnect → REST snapshot → resumed socket.
 
 The risk parity tests read `risk.json` and `credentials_ciphertext.json` and
-cover every committed live-start and closed-gate tick, position/open-order/
-inventory reservation, per-bot and account-wide daily loss (including
-baseline reset, isolation, unrealized marks, and no auto-resume), every exit
-rule and monitor path (including cancel failure and paused no-op), the
-consecutive-failure sequences, allowlist creation validation, and decrypting
-the stub ciphertexts with current and previous keys plus redaction.
+cover every protective exit rule, including cancel failure and paused no-op,
+plus decrypting the stub ciphertexts with current and previous keys and
+redaction. Live-start, position/open-order/inventory, daily-loss, and
+failure-threshold behaviour is covered by the runtime integration tests.
 
 The tick, grid, paper-fill, and strategy parity tests read the committed PHP
 golden fixtures. They cover due-check interval/minimum/paused-stopped skips, the

@@ -39,12 +39,5 @@ func (e *Error) Retryable() bool {
 	return e.Type == ErrorConnection || e.Type == ErrorRateLimit
 }
 
-// IsRetryable reports whether err is a retryable exchange error.
-func IsRetryable(err error) bool {
-	var exchangeError *Error
-
-	return errors.As(err, &exchangeError) && exchangeError.Retryable()
-}
-
 // LiveDisabledError is returned by a guarded client without any network call.
 var ErrLiveDisabled = errors.New("live trading is disabled by configuration")

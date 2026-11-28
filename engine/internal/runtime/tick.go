@@ -12,7 +12,6 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/johnson407/trading-bot/engine/internal/decimal"
-	"github.com/johnson407/trading-bot/engine/internal/grid"
 	"github.com/johnson407/trading-bot/engine/internal/paperfill"
 	"github.com/johnson407/trading-bot/engine/internal/risk"
 	"github.com/johnson407/trading-bot/engine/internal/strategy"
@@ -1119,7 +1118,7 @@ func (r *Runtime) syncGrid(ctx context.Context, bot *Bot, levels []strategy.Grid
 		).Scan(&levelID); err != nil {
 			return nil, false, err
 		}
-		created.Levels = append(created.Levels, grid.GridLevel{Sequence: level.Sequence, Price: level.Price, Side: grid.Side(level.Side), State: grid.LevelIdle})
+		created.Levels = append(created.Levels, GridLevel{Sequence: level.Sequence, Price: level.Price, Side: Side(level.Side), State: LevelIdle})
 	}
 
 	if err := tx.Commit(ctx); err != nil {

@@ -1,10 +1,85 @@
 package risk
 
 import (
-	"fmt"
+	"strings"
 
 	"github.com/johnson407/trading-bot/engine/internal/decimal"
 )
+
+// ExitRule identifies a protective exit rule.
+type ExitRule string
+
+// Protective exit rules.
+const (
+	ExitStopLoss   ExitRule = "stop_loss"
+	ExitTakeProfit ExitRule = "take_profit"
+	ExitRange      ExitRule = "range_exit"
+)
+
+// Label is the human label used in pause messages.
+func (r ExitRule) Label() string {
+	switch r {
+	case ExitStopLoss:
+		return "Stop-loss"
+	case ExitTakeProfit:
+		return "Take-profit"
+	case ExitRange:
+		return "Range exit"
+	default:
+		return string(r)
+	}
+}
+
+// RiskEventType is the event type recorded when the rule triggers.
+func (r ExitRule) RiskEventType() string {
+	switch r {
+	case ExitStopLoss:
+		return "risk.stop_loss_triggered"
+	case ExitTakeProfit:
+		return "risk.take_profit_triggered"
+	case ExitRange:
+		return "risk.range_exit_triggered"
+	default:
+		return "risk.exit_triggered"
+	}
+}
+
+// ExitSignal describes a triggered protective exit.
+type ExitSignal struct {
+	Rule              ExitRule
+	MarkPrice         string
+	Threshold         string
+	AverageEntryPrice string
+	BaseInventory     string
+	Bound             *string
+}
+
+// Label is the rule's display label.
+func (s *ExitSignal) Label() string {
+	return s.Rule.Label()
+}
+
+// RiskEventType is the rule's risk event type.
+func (s *ExitSignal) RiskEventType() string {
+	return s.Rule.RiskEventType()
+}
+
+// Context returns the PHP ExitSignal context payload.
+func (s *ExitSignal) Context() map[string]any {
+	context := map[string]any{
+		"rule":                string(s.Rule),
+		"observed_price":      s.MarkPrice,
+		"threshold":           s.Threshold,
+		"average_entry_price": s.AverageEntryPrice,
+		"base_inventory":      s.BaseInventory,
+	}
+
+	if s.Bound != nil {
+		context["bound"] = *s.Bound
+	}
+
+	return context
+}
 
 // ExitRules ports App\Domain\Exit\ExitRules. Values are trimmed; a blank value
 // is treated as not configured.
@@ -95,62 +170,17 @@ func newExitSignal(rule ExitRule, mark, threshold, average, base decimal.Decimal
 	}
 }
 
-// ExitGuardMonitor ports App\Domain\Exit\ExitGuardMonitor. It pauses and
-// cancels; it never places a market flatten order and never resumes a bot.
-type ExitGuardMonitor struct {
-	Store    *Store
-	Canceler OrderCanceler
-}
-
-// NewExitGuardMonitor builds a monitor over the in-memory store.
-func NewExitGuardMonitor(store *Store, canceler OrderCanceler) *ExitGuardMonitor {
-	return &ExitGuardMonitor{Store: store, Canceler: canceler}
-}
-
-// Evaluate triggers the protective exit for a running bot.
-func (g *ExitGuardMonitor) Evaluate(bot *Bot, markPrice string) *ExitSignal {
-	if bot.Status != StatusRunning {
+func trimmedOptional(value *string) *string {
+	if value == nil {
 		return nil
 	}
 
-	rules := NewExitRules(bot.StopLossPercent, bot.TakeProfitPercent, bot.RangeLow, bot.RangeHigh)
-	if rules.Empty() {
+	trimmed := strings.TrimSpace(*value)
+	if trimmed == "" {
 		return nil
 	}
 
-	signal := rules.Evaluate(markPrice, bot.AverageEntryPrice.String(), bot.BaseInventory.String())
-	if signal == nil {
-		return nil
-	}
-
-	message := fmt.Sprintf("%s triggered at %s (threshold %s). Bot paused and open orders canceled.", signal.Label(), signal.MarkPrice, signal.Threshold)
-
-	if bot.Status != StatusRunning {
-		return nil
-	}
-
-	bot.Status = StatusPaused
-	bot.LastError = &message
-
-	for _, failure := range g.Store.CancelOpenOrders(bot.ID, g.Canceler) {
-		g.Store.RecordRisk(bot, "risk.exit_cancel_failed", SeverityCritical, "Protective exit could not cancel an order.", map[string]any{
-			"order_id":        failure.Order.ID,
-			"client_order_id": failure.Order.ClientOrderID,
-			"error":           failure.Err.Error(),
-		})
-	}
-
-	severity := SeverityWarning
-	activitySeverity := "warning"
-	if signal.Rule == ExitStopLoss {
-		severity = SeverityCritical
-		activitySeverity = "error"
-	}
-
-	g.Store.RecordRisk(bot, signal.RiskEventType(), severity, message, signal.Context())
-	g.Store.RecordActivity(bot, "bot.exit_guard_triggered", activitySeverity, message, signal.Context())
-
-	return signal
+	return &trimmed
 }
 
 func optionalString(value *string) any {

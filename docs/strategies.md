@@ -44,7 +44,6 @@ type Strategy interface {
     OnFill(input Input, fill FillEvent) (Decision, error)
     OnCancel(input Input, cancel CancelEvent) (Decision, error)
     ShouldStop(input Input) bool
-    GetGridLevels(input Input) ([]GridLevelPlan, error)
 }
 ```
 

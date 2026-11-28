@@ -8,8 +8,6 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/johnson407/trading-bot/engine/internal/decimal"
-	"github.com/johnson407/trading-bot/engine/internal/grid"
-	"github.com/johnson407/trading-bot/engine/internal/risk"
 	"github.com/johnson407/trading-bot/engine/internal/strategy"
 )
 
@@ -97,17 +95,6 @@ func mustDecimal(raw string) decimal.Decimal {
 	return value
 }
 
-func (b *Bot) riskBot() *risk.Bot {
-	return &risk.Bot{
-		ID: b.ID, UserID: b.UserID, Name: b.Name, Mode: b.Mode, Status: b.Status,
-		Exchange: b.Exchange, Symbol: b.Symbol, CapitalAllocation: b.Capital,
-		BaseInventory: b.Base, QuoteInventory: b.Quote, AverageEntryPrice: b.AverageEntry,
-		RealizedPnL: b.Realized, FeesPaid: b.Fees, Settings: b.Settings,
-		StopLossPercent: b.StopLossPercent, TakeProfitPercent: b.TakeProfitPercent,
-		RangeLow: b.RangeLow, RangeHigh: b.RangeHigh, LastError: b.LastError,
-	}
-}
-
 func (b *Bot) snapshot(open []openOrder) strategy.BotSnapshot {
 	orders := make([]strategy.OpenOrderSnapshot, 0, len(open))
 	for _, order := range open {
@@ -183,7 +170,27 @@ type gridState struct {
 	Spacing    string
 	SpacingVal decimal.Decimal
 	LevelCount int
-	Levels     []grid.GridLevel
+	Levels     []GridLevel
+}
+
+type Side string
+
+const (
+	SideBuy  Side = "buy"
+	SideSell Side = "sell"
+)
+
+type LevelState string
+
+const (
+	LevelIdle LevelState = "idle"
+)
+
+type GridLevel struct {
+	Sequence int
+	Price    decimal.Decimal
+	Side     Side
+	State    LevelState
 }
 
 func (r *Runtime) activeGrid(ctx context.Context, botID int64) (*gridState, error) {
@@ -213,7 +220,7 @@ func (r *Runtime) activeGrid(ctx context.Context, botID int64) (*gridState, erro
 	defer rows.Close()
 
 	for rows.Next() {
-		var level grid.GridLevel
+		var level GridLevel
 		var price string
 		if err := rows.Scan(&level.Sequence, &price, &level.Side, &level.State); err != nil {
 			return nil, err

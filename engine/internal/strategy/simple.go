@@ -81,7 +81,7 @@ func (s *SimpleGrid) OnTick(input Input) (Decision, error) {
 		return initialized, nil
 	}
 
-	levels, err := s.GetGridLevels(input)
+	levels, err := s.getGridLevels(input)
 	if err != nil {
 		return Decision{}, err
 	}
@@ -96,7 +96,7 @@ func (s *SimpleGrid) OnTick(input Input) (Decision, error) {
 
 // OnFill mirrors SimpleGridStrategy::onFill.
 func (s *SimpleGrid) OnFill(input Input, fill FillEvent) (Decision, error) {
-	levels, err := s.GetGridLevels(input)
+	levels, err := s.getGridLevels(input)
 	if err != nil {
 		return Decision{}, err
 	}
@@ -134,10 +134,10 @@ func (s *SimpleGrid) ShouldStop(input Input) bool {
 	return false
 }
 
-// GetGridLevels mirrors SimpleGridStrategy::getGridLevels. The PHP default
+// getGridLevels mirrors SimpleGridStrategy::getGridLevels. The PHP default
 // arguments are evaluated eagerly, so configuration is validated even when the
 // state already stores the values.
-func (s *SimpleGrid) GetGridLevels(input Input) ([]GridLevelPlan, error) {
+func (s *SimpleGrid) getGridLevels(input Input) ([]GridLevelPlan, error) {
 	centerDefault, err := s.centerPrice(input)
 	if err != nil {
 		return nil, err
@@ -193,7 +193,7 @@ func (s *SimpleGrid) orderIntents(input Input) ([]OrderIntent, error) {
 		return nil, err
 	}
 
-	levels, err := s.GetGridLevels(input)
+	levels, err := s.getGridLevels(input)
 	if err != nil {
 		return nil, err
 	}
