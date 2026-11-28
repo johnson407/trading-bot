@@ -231,8 +231,9 @@ func (e *Engine) RunContext(ctx context.Context, configuration Configuration, ca
 			e.placeIntents(decision.Orders, book, riskGuard, portfolio, index, closePrice)
 		}
 
-		for _, order := range book.QualifyingOrders(closePrice, index) {
-			if !order.IsOpen() {
+		for _, match := range book.Matches(closePrice, index, configuration.FeeRate) {
+			order := book.byID[match.ClientOrderID]
+			if order == nil || !order.IsOpen() {
 				continue
 			}
 
@@ -243,7 +244,7 @@ func (e *Engine) RunContext(ctx context.Context, configuration Configuration, ca
 				)
 			}
 
-			fill := book.Fill(order, at, closePrice, configuration.FeeRate)
+			fill := book.ApplyMatch(order, match, at)
 			if applyErr := portfolio.Apply(execution.Fill{
 				ClientOrderID: fill.ClientOrderID,
 				Side:          execution.Side(fill.Side),
@@ -366,16 +367,54 @@ func (e *Engine) syncGrid(
 		return active, activeSet, nil
 	}
 
-	if activeSet && levelsMatch(active, levels) {
+	change := execution.Reconcile(
+		execution.GridState{
+			Levels:     executionLevels(active),
+			OpenOrders: executionOpenOrders(book.OpenOrders()),
+		},
+		executionLevels(levels),
+	)
+	if change.Empty() {
 		return active, true, nil
 	}
 
-	var canceled []*SimulatedOrder
-	if activeSet {
-		canceled = book.CancelAll()
+	canceled := make([]*SimulatedOrder, 0, len(change.Cancellations))
+	for _, cancellation := range change.Cancellations {
+		if order := book.Cancel(cancellation.ClientOrderID); order != nil {
+			canceled = append(canceled, order)
+		}
 	}
 
 	return append([]strategy.GridLevelPlan(nil), levels...), true, canceled
+}
+
+func executionLevels(levels []strategy.GridLevelPlan) []execution.Level {
+	result := make([]execution.Level, 0, len(levels))
+	for _, level := range levels {
+		result = append(result, execution.Level{
+			Sequence: level.Sequence,
+			Price:    level.Price,
+			Side:     execution.Side(level.Side),
+		})
+	}
+
+	return result
+}
+
+func executionOpenOrders(orders []*SimulatedOrder) []execution.Order {
+	result := make([]execution.Order, 0, len(orders))
+	for _, order := range orders {
+		result = append(result, execution.Order{
+			ClientOrderID:  order.ClientOrderID,
+			Side:           execution.Side(order.Side),
+			Price:          order.Price,
+			Quantity:       order.Quantity,
+			FilledQuantity: order.FilledQuantity,
+			LevelSequence:  order.GridLevelSequence,
+		})
+	}
+
+	return result
 }
 
 // mergeReplacementOrders keeps the first pass's orders when the replacement
@@ -389,18 +428,10 @@ func mergeReplacementOrders(first, second []strategy.OrderIntent) []strategy.Ord
 }
 
 func levelsMatch(active, levels []strategy.GridLevelPlan) bool {
-	if len(active) != len(levels) {
-		return false
-	}
-
-	for index, level := range levels {
-		current := active[index]
-		if current.Sequence != level.Sequence || !current.Price.Equals(level.Price) || current.Side != level.Side {
-			return false
-		}
-	}
-
-	return true
+	return execution.Reconcile(
+		execution.GridState{Levels: executionLevels(active)},
+		executionLevels(levels),
+	).Empty()
 }
 
 func cancelEventsFor(orders []*SimulatedOrder) []strategy.CancelEvent {

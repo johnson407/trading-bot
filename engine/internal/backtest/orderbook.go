@@ -1,7 +1,6 @@
 package backtest
 
 import (
-	"sort"
 	"time"
 
 	"github.com/johnson407/trading-bot/engine/internal/decimal"
@@ -105,29 +104,44 @@ func (b *SimulatedOrderBook) OpenOrdersBefore(candleIndex int) []*SimulatedOrder
 	return eligible
 }
 
-// QualifyingOrders returns crossed orders nearest to the close first.
-func (b *SimulatedOrderBook) QualifyingOrders(close decimal.Decimal, candleIndex int) []*SimulatedOrder {
-	qualifying := make([]*SimulatedOrder, 0, len(b.orders))
-	for _, order := range b.OpenOrdersBefore(candleIndex) {
-		if order.Side == strategy.SideBuy && close.LessThanOrEqual(order.Price) {
-			qualifying = append(qualifying, order)
-		}
-		if order.Side == strategy.SideSell && close.GreaterThanOrEqual(order.Price) {
-			qualifying = append(qualifying, order)
-		}
+// Matches returns the crossed orders nearest to the close first, using the
+// shared matcher. The returned fills are not yet applied to the book.
+func (b *SimulatedOrderBook) Matches(close decimal.Decimal, candleIndex int, feeRate decimal.Decimal) []execution.Fill {
+	eligible := b.OpenOrdersBefore(candleIndex)
+	orders := make([]execution.Order, 0, len(eligible))
+	for _, order := range eligible {
+		orders = append(orders, execution.Order{
+			ClientOrderID:  order.ClientOrderID,
+			Side:           execution.Side(order.Side),
+			Price:          order.Price,
+			Quantity:       order.Quantity,
+			FilledQuantity: order.FilledQuantity,
+			LevelSequence:  order.GridLevelSequence,
+		})
 	}
 
-	sort.SliceStable(qualifying, func(left, right int) bool {
-		leftDistance := qualifying[left].Price.Sub(close).Abs()
-		rightDistance := qualifying[right].Price.Sub(close).Abs()
-		if comparison := leftDistance.Compare(rightDistance); comparison != 0 {
-			return comparison < 0
-		}
+	return execution.Match(orders, execution.PricePath{Last: close}, feeRate)
+}
 
-		return qualifying[left].Price.Compare(qualifying[right].Price) < 0
-	})
+// ApplyMatch marks an order filled from a shared-matcher result.
+func (b *SimulatedOrderBook) ApplyMatch(order *SimulatedOrder, match execution.Fill, filledAt time.Time) Fill {
+	order.FilledQuantity = order.Quantity
+	order.Status = OrderFilled
 
-	return qualifying
+	result := Fill{
+		Sequence:          b.nextFillSequence,
+		Side:              strategy.Side(match.Side),
+		Price:             match.Price,
+		Quantity:          match.Quantity,
+		Fee:               match.Fee,
+		FeeCurrency:       b.quoteCurrency,
+		FilledAt:          filledAt,
+		ClientOrderID:     order.ClientOrderID,
+		GridLevelSequence: order.GridLevelSequence,
+	}
+	b.nextFillSequence++
+
+	return result
 }
 
 // Fill fills the order's remaining quantity using the shared matcher. The
@@ -150,24 +164,7 @@ func (b *SimulatedOrderBook) Fill(order *SimulatedOrder, filledAt time.Time, mar
 		return Fill{}
 	}
 
-	fill := matched[0]
-	order.FilledQuantity = order.Quantity
-	order.Status = OrderFilled
-
-	result := Fill{
-		Sequence:          b.nextFillSequence,
-		Side:              strategy.Side(fill.Side),
-		Price:             fill.Price,
-		Quantity:          fill.Quantity,
-		Fee:               fill.Fee,
-		FeeCurrency:       b.quoteCurrency,
-		FilledAt:          filledAt,
-		ClientOrderID:     order.ClientOrderID,
-		GridLevelSequence: order.GridLevelSequence,
-	}
-	b.nextFillSequence++
-
-	return result
+	return b.ApplyMatch(order, matched[0], filledAt)
 }
 
 // Cancel cancels an open order by client order id.

@@ -72,7 +72,7 @@ func TestRuntimeControlAndTickIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("connect: %v", err)
 	}
-	defer pool.Close()
+	t.Cleanup(pool.Close)
 
 	email := fmt.Sprintf("runtime-integration-%d@example.test", time.Now().UnixNano())
 	var userID int64
@@ -305,7 +305,7 @@ func TestReconcilerCancelsPaperOrdersForLostKillSwitch(t *testing.T) {
 	if err != nil {
 		t.Fatalf("connect: %v", err)
 	}
-	defer pool.Close()
+	t.Cleanup(pool.Close)
 	suffix := time.Now().UnixNano()
 	var userID int64
 	if err := pool.QueryRow(ctx,
@@ -354,7 +354,7 @@ func TestStartAppliesPendingStrategyReset(t *testing.T) {
 	if err != nil {
 		t.Fatalf("connect: %v", err)
 	}
-	defer pool.Close()
+	t.Cleanup(pool.Close)
 	suffix := time.Now().UnixNano()
 	var userID, botID int64
 	if err := pool.QueryRow(ctx,
@@ -401,7 +401,7 @@ func TestReconcilerRetriesPausedCancellation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("connect: %v", err)
 	}
-	defer pool.Close()
+	t.Cleanup(pool.Close)
 	suffix := time.Now().UnixNano()
 	var userID, botID int64
 	if err := pool.QueryRow(ctx,
@@ -454,7 +454,7 @@ func TestStartRefreshesStaleTimestampBeforeReconcile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("connect: %v", err)
 	}
-	defer pool.Close()
+	t.Cleanup(pool.Close)
 	suffix := time.Now().UnixNano()
 	var userID, botID int64
 	if err := pool.QueryRow(ctx,
@@ -638,7 +638,7 @@ func TestArchivedBotIgnoresControlCommands(t *testing.T) {
 	if err != nil {
 		t.Fatalf("connect: %v", err)
 	}
-	defer pool.Close()
+	t.Cleanup(pool.Close)
 
 	suffix := time.Now().UnixNano()
 	var userID int64
@@ -691,7 +691,7 @@ func TestReconcilerIgnoresArchivedBots(t *testing.T) {
 	if err != nil {
 		t.Fatalf("connect: %v", err)
 	}
-	defer pool.Close()
+	t.Cleanup(pool.Close)
 
 	suffix := time.Now().UnixNano()
 	var userID int64
@@ -746,7 +746,7 @@ func TestDueSelectionExcludesArchivedBots(t *testing.T) {
 	if err != nil {
 		t.Fatalf("connect: %v", err)
 	}
-	defer pool.Close()
+	t.Cleanup(pool.Close)
 
 	suffix := time.Now().UnixNano()
 	var userID int64
@@ -805,7 +805,7 @@ func TestAccountDailyLossIncludesArchivedBalances(t *testing.T) {
 	if err != nil {
 		t.Fatalf("connect: %v", err)
 	}
-	defer pool.Close()
+	t.Cleanup(pool.Close)
 
 	suffix := time.Now().UnixNano()
 	var userID int64
@@ -871,7 +871,7 @@ func TestRestartGraceKeepsRunningBotAfterDowntime(t *testing.T) {
 	if err != nil {
 		t.Fatalf("connect: %v", err)
 	}
-	defer pool.Close()
+	t.Cleanup(pool.Close)
 
 	_, botID := insertStaleRunningBot(t, ctx, pool)
 
@@ -905,7 +905,7 @@ func TestRestartGraceStillPausesAfterThreshold(t *testing.T) {
 	if err != nil {
 		t.Fatalf("connect: %v", err)
 	}
-	defer pool.Close()
+	t.Cleanup(pool.Close)
 
 	_, botID := insertStaleRunningBot(t, ctx, pool)
 
@@ -937,7 +937,7 @@ func TestApplyDesiredRefreshesStaleGraceForLateStartingBot(t *testing.T) {
 	if err != nil {
 		t.Fatalf("connect: %v", err)
 	}
-	defer pool.Close()
+	t.Cleanup(pool.Close)
 
 	_, botID := insertLateStartingBot(t, ctx, pool)
 
@@ -976,7 +976,7 @@ func TestRunSchedulerDrainsInFlightTick(t *testing.T) {
 	if err != nil {
 		t.Fatalf("connect: %v", err)
 	}
-	defer pool.Close()
+	t.Cleanup(pool.Close)
 
 	_, _ = insertStaleRunningBot(t, ctx, pool)
 
@@ -1045,7 +1045,7 @@ func TestPositionLimitEventsAggregateAndThrottle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("connect: %v", err)
 	}
-	defer pool.Close()
+	t.Cleanup(pool.Close)
 
 	suffix := time.Now().UnixNano()
 	var userID int64

@@ -1,8 +1,8 @@
 # Engine parity scenarios
 
-These are the executable cases the execution-parity suite must cover. Each row
-names the shared input, the decision each mode must reach, and the fixture that
-will carry it once the shared kernel exists (task 3.12).
+These are the executable cases the execution-parity suite covers. Each row
+names the shared input and the decision each mode must reach. The JSON fixtures
+live beside the kernel tests and the DB-backed case runs under `make parity`.
 
 Format: amounts are decimal strings; `Q` is the bot's free quote inventory and
 `fee` is the bot fee rate. Live consumes venue fills, so live matching rows are

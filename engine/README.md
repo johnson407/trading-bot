@@ -272,9 +272,8 @@ engine/
   internal/plan/              internal setup-plan evaluator and HTTP handler
   internal/exchange/          gated live clients (Binance, MAX), rules, redaction
   internal/decimal/           PHP Decimal scale-16 bcmath-compatible arithmetic
-  internal/execution/         order admission, matching, grid reconcile, portfolio accounting
+  internal/execution/         order admission, matching, grid reconcile, portfolio accounting, exit rules
   internal/strategy/          pure simple/dynamic/martingale/trailing strategies
-  internal/execution/          order admission, matching, grid reconcile, exit rules
   internal/credentials/       AES-256-CBC Crypt::encryptString-compatible decryption
   internal/backtest/          deterministic replay, sweep plans, Postgres runner, stale failer
   internal/goldenfixture/     locates tests/golden/engine for parity tests
@@ -332,16 +331,17 @@ plus decrypting the stub ciphertexts with current and previous keys and
 redaction. Live-start, position/open-order/inventory, daily-loss, and
 failure-threshold behaviour is covered by the runtime integration tests.
 
-The tick, grid, paper-fill, and strategy parity tests read the committed PHP
-golden fixtures. They cover due-check interval/minimum/paused-stopped skips, the
-cache guard, job uniqueness/overlap policy, stale thresholds,
-arithmetic/geometric/dynamic grid generation, derivation errors, grid creation,
-level matching, fill-driven sync, trailing recenter, paper-fill crossing and
-ordering, partial quantities, fees, skipped filled/canceled orders,
-tick-time cross-and-recross for both sides, and every simple-grid,
-dynamic-grid, martingale-grid, and trailing-grid strategy case (including the
-exact decimal state, levels, order intents, cancels, cap events, trailing
-recenters, and validation errors).
+The strategy and risk parity tests read the committed PHP golden fixtures. The
+strategy fixtures cover arithmetic/geometric/dynamic grid generation, derivation
+errors, trailing recenter, and every simple-grid, dynamic-grid, martingale-grid,
+and trailing-grid case (including the exact decimal state, levels, order
+intents, cancels, cap events, trailing recenters, and validation errors). The
+execution matcher golden test reads `paper_fills.json` and covers paper-fill
+crossing and ordering, partial quantities, fees, skipped filled/canceled
+orders, and tick-time cross-and-recross for both sides. Runtime integration
+tests cover the due-check interval/minimum/paused-stopped skips, grid creation
+and fill-driven sync, the cache guard, job uniqueness/overlap policy, and stale
+thresholds.
 
 The backtest parity tests read `backtest_replay.json` and `backtest_sweep.json`.
 They compare all 14 replay cases (metrics, fills, equity curve, final state,

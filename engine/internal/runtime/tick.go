@@ -248,7 +248,7 @@ func (r *Runtime) tickBot(ctx context.Context, botID int64) (retErr error) {
 		MarkPrice:     price,
 		AverageEntry:  bot.AverageEntry,
 		BaseInventory: bot.Base,
-	}, execution.RiskLimits{ExitRules: exitRules})
+	}, execution.RiskLimits{ExitRules: exitRules, SkipDailyLoss: true})
 
 	accountLoss := false
 	if risk.Action == execution.RiskNone {
@@ -1430,6 +1430,9 @@ func (r *Runtime) processPaperFills(ctx context.Context, bot *Bot, active *gridS
 	var eligible []execution.Order
 	byClient := map[string]openOrder{}
 	for _, order := range orders {
+		if order.Status == "pending" {
+			continue
+		}
 		if order.OpenedAt != nil && !order.OpenedAt.Before(before) {
 			continue
 		}

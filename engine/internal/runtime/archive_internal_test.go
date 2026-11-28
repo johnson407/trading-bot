@@ -27,7 +27,7 @@ func TestArchivedBotIgnoresInFlightWrites(t *testing.T) {
 	if err != nil {
 		t.Fatalf("connect: %v", err)
 	}
-	defer pool.Close()
+	t.Cleanup(pool.Close)
 
 	email := "runtime-archive-" + time.Now().UTC().Format("20060102150405.000000000") + "@example.test"
 	var userID int64

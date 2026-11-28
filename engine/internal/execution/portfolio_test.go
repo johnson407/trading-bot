@@ -95,6 +95,18 @@ func TestPortfolioEquityAndUnrealized(t *testing.T) {
 	assertDecimal(t, "flat unrealized", flat.Unrealized(d("110")), decimal.Zero())
 }
 
+func TestPortfolioApplyRejectsOversell(t *testing.T) {
+	portfolio := execution.Portfolio{Base: d("1"), Quote: d("1000"), AverageEntry: d("100")}
+
+	if err := portfolio.Apply(execution.Fill{
+		Side:     execution.SideSell,
+		Price:    d("110"),
+		Quantity: d("2"),
+	}); err == nil {
+		t.Fatal("expected an error when selling more base than is available")
+	}
+}
+
 func TestPortfolioApplyRejectsUnknownSide(t *testing.T) {
 	portfolio := execution.Portfolio{Quote: d("1000")}
 

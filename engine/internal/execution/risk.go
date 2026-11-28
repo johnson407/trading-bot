@@ -15,6 +15,8 @@ const (
 type RiskLimits struct {
 	DailyLossLimit decimal.Decimal
 	ExitRules      ExitRules
+	// SkipDailyLoss evaluates protective exits only.
+	SkipDailyLoss bool
 }
 
 // RiskState is the profit-and-loss state evaluated by CheckRisk.
@@ -61,7 +63,7 @@ func CheckRisk(state RiskState, limits RiskLimits) RiskDecision {
 		}
 	}
 
-	if !limits.DailyLossLimit.IsPositive() {
+	if limits.SkipDailyLoss {
 		return RiskDecision{Action: RiskNone}
 	}
 

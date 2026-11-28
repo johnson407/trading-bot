@@ -583,12 +583,7 @@ func (r *Runtime) applyLiveOrder(ctx context.Context, bot *Bot, orderID int64, p
 			price = remote.Price
 		}
 
-		fee := decimal.Zero()
-		if remote.Fee != nil && remote.FilledQuantity.IsPositive() {
-			if computed, divErr := remote.Fee.Mul(delta).Div(remote.FilledQuantity); divErr == nil {
-				fee = computed
-			}
-		}
+		fee := liveFillFee(price, delta, remote.FilledQuantity, bot.FeeRate, remote.Fee)
 
 		fill := execution.Fill{
 			ClientOrderID: remote.ClientOrderID,
@@ -911,6 +906,23 @@ func (r *Runtime) liveBalanceAllowsStart(ctx context.Context, bot *Bot) error {
 	}
 
 	return nil
+}
+
+func liveFillFee(price, quantity, filledQuantity, configuredRate decimal.Decimal, reported *decimal.Decimal) decimal.Decimal {
+	if !quantity.IsPositive() || !filledQuantity.IsPositive() {
+		return decimal.Zero()
+	}
+
+	if reported != nil {
+		fee, err := reported.Mul(quantity).Div(filledQuantity)
+		if err != nil {
+			return decimal.Zero()
+		}
+
+		return fee
+	}
+
+	return price.Mul(quantity).Mul(configuredRate)
 }
 
 func (r *Runtime) cancelLiveOrder(ctx context.Context, bot *Bot, order openOrder) (bool, error) {

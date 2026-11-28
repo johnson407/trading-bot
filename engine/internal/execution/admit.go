@@ -71,6 +71,12 @@ func Admit(candidate Candidate, state AdmissionState, limits AdmissionLimits) Ve
 		}
 	}
 
+	// The open-order cap was checked before the position limit in both
+	// original paths; keep that order so skip counters and events match.
+	if state.OpenOrderCount+1 > limits.MaxOpenOrders {
+		return Verdict{Reason: ReasonOpenOrderLimit}
+	}
+
 	projected := zeroOrValue(state.BaseInventory).Abs().Mul(candidate.Price).Add(openBuyNotional)
 	if candidate.Side == SideBuy {
 		projected = projected.Add(notional)
@@ -82,10 +88,6 @@ func Admit(candidate Candidate, state AdmissionState, limits AdmissionLimits) Ve
 	}
 	if projected.GreaterThan(limits.MaxPositionNotional) {
 		return Verdict{Reason: ReasonPositionLimit, ProjectedNotional: projected}
-	}
-
-	if state.OpenOrderCount+1 > limits.MaxOpenOrders {
-		return Verdict{Reason: ReasonOpenOrderLimit}
 	}
 
 	return Verdict{Allowed: true, ProjectedNotional: projected}

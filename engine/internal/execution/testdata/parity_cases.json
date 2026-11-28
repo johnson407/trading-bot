@@ -157,7 +157,7 @@
       "expect": {"base": "0", "quote": "1010", "average_entry": "0", "realized_pnl": "10", "fees": "0"}
     }
   ],
-  "live_venue": [
+  "venue_accounting": [
     {
       "label": "fake venue admission, replacement, and fill",
       "candidate": {"side": "buy", "price": "100", "quantity": "1"},

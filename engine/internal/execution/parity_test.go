@@ -14,13 +14,13 @@ import (
 )
 
 type parityFixture struct {
-	Admission  []admissionCase  `json:"admission"`
-	Risk       []riskCase       `json:"risk"`
-	Fill       []fillCase       `json:"fill"`
-	Grid       []gridCase       `json:"grid"`
-	Accounting []accountingCase `json:"accounting"`
-	LiveVenue  []liveVenueCase  `json:"live_venue"`
-	Resolution []resolutionCase `json:"resolution"`
+	Admission       []admissionCase  `json:"admission"`
+	Risk            []riskCase       `json:"risk"`
+	Fill            []fillCase       `json:"fill"`
+	Grid            []gridCase       `json:"grid"`
+	Accounting      []accountingCase `json:"accounting"`
+	VenueAccounting []liveVenueCase  `json:"venue_accounting"`
+	Resolution      []resolutionCase `json:"resolution"`
 }
 
 type orderFixture struct {
@@ -313,7 +313,7 @@ func runParityFixture(path string) error {
 		}
 	}
 
-	for _, testCase := range fixture.LiveVenue {
+	for _, testCase := range fixture.VenueAccounting {
 		verdict := execution.Admit(
 			execution.Candidate{
 				Side:     execution.Side(testCase.Candidate.Side),

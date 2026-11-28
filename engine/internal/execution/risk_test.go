@@ -115,13 +115,13 @@ func TestCheckRiskTakeProfitAndRangeExits(t *testing.T) {
 	}
 }
 
-func TestCheckRiskIgnoresUnsetDailyLimit(t *testing.T) {
+func TestCheckRiskPausesAtZeroDailyLimit(t *testing.T) {
 	decision := execution.CheckRisk(execution.RiskState{
 		RealizedPnL: d("-1000"),
 		MarkPrice:   d("100"),
 	}, execution.RiskLimits{})
 
-	if decision.Action != execution.RiskNone {
-		t.Fatalf("expected no action without a daily limit, got %+v", decision)
+	if decision.Action != execution.RiskPauseAndCancel || decision.Reason != "risk.daily_loss" {
+		t.Fatalf("expected a zero daily limit to pause, got %+v", decision)
 	}
 }

@@ -6,7 +6,7 @@ The Go engine works, but its execution semantics are copied rather than shared. 
 
 With live/backtest parity now a hard requirement and the fleet expected to stay small (at most ~5 bots), the dominant risk is maintenance drift: a fix applied to one execution path silently leaves the others wrong, and no test can see the divergence. This change single-sources execution semantics, gives the runtime a testable persistence boundary, and removes the duplicate copies before they diverge further.
 
-Runtime behavior is preserved except for one documented item: capital reservation becomes fee-inclusive on resting buys, so a marginal order can now be rejected. The `strategy-engine` stop and cap-event contract is retained; only its unrequired internal ladder helper is removed.
+Runtime behavior is preserved except for two documented items: capital reservation becomes fee-inclusive on resting buys, so a marginal order can now be rejected, and an unreported live exchange fee now falls back to the bot's configured rate instead of recording zero. The `strategy-engine` stop and cap-event contract is retained; only its unrequired internal ladder helper is removed.
 
 ## What Changes
 
@@ -28,7 +28,7 @@ Phased, deletion-first. Each phase is independently mergeable and verifiable.
   - Cache exchange rules per exchange/symbol with a TTL instead of downloading `exchangeInfo` before every placement batch.
   - Preserve per-order risk gating and the exact live safety confirmations.
 
-- **Phase 3 — Shared execution kernel (behavior-preserving except the documented capital rule).**
+- **Phase 3 — Shared execution kernel (behavior-preserving except the documented capital and live-fee fallback rules).**
   - One order-admission gate (capital, position notional, open-order cap) used by live, paper, and replay.
   - One pre-tick risk action (daily loss and protective exits) that pauses and cancels; it is not an order-level rejection.
   - One fill matcher used by paper and replay, filling at the better of the limit and the observed price. Live consumes venue-reported fills and applies the same accounting rules to the quote-equivalent fee it supplies.
@@ -50,7 +50,7 @@ Phased, deletion-first. Each phase is independently mergeable and verifiable.
   - Stop paying for unused market data (or consume bid/ask); coalesce REST fallback and write results back to the price cache.
   - Route duplicated configuration defaults and base URLs through `config` and one Binance URL constant.
 
-- **BREAKING (internal only):** removed packages, interface members, and snapshot fields listed above. No HTTP route, response shape, database schema, or configuration-key changes. The user-visible effects are the fee-inclusive capital reservation and the corrected paper fill documentation; live trading remains opt-in and gated.
+- **BREAKING (internal only):** removed packages, interface members, and snapshot fields listed above. No HTTP route, response shape, database schema, or configuration-key changes. The user-visible effects are the fee-inclusive capital reservation, the corrected paper fill documentation, and using the configured fee rate when a live venue omits the fee; live trading remains opt-in and gated.
 
 ## Capabilities
 
@@ -60,7 +60,7 @@ Phased, deletion-first. Each phase is independently mergeable and verifiable.
 
 ### Modified Capabilities
 
-- `risk-controls`: the **Live fill fees** requirement is aligned with the deliberate current behavior that a fee in the base or a third asset is recorded with its currency but does not change quote inventory, realized profit and loss, or fees paid. This is a documentation/spec correction, not a runtime behavior change; the existing live integration test already asserts it. No other `risk-controls` requirement changes. `bot-runtime`, `backtesting`, `strategy-engine`, `exchange-connectivity`, and `grid-trading` requirements continue to hold; this change removes duplicate implementations and makes the parity expectation explicit. The stop decision, cap event, close-only fill rule, and cancel-all-on-grid-replacement behavior are preserved.
+- `risk-controls`: the **Live fill fees** requirement keeps the configured-rate fallback and the deliberate rule that a fee in the base or a third asset is recorded with its currency but does not change quote inventory, realized profit and loss, or fees paid. The fallback is now implemented in the Go live path; the doc previously described a dead PHP resolver. No other `risk-controls` requirement changes. `bot-runtime`, `backtesting`, `strategy-engine`, `exchange-connectivity`, and `grid-trading` requirements continue to hold; this change removes duplicate implementations and makes the parity expectation explicit. The stop decision, cap event, close-only fill rule, and cancel-all-on-grid-replacement behavior are preserved.
 
 ## Impact
 

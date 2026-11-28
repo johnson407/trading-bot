@@ -26,7 +26,7 @@ func TestPaperTickParityWithSharedKernel(t *testing.T) {
 	if err != nil {
 		t.Fatalf("connect: %v", err)
 	}
-	defer pool.Close()
+	t.Cleanup(pool.Close)
 
 	email := fmt.Sprintf("parity-paper-%d@example.test", time.Now().UnixNano())
 	var userID int64

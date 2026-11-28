@@ -5,7 +5,11 @@
 // without pulling in a database, an exchange, or the scheduler.
 package execution
 
-import "github.com/johnson407/trading-bot/engine/internal/decimal"
+import (
+	"fmt"
+
+	"github.com/johnson407/trading-bot/engine/internal/decimal"
+)
 
 // Side is the order side. It stays string-backed so SQL inserts, persisted
 // strategy JSON, and golden fixtures keep their current representation.
@@ -84,6 +88,9 @@ func (p *Portfolio) Apply(fill Fill) error {
 		p.Quote = p.Quote.Sub(notional).Sub(fill.QuoteFee)
 		p.RealizedPnL = p.RealizedPnL.Sub(fill.QuoteFee)
 	case SideSell:
+		if fill.Quantity.GreaterThan(p.Base) {
+			return fmt.Errorf("cannot sell %s base units; only %s available", fill.Quantity.String(), p.Base.String())
+		}
 		p.RealizedPnL = p.RealizedPnL.Add(fill.Price.Sub(p.AverageEntry).Mul(fill.Quantity)).Sub(fill.QuoteFee)
 		p.Base = p.Base.Sub(fill.Quantity)
 		p.Quote = p.Quote.Add(notional).Sub(fill.QuoteFee)
