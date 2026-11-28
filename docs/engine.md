@@ -426,6 +426,15 @@ is proven against the committed stub ciphertexts in
 `tests/golden/engine/credentials_ciphertext.json`. It never reads `APP_KEY` or
 `.env`; callers supply the key, and `Redact` / `SafeError` keep it out of logs.
 
+Live clients are reused per bot. `main` creates one `*http.Client` with bounded
+transport limits and injects it through `exchange.Factory`, so every venue
+adapter shares the connection pool. `runtime.ClientCache` keeps a client per bot
+and checks a fingerprint of the venue, testnet flag, and encrypted credential
+columns on each call; rotating a credential rebuilds the client without a
+restart. The rules endpoint is cached per symbol for one hour with a
+single-flight miss, and the cache is scoped to the client so a replacement
+refetches.
+
 ## Local verification
 
 The repository root is mounted so Go tests can read the committed fixtures:

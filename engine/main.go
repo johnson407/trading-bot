@@ -159,18 +159,31 @@ func run() error {
 		Key:          cfg.AppKey,
 		PreviousKeys: cfg.AppPreviousKeys,
 	}
+	// One transport and connection pool serve every live venue client. The
+	// factory passes it to each adapter; per-bot clients differ only in
+	// credentials and venue, not in transport.
+	exchangeHTTPClient := &http.Client{
+		Timeout: 10 * time.Second,
+		Transport: &http.Transport{
+			Proxy:                 http.ProxyFromEnvironment,
+			MaxIdleConns:          100,
+			MaxIdleConnsPerHost:   20,
+			IdleConnTimeout:       90 * time.Second,
+			TLSHandshakeTimeout:   10 * time.Second,
+			ExpectContinueTimeout: time.Second,
+		},
+	}
 	exchangeFactory := exchange.Factory{
-		BaseURL: cfg.TradingExchangeBaseURL,
-		Sandbox: cfg.TradingExchangeSandbox,
+		BaseURL:    cfg.TradingExchangeBaseURL,
+		Sandbox:    cfg.TradingExchangeSandbox,
+		HTTPClient: exchangeHTTPClient,
 	}
 
-	tradingRuntime := runtime.New(
-		pool,
-		prices,
-		logger,
-		runtime.WithLiveTrading(cfg.LiveTrading),
-		runtime.WithOrderSyncInterval(cfg.TradingOrderSync),
-		runtime.WithLiveClients(func(ctx context.Context, bot *runtime.Bot) (exchange.Client, error) {
+	liveClients := runtime.NewClientCache(
+		func(ctx context.Context, bot *runtime.Bot) (string, error) {
+			return credentialLoader.Fingerprint(ctx, bot.ID)
+		},
+		func(ctx context.Context, bot *runtime.Bot) (exchange.Client, error) {
 			credential, err := credentialLoader.Load(ctx, bot.ID)
 			if err != nil {
 				return nil, err
@@ -181,8 +194,20 @@ func run() error {
 				return nil, err
 			}
 
-			return exchange.GuardedClient{Enabled: cfg.LiveTrading, Client: client}, nil
-		}),
+			return exchange.GuardedClient{
+				Enabled: cfg.LiveTrading,
+				Client:  runtime.NewRulesCacheClient(client, time.Hour),
+			}, nil
+		},
+	)
+
+	tradingRuntime := runtime.New(
+		pool,
+		prices,
+		logger,
+		runtime.WithLiveTrading(cfg.LiveTrading),
+		runtime.WithOrderSyncInterval(cfg.TradingOrderSync),
+		runtime.WithLiveClients(liveClients.Client),
 	)
 
 	heartbeatWriter := heartbeat.NewWriter(redisHeartbeatSetter{client: redisClient})

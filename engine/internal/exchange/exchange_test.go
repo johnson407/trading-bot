@@ -85,6 +85,36 @@ func TestFactoryHonorsSandboxAndRejectsMAXSandbox(t *testing.T) {
 	}
 }
 
+func TestFactorySharesInjectedHTTPTransport(t *testing.T) {
+	transport := &http.Transport{}
+	shared := &http.Client{Transport: transport}
+	factory := Factory{HTTPClient: shared}
+
+	first, err := factory.Client("binance", binanceTestCredential())
+	if err != nil {
+		t.Fatalf("first client: %v", err)
+	}
+	second, err := factory.Client("binance", binanceTestCredential())
+	if err != nil {
+		t.Fatalf("second client: %v", err)
+	}
+
+	firstBinance, ok := first.(*Binance)
+	if !ok {
+		t.Fatalf("first client = %T, want *Binance", first)
+	}
+	secondBinance, ok := second.(*Binance)
+	if !ok {
+		t.Fatalf("second client = %T, want *Binance", second)
+	}
+	if firstBinance.httpClient != shared || secondBinance.httpClient != shared {
+		t.Fatal("factory did not inject the shared HTTP client")
+	}
+	if firstBinance.httpClient.Transport != transport || secondBinance.httpClient.Transport != transport {
+		t.Fatal("clients do not share the injected transport")
+	}
+}
+
 func TestBinancePlacesSignedLimitOrder(t *testing.T) {
 	var seen atomic.Int32
 

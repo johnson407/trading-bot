@@ -253,14 +253,19 @@ func BenchmarkTenOrderCancel(b *testing.B) {
 	botID := benchLiveBotWithOrders(b, pool, userID)
 
 	client := &benchClient{}
+	clients := NewClientCache(
+		func(context.Context, *Bot) (string, error) { return "bench", nil },
+		func(context.Context, *Bot) (exchange.Client, error) {
+			client.credentialLoads++
+			client.clientConstructions++
+
+			return client, nil
+		},
+	)
 	rt := New(pool, benchMarket{price: decimal.MustParse("100")},
 		slog.New(slog.NewTextHandler(discardWriter{}, nil)),
 		WithLiveTrading(true),
-		WithLiveClients(func(context.Context, *Bot) (exchange.Client, error) {
-			client.credentialLoads++
-			client.clientConstructions++
-			return client, nil
-		}),
+		WithLiveClients(clients.Client),
 	)
 	ctx := b.Context()
 
@@ -271,6 +276,7 @@ func BenchmarkTenOrderCancel(b *testing.B) {
 	for index := 0; index < b.N; index++ {
 		b.StopTimer()
 		resetBenchOrders(b, pool, botID)
+		clients.Forget(botID)
 		client.credentialLoads = 0
 		client.clientConstructions = 0
 		tracer.statements = 0

@@ -20,11 +20,11 @@
 
 ## Phase 2 — Live I/O
 
-- [ ] 2.1 Create one `*http.Client` in `engine/main.go` with explicit transport limits and inject it through `exchange.Factory.HTTPClient`; verify a test asserts two `NewBinance` calls share the same transport pointer.
-- [ ] 2.2 Add `runtime.ClientCache` keyed by bot ID with a fingerprint over exchange, testnet, and the encrypted credential columns; route place, sync, balance, and cancel through it. Verify a rotation test builds a new client and a repeat call returns the cached one.
-- [ ] 2.3 Cache `exchange.Client.Rules` per symbol with a one-hour TTL and single-flight invalidation on client replacement; verify a test proves the second placement makes no rules request and a replaced client refetches.
-- [ ] 2.4 Update `docs/engine.md` with client reuse, credential-rotation invalidation, and the rules TTL; verify the documented behavior matches the tests.
-- [ ] 2.5 Phase 2 gate: run the live integration suite (`CCXT_TESTNET` still off) and the ten-order cancel benchmark from 0.1; confirm one credential load and one client construction per cancel batch.
+- [x] 2.1 Create one `*http.Client` in `engine/main.go` with explicit transport limits and inject it through `exchange.Factory.HTTPClient`; verify a test asserts two `NewBinance` calls share the same transport pointer.
+- [x] 2.2 Add `runtime.ClientCache` keyed by bot ID with a fingerprint over exchange, testnet, and the encrypted credential columns; route place, sync, balance, and cancel through it. Verify a rotation test builds a new client and a repeat call returns the cached one.
+- [x] 2.3 Cache `exchange.Client.Rules` per symbol with a one-hour TTL and single-flight invalidation on client replacement; verify a test proves the second placement makes no rules request and a replaced client refetches.
+- [x] 2.4 Update `docs/engine.md` with client reuse, credential-rotation invalidation, and the rules TTL; verify the documented behavior matches the tests.
+- [x] 2.5 Phase 2 gate: run the live integration suite (`CCXT_TESTNET` still off) and the ten-order cancel benchmark from 0.1; confirm one credential load and one client construction per cancel batch.
 
 ## Phase 3 — Shared execution kernel
 
