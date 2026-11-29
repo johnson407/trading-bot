@@ -212,6 +212,7 @@ func run() error {
 		runtime.WithLiveClients(liveClients.Client),
 		runtime.WithTickStore(runtimeStore),
 		runtime.WithRuntimeStore(runtimeStore),
+		runtime.WithCommandStore(runtimeStore),
 	)
 
 	heartbeatWriter := heartbeat.NewWriter(redisHeartbeatSetter{client: redisClient})

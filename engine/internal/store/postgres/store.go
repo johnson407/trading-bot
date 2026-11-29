@@ -695,3 +695,96 @@ func (s *Store) BotActive(ctx context.Context, botID int64) (bool, error) {
 
 	return active, err
 }
+
+// SetStatus applies a command-plane status transition.
+func (s *Store) SetStatus(ctx context.Context, change runtime.StatusChange) error {
+	switch change.Status {
+	case "running":
+		_, err := s.pool.Exec(ctx,
+			`UPDATE bots
+			    SET status = 'running', last_tick_at = NULL, last_successful_tick_at = now(),
+			        consecutive_failures = 0, last_error = NULL,
+			        pause_reason = NULL, pause_reason_recorded_at = NULL, updated_at = now()
+			  WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL`,
+			change.BotID, change.UserID,
+		)
+		return err
+	case "paused":
+		_, err := s.pool.Exec(ctx,
+			`UPDATE bots
+			    SET status = 'paused', pause_reason = $2, pause_reason_recorded_at = now(), updated_at = now()
+			  WHERE id = $1 AND user_id = $3 AND deleted_at IS NULL`,
+			change.BotID, change.PauseCause, change.UserID,
+		)
+		return err
+	default:
+		_, err := s.pool.Exec(ctx,
+			`UPDATE bots
+			    SET status = $2, pause_reason = NULL, pause_reason_recorded_at = NULL, updated_at = now()
+			  WHERE id = $1 AND user_id = $3 AND deleted_at IS NULL`,
+			change.BotID, change.Status, change.UserID,
+		)
+		return err
+	}
+}
+
+// Pause records a safety or command pause.
+func (s *Store) Pause(ctx context.Context, change runtime.PauseChange) error {
+	_, err := s.pool.Exec(ctx,
+		`UPDATE bots
+		    SET status = 'paused', last_error = $2, pause_reason = $3,
+		        pause_reason_recorded_at = now(), updated_at = now()
+		  WHERE id = $1 AND deleted_at IS NULL`,
+		change.BotID, change.Message, change.Cause,
+	)
+	return err
+}
+
+// RecordRiskEvent inserts a risk event with the supplied pre-marshaled context.
+func (s *Store) RecordRiskEvent(ctx context.Context, userID, botID int64, typ, severity, message string, metadata []byte) error {
+	_, err := s.pool.Exec(ctx,
+		`INSERT INTO risk_events (user_id, bot_id, type, severity, message, context, created_at)
+		 VALUES ($1, NULLIF($2, 0), $3, $4, $5, $6::jsonb, now())`,
+		userID, botID, typ, severity, message, string(metadata),
+	)
+	return err
+}
+
+// RecordActivity inserts an activity row with the supplied pre-marshaled context.
+func (s *Store) RecordActivity(ctx context.Context, userID, botID int64, typ, severity, message string, metadata []byte) error {
+	_, err := s.pool.Exec(ctx,
+		`INSERT INTO activity_logs (user_id, bot_id, type, severity, message, context, created_at)
+		 VALUES ($1, NULLIF($2, 0), $3, $4, $5, $6::jsonb, now())`,
+		userID, botID, typ, severity, message, string(metadata),
+	)
+	return err
+}
+
+// KillSwitchBots returns the user's running, desired-paused bots.
+func (s *Store) KillSwitchBots(ctx context.Context, userID int64) ([]int64, error) {
+	rows, err := s.pool.Query(ctx,
+		`SELECT id FROM bots WHERE user_id = $1 AND status <> 'stopped' AND desired_status = 'paused' AND deleted_at IS NULL ORDER BY id`,
+		userID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
+// RunningCount returns the number of running bots.
+func (s *Store) RunningCount(ctx context.Context) (int, error) {
+	var count int
+	err := s.pool.QueryRow(ctx, `SELECT count(*) FROM bots WHERE status = 'running' AND deleted_at IS NULL`).Scan(&count)
+	return count, err
+}

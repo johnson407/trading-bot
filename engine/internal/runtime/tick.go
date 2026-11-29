@@ -800,7 +800,13 @@ func (r *Runtime) pauseOtherBots(ctx context.Context, userID, currentBotID int64
 
 func (r *Runtime) pause(ctx context.Context, bot *Bot, cause pauseCause, message, activityType, riskType, severity string) error {
 	cause = requirePauseCause(cause)
-	if _, err := r.pool.Exec(ctx,
+	if r.commandStore != nil {
+		if err := r.commandStore.Pause(ctx, PauseChange{BotID: bot.ID, Message: message, Cause: cause.String()}); err != nil {
+			r.logger.Error("pause write failed", "bot_id", bot.ID, "cause", cause.String(), "error_type", fmt.Sprintf("%T", err))
+
+			return fmt.Errorf("pause bot %d: %w", bot.ID, err)
+		}
+	} else if _, err := r.pool.Exec(ctx,
 		`UPDATE bots
 		    SET status = 'paused', last_error = $2, pause_reason = $3,
 		        pause_reason_recorded_at = now(), updated_at = now()

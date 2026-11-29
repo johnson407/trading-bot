@@ -107,6 +107,7 @@ type riskEventKey struct {
 type Runtime struct {
 	tickStore          TickStore
 	runtimeStore       RuntimeStore
+	commandStore       CommandStore
 	pool               *pgxpool.Pool
 	market             Market
 	logger             *slog.Logger
@@ -282,7 +283,9 @@ func (r *Runtime) applyStatus(ctx context.Context, command protocol.Envelope, st
 	// retried command still performs the cancellation work. Starting also
 	// refreshes stale timestamps so the reconciler does not pause the bot
 	// before its first due tick.
-	if status == "running" {
+	if r.commandStore != nil {
+		err = r.commandStore.SetStatus(ctx, StatusChange{BotID: command.BotID, UserID: command.UserID, Status: status, PauseCause: pauseCauseUser.String()})
+	} else if status == "running" {
 		_, err = r.pool.Exec(ctx,
 			`UPDATE bots
 			    SET status = 'running', last_tick_at = NULL, last_successful_tick_at = now(),
@@ -510,25 +513,33 @@ func (r *Runtime) killSwitch(ctx context.Context, command protocol.Envelope) err
 		return fmt.Errorf("kill_switch is missing user_id")
 	}
 
-	rows, err := r.pool.Query(ctx,
-		`SELECT id FROM bots WHERE user_id = $1 AND status <> 'stopped' AND desired_status = 'paused' AND deleted_at IS NULL ORDER BY id`,
-		command.UserID,
-	)
-	if err != nil {
-		return fmt.Errorf("load kill-switch bots: %w", err)
-	}
-	defer rows.Close()
-
 	var ids []int64
-	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
+	if r.commandStore != nil {
+		var err error
+		ids, err = r.commandStore.KillSwitchBots(ctx, command.UserID)
+		if err != nil {
+			return fmt.Errorf("load kill-switch bots: %w", err)
+		}
+	} else {
+		rows, err := r.pool.Query(ctx,
+			`SELECT id FROM bots WHERE user_id = $1 AND status <> 'stopped' AND desired_status = 'paused' AND deleted_at IS NULL ORDER BY id`,
+			command.UserID,
+		)
+		if err != nil {
+			return fmt.Errorf("load kill-switch bots: %w", err)
+		}
+		defer rows.Close()
+
+		for rows.Next() {
+			var id int64
+			if err := rows.Scan(&id); err != nil {
+				return err
+			}
+			ids = append(ids, id)
+		}
+		if err := rows.Err(); err != nil {
 			return err
 		}
-		ids = append(ids, id)
-	}
-	if err := rows.Err(); err != nil {
-		return err
 	}
 
 	var failures []error
@@ -570,6 +581,13 @@ func (r *Runtime) killSwitch(ctx context.Context, command protocol.Envelope) err
 
 // RunningCount reports bots currently claimed as running for the heartbeat.
 func (r *Runtime) RunningCount(ctx context.Context) int {
+	if r.commandStore != nil {
+		count, err := r.commandStore.RunningCount(ctx)
+		if err != nil {
+			return 0
+		}
+		return count
+	}
 	var count int
 	if err := r.pool.QueryRow(ctx, `SELECT count(*) FROM bots WHERE status = 'running' AND deleted_at IS NULL`).Scan(&count); err != nil {
 		return 0
@@ -1267,11 +1285,16 @@ func (r *Runtime) FeedSymbols(ctx context.Context) ([]string, error) {
 
 func (r *Runtime) activity(ctx context.Context, userID, botID int64, typ, severity, message string, context map[string]any) {
 	encoded, _ := json.Marshal(withTickCorrelation(ctx, context))
-	_, err := r.pool.Exec(ctx,
-		`INSERT INTO activity_logs (user_id, bot_id, type, severity, message, context, created_at)
-		 VALUES ($1, NULLIF($2, 0), $3, $4, $5, $6::jsonb, now())`,
-		userID, botID, typ, severity, message, string(encoded),
-	)
+	var err error
+	if r.commandStore != nil {
+		err = r.commandStore.RecordActivity(ctx, userID, botID, typ, severity, message, encoded)
+	} else {
+		_, err = r.pool.Exec(ctx,
+			`INSERT INTO activity_logs (user_id, bot_id, type, severity, message, context, created_at)
+			 VALUES ($1, NULLIF($2, 0), $3, $4, $5, $6::jsonb, now())`,
+			userID, botID, typ, severity, message, string(encoded),
+		)
+	}
 	if err != nil {
 		r.logger.Error("record activity failed", "type", typ, "bot_id", botID, "error_type", fmt.Sprintf("%T", err))
 	}
@@ -1283,11 +1306,15 @@ func (r *Runtime) riskEvent(ctx context.Context, userID, botID int64, typ, sever
 		r.logger.Error("encode risk event context failed", "type", typ, "error_type", fmt.Sprintf("%T", err))
 		return err
 	}
-	_, err = r.pool.Exec(ctx,
-		`INSERT INTO risk_events (user_id, bot_id, type, severity, message, context, created_at)
-		 VALUES ($1, NULLIF($2, 0), $3, $4, $5, $6::jsonb, now())`,
-		userID, botID, typ, severity, message, string(encoded),
-	)
+	if r.commandStore != nil {
+		err = r.commandStore.RecordRiskEvent(ctx, userID, botID, typ, severity, message, encoded)
+	} else {
+		_, err = r.pool.Exec(ctx,
+			`INSERT INTO risk_events (user_id, bot_id, type, severity, message, context, created_at)
+			 VALUES ($1, NULLIF($2, 0), $3, $4, $5, $6::jsonb, now())`,
+			userID, botID, typ, severity, message, string(encoded),
+		)
+	}
 	if err != nil {
 		r.logger.Error("record risk event failed", "type", typ, "error_type", fmt.Sprintf("%T", err))
 		return err
