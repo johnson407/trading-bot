@@ -63,6 +63,12 @@ Producers write the JSON to a stream field named `envelope`. The engine also
 accepts `data` or `payload` as a compatibility fallback, but new producers
 should use `envelope`.
 
+The consumer decodes and normalizes the envelope once. If `bot_id` or `user_id`
+is present only inside the payload, the decoded envelope copies it into the
+top-level field before validation and command handling, so a payload-only id
+validates and executes against the same bot. New producers should send both ids
+at the top level.
+
 ### Version handling and idempotency
 
 - A higher `v` is decoded but **not executed**. The engine logs it without
@@ -239,6 +245,22 @@ observed it running are older than `max(180s, tick_interval_seconds + 30s)`.
 This per-bot restart grace means engine downtime longer than the threshold does
 not pause a bot before its first post-restart tick. If ticks keep failing for
 the full grace, the usual `bot.stale` / `risk.stale_tick` pause-and-cancel runs.
+
+### Tick persistence lifecycle
+
+A tick begins with one `TickStore.LoadTick` call. The returned `TickSnapshot`
+contains the bot row, settings, strategy configuration and state, active grid
+and levels, open orders, risk limits, and account risk. The tick then performs
+its market, strategy, and risk work in memory.
+
+Durable tick writes are collected into one `TickChange`: fills, order changes,
+inventory and ledger entries, grid create/replace and level states, strategy
+state, bot timestamps, settings, risk-limit baselines, activity, and risk
+events. `TickStore.CommitTick` applies the change in one transaction with a bot
+row lock. Exchange HTTP calls for live orders stay outside that transaction.
+Strategy state is omitted when unchanged, and all paper fills for a tick are
+committed in the same change. The PostgreSQL implementation lives in
+`engine/internal/store/postgres`; `Runtime` holds only the store interfaces.
 
 ### Running paper configuration reconcile
 

@@ -19,12 +19,10 @@ import (
 // TickBot evaluates one bot once. It serializes with control commands for the
 // same bot, so a stop or kill switch cannot interleave with order placement.
 func (r *Runtime) TickBot(ctx context.Context, botID int64) error {
-	return withBotLock(ctx, botID, func(ctx context.Context) error {
+	return r.withBotLock(ctx, botID, func(ctx context.Context) error {
 		return r.tickBot(ctx, botID)
 	})
 }
-
-type tickStatsKey struct{}
 
 type tickStats struct {
 	botID         int64
@@ -53,18 +51,15 @@ func newTickStats(botID int64, start time.Time) *tickStats {
 	}
 }
 
+type tickStatsKey struct{}
+
 func withTickStats(ctx context.Context, stats *tickStats) context.Context {
 	return context.WithValue(ctx, tickStatsKey{}, stats)
 }
 
-func tickStatsFrom(ctx context.Context) *tickStats {
-	stats, _ := ctx.Value(tickStatsKey{}).(*tickStats)
-
-	return stats
-}
-
 func tickCorrelation(ctx context.Context) string {
-	if stats := tickStatsFrom(ctx); stats != nil {
+	stats, _ := ctx.Value(tickStatsKey{}).(*tickStats)
+	if stats != nil {
 		return stats.correlationID
 	}
 
@@ -231,7 +226,7 @@ func (r *Runtime) tickBot(ctx context.Context, botID int64) (retErr error) {
 	defer func() { stats.finish(r, recover(), retErr) }()
 
 	if bot.live() && !r.liveTrading {
-		return r.pause(ctx, bot, pauseCauseLiveGate, liveDisabledMessage, "bot.live_trading_disabled", "risk.live_trading_disabled", "critical")
+		return r.pause(ctx, stats, bot, pauseCauseLiveGate, liveDisabledMessage, "bot.live_trading_disabled", "risk.live_trading_disabled", "critical")
 	}
 
 	// Apply exchange fills before the exit guard and daily-loss checks so a fill
@@ -239,20 +234,20 @@ func (r *Runtime) tickBot(ctx context.Context, botID int64) (retErr error) {
 	// Reconcile only reads/cancels; it never places an order.
 	if bot.live() {
 		if err := r.syncLiveOrdersLocked(ctx, bot, false); err != nil {
-			return r.tickFailure(ctx, bot, err)
+			return r.tickFailure(ctx, stats, bot, err)
 		}
 	}
 
 	if r.market == nil {
-		return r.tickFailure(ctx, bot, fmt.Errorf("no public market price source is configured"))
+		return r.tickFailure(ctx, stats, bot, fmt.Errorf("no public market price source is configured"))
 	}
 
 	price, err := r.market.Last(ctx, bot.Exchange, bot.Symbol)
 	if err != nil {
-		return r.tickFailure(ctx, bot, err)
+		return r.tickFailure(ctx, stats, bot, err)
 	}
 	if !price.IsPositive() {
-		return r.tickFailure(ctx, bot, fmt.Errorf("public market price was not positive"))
+		return r.tickFailure(ctx, stats, bot, fmt.Errorf("public market price was not positive"))
 	}
 
 	bot = r.rememberPrice(ctx, bot, price)
@@ -269,9 +264,9 @@ func (r *Runtime) tickBot(ctx context.Context, botID int64) (retErr error) {
 
 	accountLoss := false
 	if risk.Action == execution.RiskNone {
-		limit, loss, account, err := r.dailyLoss(ctx, bot, price)
+		limit, loss, account, err := r.dailyLoss(ctx, bot, price, snapshot)
 		if err != nil {
-			return r.tickFailure(ctx, bot, err)
+			return r.tickFailure(ctx, stats, bot, err)
 		}
 		accountLoss = account
 		suppliedLoss := loss
@@ -295,7 +290,7 @@ func (r *Runtime) tickBot(ctx context.Context, botID int64) (retErr error) {
 				message = fmt.Sprintf("Account daily loss limit reached (%s). Bot paused and open orders canceled.", risk.Loss.String())
 			}
 		}
-		if err := r.pause(ctx, bot, cause, message, pauseReason, eventType, "warning"); err != nil {
+		if err := r.pause(ctx, stats, bot, cause, message, pauseReason, eventType, "warning"); err != nil {
 			return err
 		}
 		if accountLoss {
@@ -312,13 +307,13 @@ func (r *Runtime) tickBot(ctx context.Context, botID int64) (retErr error) {
 		state, config, err = r.loadStrategy(ctx, bot)
 	}
 	if err != nil {
-		return r.tickFailure(ctx, bot, err)
+		return r.tickFailure(ctx, stats, bot, err)
 	}
 	stateBefore := state
 
 	impl, err := resolveStrategy(bot.StrategyKey)
 	if err != nil {
-		return r.tickFailure(ctx, bot, err)
+		return r.tickFailure(ctx, stats, bot, err)
 	}
 
 	market := strategy.MarketSnapshot{
@@ -334,7 +329,7 @@ func (r *Runtime) tickBot(ctx context.Context, botID int64) (retErr error) {
 	if bot.live() {
 		state, liveApplied, liveStop, err = r.applyLiveFills(ctx, bot, impl, config, market, state)
 		if err != nil {
-			return r.tickFailure(ctx, bot, err)
+			return r.tickFailure(ctx, stats, bot, err)
 		}
 	}
 
@@ -351,7 +346,7 @@ func (r *Runtime) tickBot(ctx context.Context, botID int64) (retErr error) {
 
 	decision, err := r.decide(ctx, impl, input)
 	if err != nil {
-		return r.tickFailure(ctx, bot, err)
+		return r.tickFailure(ctx, stats, bot, err)
 	}
 	decision.Stop = decision.Stop || liveStop
 
@@ -377,7 +372,7 @@ func (r *Runtime) tickBot(ctx context.Context, botID int64) (retErr error) {
 		input = input.WithBot(bot.snapshot(refreshed)).WithState(decision.State)
 		second, err := impl.OnTick(input)
 		if err != nil {
-			return r.tickFailure(ctx, bot, err)
+			return r.tickFailure(ctx, stats, bot, err)
 		}
 		decision.State = second.State
 		if len(second.Orders) > 0 {
@@ -393,19 +388,21 @@ func (r *Runtime) tickBot(ctx context.Context, botID int64) (retErr error) {
 		return err
 	}
 
-	if current, err := r.loadBot(ctx, bot.ID); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
+	if gridAfter != nil {
+		current, err := r.loadBot(ctx, bot.ID)
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil
+			}
+			return err
+		}
+		if current.Status != "running" || current.DesiredStatus != "running" {
 			return nil
 		}
-		return err
-	} else if current.Status != "running" || current.DesiredStatus != "running" {
-		return nil
-	}
 
-	if gridAfter != nil {
 		placed, err := r.placeOrders(ctx, bot, gridAfter, decision.Orders, ordersFromSnapshot(snapshot, !replaced), limitsFromSnapshot(snapshot))
 		if err != nil {
-			return r.tickFailure(ctx, bot, err)
+			return r.tickFailure(ctx, stats, bot, err)
 		}
 		stats.ordersPlaced += placed
 	}
@@ -415,9 +412,9 @@ func (r *Runtime) tickBot(ctx context.Context, botID int64) (retErr error) {
 		// Live fills are applied by syncLiveOrders before the strategy decision.
 		fills = nil
 	} else {
-		fills, err = r.processPaperFills(ctx, bot, gridAfter, tickStart)
+		fills, err = r.processPaperFills(ctx, bot, gridAfter, tickStart, ordersFromSnapshot(snapshot, !replaced && stats.ordersPlaced == 0))
 		if err != nil {
-			return r.tickFailure(ctx, bot, err)
+			return r.tickFailure(ctx, stats, bot, err)
 		}
 		stats.paperFills += len(fills)
 	}
@@ -443,7 +440,7 @@ func (r *Runtime) tickBot(ctx context.Context, botID int64) (retErr error) {
 			LevelSequence: fill.Sequence,
 		}, fill.ExchangeFillID, fill.OrderPrice))
 		if err != nil {
-			return r.tickFailure(ctx, refreshed, err)
+			return r.tickFailure(ctx, stats, refreshed, err)
 		}
 		decision.State = fillDecision.State
 		if gridState, _, err := r.syncGrid(ctx, refreshed, fillDecision.Levels, gridAfter, stats); err != nil {
@@ -459,12 +456,12 @@ func (r *Runtime) tickBot(ctx context.Context, botID int64) (retErr error) {
 	}
 
 	if decision.Stop || impl.ShouldStop(input.WithState(decision.State)) {
-		return r.pause(ctx, bot, pauseCauseStrategyStop, "The strategy requested that the bot stop.", "bot.strategy_stop", "", "warning")
+		return r.pause(ctx, stats, bot, pauseCauseStrategyStop, "The strategy requested that the bot stop.", "bot.strategy_stop", "", "warning")
 	}
 
 	if len(liveApplied) > 0 || !sameStrategyState(stateBefore, decision.State) {
 		if err := r.persistStrategy(ctx, bot.ID, decision.State, liveApplied); err != nil {
-			return r.tickFailure(ctx, bot, err)
+			return r.tickFailure(ctx, stats, bot, err)
 		}
 	}
 
@@ -487,8 +484,10 @@ func (r *Runtime) decide(ctx context.Context, impl strategy.Strategy, input stra
 	return impl.OnTick(input)
 }
 
-func (r *Runtime) tickFailure(ctx context.Context, bot *Bot, cause error) error {
-	tickStatsFrom(ctx).markFailed(cause)
+func (r *Runtime) tickFailure(ctx context.Context, stats *tickStats, bot *Bot, cause error) error {
+	if stats != nil {
+		stats.markFailed(cause)
+	}
 
 	message := cause.Error()
 	runes := []rune(message)
@@ -508,7 +507,7 @@ func (r *Runtime) tickFailure(ctx context.Context, bot *Bot, cause error) error 
 		return err
 	}
 	if failures >= 3 {
-		return r.pause(ctx, bot, pauseCauseTickFailure, "Bot paused after 3 consecutive tick failures: "+message, "exchange.failure_threshold", "exchange.failure_threshold", "critical")
+		return r.pause(ctx, stats, bot, pauseCauseTickFailure, "Bot paused after 3 consecutive tick failures: "+message, "exchange.failure_threshold", "exchange.failure_threshold", "critical")
 	}
 	return nil
 }
@@ -580,10 +579,16 @@ func divOr(a, b decimal.Decimal) decimal.Decimal {
 	return value
 }
 
-func (r *Runtime) dailyLoss(ctx context.Context, bot *Bot, mark decimal.Decimal) (decimal.Decimal, decimal.Decimal, bool, error) {
-	var limitRaw string
-	err := r.pool.QueryRow(ctx,
-		`SELECT COALESCE(
+func (r *Runtime) dailyLoss(ctx context.Context, bot *Bot, mark decimal.Decimal, snapshot *TickSnapshot) (decimal.Decimal, decimal.Decimal, bool, error) {
+	limitRaw := defaultDailyLoss
+	accountRow := false
+	userLimitRaw := defaultDailyLoss
+	userBaselineRaw := "0"
+	var dayStart *time.Time
+	var err error
+	if snapshot == nil {
+		err = r.pool.QueryRow(ctx,
+			`SELECT COALESCE(
 			(SELECT daily_loss_limit::text FROM risk_limits
 			 WHERE bot_id = $1 AND daily_loss_limit IS NOT NULL
 			 ORDER BY id DESC LIMIT 1),
@@ -592,10 +597,22 @@ func (r *Runtime) dailyLoss(ctx context.Context, bot *Bot, mark decimal.Decimal)
 			 ORDER BY id DESC LIMIT 1),
 			$3::text
 		)`,
-		bot.ID, bot.UserID, defaultDailyLoss,
-	).Scan(&limitRaw)
-	if err != nil {
-		return decimal.Zero(), decimal.Zero(), false, fmt.Errorf("load daily loss limit: %w", err)
+			bot.ID, bot.UserID, defaultDailyLoss,
+		).Scan(&limitRaw)
+		if err != nil {
+			return decimal.Zero(), decimal.Zero(), false, fmt.Errorf("load daily loss limit: %w", err)
+		}
+	} else {
+		limitRaw = snapshot.RiskLimits.DailyLossLimit.String()
+		accountRow = snapshot.AccountRisk.DailyLossLimit.IsPositive()
+		if accountRow {
+			userLimitRaw = snapshot.AccountRisk.DailyLossLimit.String()
+			userBaselineRaw = snapshot.AccountRisk.DayStartRealizedPnL.String()
+			if !snapshot.AccountRisk.DayStart.IsZero() {
+				start := snapshot.AccountRisk.DayStart
+				dayStart = &start
+			}
+		}
 	}
 
 	now := r.now().UTC()
@@ -624,19 +641,19 @@ func (r *Runtime) dailyLoss(ctx context.Context, bot *Bot, mark decimal.Decimal)
 	// user bot, not only the bot being ticked. Archived bots are intentionally
 	// included: their realized P&L and residual inventory remain part of the
 	// account's exposure even though their own risk rules no longer run.
-	var userLimitRaw, userBaselineRaw = defaultDailyLoss, "0"
-	var dayStart *time.Time
-	accountRow := true
-	err = r.pool.QueryRow(ctx,
-		`SELECT COALESCE(daily_loss_limit::text, $2), day_start, COALESCE(day_start_realized_pnl::text, '0')
-		 FROM risk_limits WHERE user_id = $1 AND scope = 'user' AND bot_id IS NULL
-		 ORDER BY id DESC LIMIT 1`,
-		bot.UserID, defaultDailyLoss,
-	).Scan(&userLimitRaw, &dayStart, &userBaselineRaw)
-	if errors.Is(err, pgx.ErrNoRows) {
-		accountRow = false
-	} else if err != nil {
-		return decimal.Zero(), decimal.Zero(), false, fmt.Errorf("load account daily loss limit and baseline: %w", err)
+	if snapshot == nil {
+		accountRow = true
+		err = r.pool.QueryRow(ctx,
+			`SELECT COALESCE(daily_loss_limit::text, $2), day_start, COALESCE(day_start_realized_pnl::text, '0')
+			 FROM risk_limits WHERE user_id = $1 AND scope = 'user' AND bot_id IS NULL
+			 ORDER BY id DESC LIMIT 1`,
+			bot.UserID, defaultDailyLoss,
+		).Scan(&userLimitRaw, &dayStart, &userBaselineRaw)
+		if errors.Is(err, pgx.ErrNoRows) {
+			accountRow = false
+		} else if err != nil {
+			return decimal.Zero(), decimal.Zero(), false, fmt.Errorf("load account daily loss limit and baseline: %w", err)
+		}
 	}
 
 	if accountRow && (dayStart == nil || dayStart.UTC().Format("2006-01-02") != today) {
@@ -792,13 +809,13 @@ func (r *Runtime) pauseOtherBots(ctx context.Context, userID, currentBotID int64
 		if err != nil || other.Status != "running" {
 			continue
 		}
-		if err := r.pause(withTickStats(ctx, nil), other, pauseCauseDailyLoss, message, "bot.daily_loss_paused", "risk.daily_loss", "warning"); err != nil {
+		if err := r.pause(ctx, nil, other, pauseCauseDailyLoss, message, "bot.daily_loss_paused", "risk.daily_loss", "warning"); err != nil {
 			r.logger.Error("pause another bot after account daily loss failed", "bot_id", other.ID, "error_type", fmt.Sprintf("%T", err))
 		}
 	}
 }
 
-func (r *Runtime) pause(ctx context.Context, bot *Bot, cause pauseCause, message, activityType, riskType, severity string) error {
+func (r *Runtime) pause(ctx context.Context, stats *tickStats, bot *Bot, cause pauseCause, message, activityType, riskType, severity string) error {
 	cause = requirePauseCause(cause)
 	if r.commandStore != nil {
 		if err := r.commandStore.Pause(ctx, PauseChange{BotID: bot.ID, Message: message, Cause: cause.String()}); err != nil {
@@ -817,8 +834,10 @@ func (r *Runtime) pause(ctx context.Context, bot *Bot, cause pauseCause, message
 
 		return fmt.Errorf("pause bot %d: %w", bot.ID, err)
 	}
-	tickStatsFrom(ctx).markPaused()
-	if _, err := r.cancelOpenOrders(ctx, bot.UserID, bot.ID, activityType); err != nil {
+	if stats != nil {
+		stats.markPaused()
+	}
+	if _, err := r.cancelOpenOrders(ctx, stats, bot.UserID, bot.ID, activityType); err != nil {
 		_, _ = r.pool.Exec(ctx, `UPDATE bots
 			SET cancel_retry_requested = true,
 			    pause_reason_recorded_at = CASE WHEN status = 'paused' AND pause_reason IS NOT NULL
@@ -837,7 +856,7 @@ func (r *Runtime) pause(ctx context.Context, bot *Bot, cause pauseCause, message
 	return nil
 }
 
-func (r *Runtime) cancelOpenOrders(ctx context.Context, userID, botID int64, reason string) ([]openOrder, error) {
+func (r *Runtime) cancelOpenOrders(ctx context.Context, stats *tickStats, userID, botID int64, reason string) ([]openOrder, error) {
 	orders, err := r.openOrders(ctx, botID)
 	if err != nil {
 		return nil, err
@@ -879,7 +898,7 @@ func (r *Runtime) cancelOpenOrders(ctx context.Context, userID, botID int64, rea
 		if tag.RowsAffected() > 0 {
 			canceledCount = 1
 		}
-		if stats := tickStatsFrom(ctx); stats != nil {
+		if stats != nil {
 			stats.ordersCanceled += canceledCount
 		}
 		if order.GridLevelID != nil {
@@ -1600,14 +1619,18 @@ func (r *Runtime) recordPaperFillsBatch(ctx context.Context, bot *Bot, fills []e
 	return applied, nil
 }
 
-func (r *Runtime) processPaperFills(ctx context.Context, bot *Bot, active *gridState, before time.Time) ([]appliedFill, error) {
+func (r *Runtime) processPaperFills(ctx context.Context, bot *Bot, active *gridState, before time.Time, snapshotOpen []openOrder) ([]appliedFill, error) {
 	if active == nil {
 		return nil, nil
 	}
 
-	orders, err := r.openOrders(ctx, bot.ID)
-	if err != nil {
-		return nil, err
+	orders := snapshotOpen
+	var err error
+	if orders == nil {
+		orders, err = r.openOrders(ctx, bot.ID)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	var eligible []execution.Order

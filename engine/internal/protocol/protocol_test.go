@@ -324,3 +324,22 @@ func TestDecodeRejectsMissingEnvelopeFields(t *testing.T) {
 		t.Error("Decode(array) error = nil, want error")
 	}
 }
+
+func TestDecodeNormalizesPayloadOnlyIDs(t *testing.T) {
+	decoded, err := protocol.Decode([]byte(`{
+		"v": 1,
+		"id": "cmd-payload-ids",
+		"type": "bot.start",
+		"ts": "2026-11-29T00:00:00Z",
+		"payload": {"bot_id": 42, "user_id": 7}
+	}`))
+	if err != nil {
+		t.Fatalf("Decode() error = %v", err)
+	}
+	if decoded.BotID != 42 || decoded.UserID != 7 {
+		t.Fatalf("normalized ids = bot %d user %d, want 42/7", decoded.BotID, decoded.UserID)
+	}
+	if err := decoded.ValidateCommand(); err != nil {
+		t.Fatalf("ValidateCommand() error = %v", err)
+	}
+}

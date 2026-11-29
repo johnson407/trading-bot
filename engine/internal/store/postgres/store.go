@@ -46,17 +46,12 @@ func (s *Store) LoadTick(ctx context.Context, botID int64) (runtime.TickSnapshot
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	var snapshot runtime.TickSnapshot
-	bot, err := loadBot(ctx, tx, botID)
+	bot, strategyConfig, err := loadBot(ctx, tx, botID)
 	if err != nil {
 		return runtime.TickSnapshot{}, err
 	}
 	snapshot.Bot = bot
 	snapshot.Settings = bot.Settings
-
-	strategyConfig, err := loadStrategyConfig(ctx, tx, botID, bot.StrategyKey)
-	if err != nil {
-		return runtime.TickSnapshot{}, err
-	}
 	snapshot.StrategyConfig = strategyConfig
 
 	grid, err := loadGrid(ctx, tx, botID)
@@ -85,23 +80,28 @@ func (s *Store) LoadTick(ctx context.Context, botID int64) (runtime.TickSnapshot
 	return snapshot, nil
 }
 
-func loadBot(ctx context.Context, tx pgx.Tx, botID int64) (runtime.Bot, error) {
+func loadBot(ctx context.Context, tx pgx.Tx, botID int64) (runtime.Bot, runtime.StrategyConfig, error) {
 	var bot runtime.Bot
 	var settingsRaw []byte
 	var capital, base, quote, average, realized, fees, feeRate string
+	var strategyKey *string
+	var configuration, state []byte
+	var stateVersion *int
 
 	err := tx.QueryRow(ctx, `
-		SELECT id, user_id, name, mode, status, desired_status,
+		SELECT bots.id, bots.user_id, bots.name, bots.mode, bots.status, bots.desired_status,
 		       kill_switch_requested_at, strategy_reset_pending,
-		       cancel_retry_requested, reconcile_pending, exchange, symbol,
-		       strategy_key, capital_allocation::text, base_inventory::text,
+		       bots.cancel_retry_requested, bots.reconcile_pending, bots.exchange, bots.symbol,
+		       bots.strategy_key, bots.capital_allocation::text, bots.base_inventory::text,
 		       quote_inventory::text, average_entry_price::text,
 		       realized_pnl::text, fees_paid::text, fee_rate::text,
 		       tick_interval_seconds, last_tick_at, last_successful_tick_at,
 		       last_error, settings, stop_loss_percent::text,
-		       take_profit_percent::text, range_low::text, range_high::text
+		       take_profit_percent::text, range_low::text, range_high::text,
+		       sc.strategy_key, sc.configuration, sc.state, sc.state_version
 		  FROM bots
-		 WHERE id = $1 AND deleted_at IS NULL`,
+		  LEFT JOIN strategy_configs sc ON sc.bot_id = bots.id
+		 WHERE bots.id = $1 AND bots.deleted_at IS NULL`,
 		botID,
 	).Scan(
 		&bot.ID, &bot.UserID, &bot.Name, &bot.Mode, &bot.Status,
@@ -111,13 +111,13 @@ func loadBot(ctx context.Context, tx pgx.Tx, botID int64) (runtime.Bot, error) {
 		&fees, &feeRate, &bot.TickInterval, &bot.LastTickAt,
 		&bot.LastSuccessfulAt, &bot.LastError, &settingsRaw,
 		&bot.StopLossPercent, &bot.TakeProfitPercent, &bot.RangeLow,
-		&bot.RangeHigh,
+		&bot.RangeHigh, &strategyKey, &configuration, &state, &stateVersion,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return runtime.Bot{}, runtime.ErrTickNotFound
+		return runtime.Bot{}, runtime.StrategyConfig{}, runtime.ErrTickNotFound
 	}
 	if err != nil {
-		return runtime.Bot{}, err
+		return runtime.Bot{}, runtime.StrategyConfig{}, err
 	}
 
 	bot.Capital = parseDecimal(capital)
@@ -131,7 +131,17 @@ func loadBot(ctx context.Context, tx pgx.Tx, botID int64) (runtime.Bot, error) {
 		_ = json.Unmarshal(settingsRaw, &bot.Settings)
 	}
 
-	return bot, nil
+	config := runtime.StrategyConfig{Key: bot.StrategyKey}
+	if strategyKey != nil {
+		config.Key = *strategyKey
+		config.Configuration = configuration
+		config.State = state
+		if stateVersion != nil {
+			config.StateVersion = *stateVersion
+		}
+	}
+
+	return bot, config, nil
 }
 
 func loadStrategyConfig(ctx context.Context, tx pgx.Tx, botID int64, fallbackKey string) (runtime.StrategyConfig, error) {
@@ -160,16 +170,25 @@ func loadStrategyConfig(ctx context.Context, tx pgx.Tx, botID int64, fallbackKey
 func loadGrid(ctx context.Context, tx pgx.Tx, botID int64) (*runtime.GridState, error) {
 	var grid runtime.GridState
 	var center, spacingValue string
+	var levelsRaw []byte
 
 	err := tx.QueryRow(ctx, `
-		SELECT id, center_price::text, spacing_type, spacing_value::text,
-		       level_count
-		  FROM grids
-		 WHERE bot_id = $1 AND status = 'active'
-		 ORDER BY id DESC
+		SELECT g.id, g.center_price::text, g.spacing_type, g.spacing_value::text,
+		       g.level_count,
+		       COALESCE(jsonb_agg(jsonb_build_object(
+		           'sequence', l.sequence,
+		           'price', l.price::text,
+		           'side', l.side,
+		           'state', l.state
+		       ) ORDER BY l.sequence) FILTER (WHERE l.id IS NOT NULL), '[]'::jsonb)
+		  FROM grids g
+		  LEFT JOIN grid_levels l ON l.grid_id = g.id
+		 WHERE g.bot_id = $1 AND g.status = 'active'
+		 GROUP BY g.id
+		 ORDER BY g.id DESC
 		 LIMIT 1`,
 		botID,
-	).Scan(&grid.ID, &center, &grid.Spacing, &spacingValue, &grid.LevelCount)
+	).Scan(&grid.ID, &center, &grid.Spacing, &spacingValue, &grid.LevelCount, &levelsRaw)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -179,34 +198,26 @@ func loadGrid(ctx context.Context, tx pgx.Tx, botID int64) (*runtime.GridState, 
 	grid.Center = parseDecimal(center)
 	grid.SpacingVal = parseDecimal(spacingValue)
 
-	rows, err := tx.Query(ctx, `
-		SELECT sequence, price::text, side, state
-		  FROM grid_levels
-		 WHERE grid_id = $1
-		 ORDER BY sequence`,
-		grid.ID,
-	)
-	if err != nil {
+	var stored []struct {
+		Sequence int    `json:"sequence"`
+		Price    string `json:"price"`
+		Side     string `json:"side"`
+		State    string `json:"state"`
+	}
+	if err := json.Unmarshal(levelsRaw, &stored); err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-
-	for rows.Next() {
-		var level runtime.GridLevel
-		var price string
-		if err := rows.Scan(&level.Sequence, &price, &level.Side, &level.State); err != nil {
-			return nil, err
-		}
-		level.Price = parseDecimal(price)
-		grid.Levels = append(grid.Levels, level)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
+	for _, level := range stored {
+		grid.Levels = append(grid.Levels, runtime.GridLevel{
+			Sequence: level.Sequence,
+			Price:    parseDecimal(level.Price),
+			Side:     runtime.Side(level.Side),
+			State:    runtime.LevelState(level.State),
+		})
 	}
 
 	return &grid, nil
 }
-
 func loadOpenOrders(ctx context.Context, tx pgx.Tx, botID int64) ([]runtime.Order, error) {
 	rows, err := tx.Query(ctx, `
 		SELECT o.id, o.client_order_id, COALESCE(o.exchange_order_id, ''),
@@ -256,59 +267,45 @@ func loadRisk(ctx context.Context, tx pgx.Tx, botID, userID int64) (runtime.Risk
 	}
 	var account runtime.AccountRisk
 
-	var maxOpen *int
-	var maxNotional, dailyLoss *string
-	err := tx.QueryRow(ctx, `
-		SELECT max_open_orders, max_position_notional::text, daily_loss_limit::text
-		  FROM risk_limits
-		 WHERE bot_id = $1
-		 LIMIT 1`,
-		botID,
-	).Scan(&maxOpen, &maxNotional, &dailyLoss)
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return runtime.RiskLimits{}, runtime.AccountRisk{}, err
-	}
-	if err == nil {
-		if maxOpen != nil {
-			limits.MaxOpenOrders = *maxOpen
-		}
-		if maxNotional != nil {
-			limits.MaxPositionNotional = parseDecimal(*maxNotional)
-		}
-		if dailyLoss != nil {
-			limits.DailyLossLimit = parseDecimal(*dailyLoss)
-		}
-	}
-
-	var userMaxOpen *int
-	var userMaxNotional, userDailyLoss, dayStartRealized *string
+	var botOpen, userOpen *int
+	var botNotional, botDaily, userNotional, userDaily, dayStartRealized *string
 	var dayStart *time.Time
-	err = tx.QueryRow(ctx, `
-		SELECT max_open_orders, max_position_notional::text,
-		       daily_loss_limit::text, day_start, day_start_realized_pnl::text
-		  FROM risk_limits
-		 WHERE user_id = $1 AND scope = 'user' AND bot_id IS NULL
-		 LIMIT 1`,
-		userID,
-	).Scan(&userMaxOpen, &userMaxNotional, &userDailyLoss, &dayStart, &dayStartRealized)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return limits, account, nil
-	}
+	err := tx.QueryRow(ctx, `
+		SELECT
+		 (SELECT max_open_orders FROM risk_limits WHERE bot_id = $1 ORDER BY id DESC LIMIT 1),
+		 (SELECT max_position_notional::text FROM risk_limits WHERE bot_id = $1 ORDER BY id DESC LIMIT 1),
+		 (SELECT daily_loss_limit::text FROM risk_limits WHERE bot_id = $1 ORDER BY id DESC LIMIT 1),
+		 (SELECT max_open_orders FROM risk_limits WHERE user_id = $2 AND scope = 'user' AND bot_id IS NULL ORDER BY id DESC LIMIT 1),
+		 (SELECT max_position_notional::text FROM risk_limits WHERE user_id = $2 AND scope = 'user' AND bot_id IS NULL ORDER BY id DESC LIMIT 1),
+		 (SELECT daily_loss_limit::text FROM risk_limits WHERE user_id = $2 AND scope = 'user' AND bot_id IS NULL ORDER BY id DESC LIMIT 1),
+		 (SELECT day_start FROM risk_limits WHERE user_id = $2 AND scope = 'user' AND bot_id IS NULL ORDER BY id DESC LIMIT 1),
+		 (SELECT day_start_realized_pnl::text FROM risk_limits WHERE user_id = $2 AND scope = 'user' AND bot_id IS NULL ORDER BY id DESC LIMIT 1)`,
+		botID, userID,
+	).Scan(&botOpen, &botNotional, &botDaily, &userOpen, &userNotional, &userDaily, &dayStart, &dayStartRealized)
 	if err != nil {
 		return runtime.RiskLimits{}, runtime.AccountRisk{}, err
 	}
 
-	if maxOpen == nil && userMaxOpen != nil {
-		limits.MaxOpenOrders = *userMaxOpen
+	if botOpen != nil {
+		limits.MaxOpenOrders = *botOpen
 	}
-	if maxNotional == nil && userMaxNotional != nil {
-		limits.MaxPositionNotional = parseDecimal(*userMaxNotional)
+	if botNotional != nil {
+		limits.MaxPositionNotional = parseDecimal(*botNotional)
 	}
-	if dailyLoss == nil && userDailyLoss != nil {
-		limits.DailyLossLimit = parseDecimal(*userDailyLoss)
+	if botDaily != nil {
+		limits.DailyLossLimit = parseDecimal(*botDaily)
 	}
-	if userDailyLoss != nil {
-		account.DailyLossLimit = parseDecimal(*userDailyLoss)
+	if botOpen == nil && userOpen != nil {
+		limits.MaxOpenOrders = *userOpen
+	}
+	if botNotional == nil && userNotional != nil {
+		limits.MaxPositionNotional = parseDecimal(*userNotional)
+	}
+	if botDaily == nil && userDaily != nil {
+		limits.DailyLossLimit = parseDecimal(*userDaily)
+	}
+	if userDaily != nil {
+		account.DailyLossLimit = parseDecimal(*userDaily)
 	}
 	if dayStart != nil {
 		account.DayStart = *dayStart
@@ -319,7 +316,6 @@ func loadRisk(ctx context.Context, tx pgx.Tx, botID, userID int64) (runtime.Risk
 
 	return limits, account, nil
 }
-
 func parseDecimal(raw string) decimal.Decimal {
 	value, err := decimal.Parse(raw)
 	if err != nil {

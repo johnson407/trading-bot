@@ -106,8 +106,11 @@ type riskEventKey struct {
 // Runtime is a PostgreSQL-backed trading runtime.
 type Runtime struct {
 	tickStore          TickStore
+	botLocks           sync.Map
 	runtimeStore       RuntimeStore
 	commandStore       CommandStore
+	liveStore          LiveStore
+	liveExecutor       *LiveExecutor
 	pool               *pgxpool.Pool
 	market             Market
 	logger             *slog.Logger
@@ -116,9 +119,6 @@ type Runtime struct {
 	liveTrading        bool
 	liveClients        LiveClientFactory
 	orderSyncInterval  time.Duration
-	lastOrderSync      map[int64]time.Time
-	orderSyncNotBefore map[int64]time.Time
-	syncMu             sync.Mutex
 	firstScheduled     map[int64]time.Time
 	firstScheduledMu   sync.Mutex
 	riskEventNotBefore map[riskEventKey]time.Time
@@ -142,21 +142,33 @@ func New(pool *pgxpool.Pool, market Market, logger *slog.Logger, options ...Opti
 		logger:             logger,
 		now:                func() time.Time { return time.Now().UTC() },
 		orderSyncInterval:  5 * time.Second,
-		lastOrderSync:      map[int64]time.Time{},
-		orderSyncNotBefore: map[int64]time.Time{},
 		firstScheduled:     map[int64]time.Time{},
 		riskEventNotBefore: map[riskEventKey]time.Time{},
 		autoResumePending:  true,
 		autoResumeBots:     map[int64]struct{}{},
 	}
 	runtime.cancelOrders = func(ctx context.Context, userID, botID int64, reason string) error {
-		_, err := runtime.cancelOpenOrders(ctx, userID, botID, reason)
+		_, err := runtime.cancelOpenOrders(ctx, nil, userID, botID, reason)
 
 		return err
 	}
 	for _, option := range options {
 		option(runtime)
 	}
+	// Production injects the postgres store through WithLiveStore. Pool-only
+	// construction (unit and integration tests) installs the same store through
+	// the test export, because this package cannot import postgres.
+	if runtime.liveStore == nil && pool != nil && liveStoreFactoryForPool != nil {
+		runtime.liveStore = liveStoreFactoryForPool(pool)
+	}
+	runtime.liveExecutor = newLiveExecutor(
+		runtime.liveStore,
+		runtime.liveClients,
+		runtime.liveTrading,
+		runtime.orderSyncInterval,
+		runtime.now,
+		runtime.logger,
+	)
 
 	return runtime
 }
@@ -192,7 +204,7 @@ func (r *Runtime) setStatus(ctx context.Context, command protocol.Envelope, stat
 	}
 
 	if status == "running" {
-		return withBotLock(ctx, command.BotID, func(ctx context.Context) error {
+		return r.withBotLock(ctx, command.BotID, func(ctx context.Context) error {
 			return r.applyStatus(ctx, command, status, cancel)
 		})
 	}
@@ -229,7 +241,7 @@ func (r *Runtime) applyStatus(ctx context.Context, command protocol.Envelope, st
 			if bot.live() {
 				// Pausing must also remove any resting live orders. A refused
 				// start is not allowed to leave exchange orders working.
-				return r.pause(ctx, bot, pauseCauseLiveGate, message, "bot.live_trading_disabled", "risk.live_trading_disabled", "critical")
+				return r.pause(ctx, nil, bot, pauseCauseLiveGate, message, "bot.live_trading_disabled", "risk.live_trading_disabled", "critical")
 			}
 
 			_, err := r.pool.Exec(ctx,
@@ -244,7 +256,7 @@ func (r *Runtime) applyStatus(ctx context.Context, command protocol.Envelope, st
 		}
 		if bot.live() {
 			if err := r.liveBalanceAllowsStart(ctx, bot); err != nil {
-				return r.pause(ctx, bot, pauseCauseLiveGate, "Live start refused: "+err.Error(), "bot.live_start_refused", "risk.live_start_refused", "critical")
+				return r.pause(ctx, nil, bot, pauseCauseLiveGate, "Live start refused: "+err.Error(), "bot.live_start_refused", "risk.live_start_refused", "critical")
 			}
 		}
 		if !bot.live() && bot.ReconcilePending {
@@ -314,7 +326,7 @@ func (r *Runtime) applyStatus(ctx context.Context, command protocol.Envelope, st
 	}
 
 	if cancel {
-		if _, err := r.cancelOpenOrders(ctx, command.UserID, command.BotID, "bot.stop"); err != nil {
+		if _, err := r.cancelOpenOrders(ctx, nil, command.UserID, command.BotID, "bot.stop"); err != nil {
 			return err
 		}
 	}
@@ -327,7 +339,7 @@ func (r *Runtime) resetStrategyState(ctx context.Context, command protocol.Envel
 		return fmt.Errorf("bot.config is missing bot_id")
 	}
 
-	return withBotLock(ctx, command.BotID, func(ctx context.Context) error {
+	return r.withBotLock(ctx, command.BotID, func(ctx context.Context) error {
 		reconcile, _ := command.PayloadBool("reconcile")
 		if reconcile {
 			bot, err := r.loadBot(ctx, command.BotID)
@@ -557,7 +569,7 @@ func (r *Runtime) killSwitch(ctx context.Context, command protocol.Envelope) err
 			); err != nil {
 				return fmt.Errorf("pause bot %d: %w", botID, err)
 			}
-			if _, err := r.cancelOpenOrders(ctx, command.UserID, botID, "kill_switch"); err != nil {
+			if _, err := r.cancelOpenOrders(ctx, nil, command.UserID, botID, "kill_switch"); err != nil {
 				return fmt.Errorf("cancel bot %d orders: %w", botID, err)
 			}
 			if _, err := r.pool.Exec(ctx, `UPDATE bots SET kill_switch_requested_at = NULL WHERE id = $1 AND deleted_at IS NULL`, botID); err != nil {
@@ -674,7 +686,7 @@ func (r *Runtime) reconcile(ctx context.Context) error {
 	cleanupFailed := false
 	for _, id := range ids {
 		botID := id
-		if err := withBotLock(ctx, botID, func(ctx context.Context) error {
+		if err := r.withBotLock(ctx, botID, func(ctx context.Context) error {
 			return r.applyDesired(ctx, botID)
 		}); err != nil {
 			cleanupFailed = true
@@ -729,8 +741,8 @@ func (r *Runtime) reconcile(ctx context.Context) error {
 
 	for _, entry := range stoppedBots {
 		botID, userID := entry.ID, entry.UserID
-		if err := withBotLock(ctx, botID, func(ctx context.Context) error {
-			_, err := r.cancelOpenOrders(ctx, userID, botID, "bot.stop")
+		if err := r.withBotLock(ctx, botID, func(ctx context.Context) error {
+			_, err := r.cancelOpenOrders(ctx, nil, userID, botID, "bot.stop")
 			return err
 		}); err != nil {
 			r.logger.Error("stopped-bot cancellation reconciliation failed", "bot_id", botID, "error_type", fmt.Sprintf("%T", err))
@@ -794,7 +806,7 @@ func (r *Runtime) reconcile(ctx context.Context) error {
 
 	for _, id := range staleIDs {
 		botID := id
-		if err := withBotLock(ctx, botID, func(ctx context.Context) error {
+		if err := r.withBotLock(ctx, botID, func(ctx context.Context) error {
 			bot, err := r.loadBot(ctx, botID)
 			if err != nil {
 				if errors.Is(err, pgx.ErrNoRows) {
@@ -805,7 +817,7 @@ func (r *Runtime) reconcile(ctx context.Context) error {
 			if bot.Status != "running" {
 				return nil
 			}
-			return r.pause(ctx, bot, pauseCauseStaleTick, "No successful tick within the stale-tick threshold. Bot paused and open orders canceled.", "bot.stale", "risk.stale_tick", "critical")
+			return r.pause(ctx, nil, bot, pauseCauseStaleTick, "No successful tick within the stale-tick threshold. Bot paused and open orders canceled.", "bot.stale", "risk.stale_tick", "critical")
 		}); err != nil {
 			r.logger.Error("stale-bot reconciliation failed", "bot_id", botID, "error_type", fmt.Sprintf("%T", err))
 		}
@@ -873,7 +885,7 @@ func (r *Runtime) autoResumeStalePausedBots(ctx context.Context) error {
 		if _, ok := r.autoResumeBots[candidate.id]; !ok {
 			continue
 		}
-		if err := withBotLock(ctx, candidate.id, func(ctx context.Context) error {
+		if err := r.withBotLock(ctx, candidate.id, func(ctx context.Context) error {
 			tag, err := r.pool.Exec(ctx,
 				`UPDATE bots
 				    SET status = 'running', pause_reason = NULL, pause_reason_recorded_at = NULL,
@@ -918,6 +930,7 @@ func (r *Runtime) applyDesired(ctx context.Context, botID int64) error {
 	bot, err := r.loadBot(ctx, botID)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
+			r.forgetBotLock(botID)
 			return nil
 		}
 		return err
@@ -931,7 +944,7 @@ func (r *Runtime) applyDesired(ctx context.Context, botID int64) error {
 		); err != nil {
 			return err
 		}
-		if _, err := r.cancelOpenOrders(ctx, bot.UserID, bot.ID, "kill_switch"); err != nil {
+		if _, err := r.cancelOpenOrders(ctx, nil, bot.UserID, bot.ID, "kill_switch"); err != nil {
 			return err
 		}
 		if _, err := r.pool.Exec(ctx, `UPDATE bots SET kill_switch_requested_at = NULL WHERE id = $1 AND deleted_at IS NULL`, bot.ID); err != nil {
@@ -960,7 +973,7 @@ func (r *Runtime) applyDesired(ctx context.Context, botID int64) error {
 	}
 
 	if bot.CancelRetry {
-		if _, err := r.cancelOpenOrders(ctx, bot.UserID, bot.ID, "cancel_retry"); err != nil {
+		if _, err := r.cancelOpenOrders(ctx, nil, bot.UserID, bot.ID, "cancel_retry"); err != nil {
 			return err
 		}
 		if _, err := r.pool.Exec(ctx, `UPDATE bots
@@ -1019,14 +1032,14 @@ func (r *Runtime) applyDesired(ctx context.Context, botID int64) error {
 			bot = refreshed
 		}
 		if bot.live() && !r.liveTrading {
-			return r.pause(ctx, bot, pauseCauseLiveGate, liveDisabledMessage, "bot.live_trading_disabled", "risk.live_trading_disabled", "critical")
+			return r.pause(ctx, nil, bot, pauseCauseLiveGate, liveDisabledMessage, "bot.live_trading_disabled", "risk.live_trading_disabled", "critical")
 		}
 		if bot.Exchange != "binance" && !bot.live() {
 			return r.markPaused(ctx, bot, pauseCauseUnsupportedExchange, fmt.Sprintf("Exchange %s is not supported by the Go runtime for paper bots yet. The bot was paused.", bot.Exchange))
 		}
 		if bot.live() {
 			if err := r.liveBalanceAllowsStart(ctx, bot); err != nil {
-				return r.pause(ctx, bot, pauseCauseLiveGate, "Live start refused: "+err.Error(), "bot.live_start_refused", "risk.live_start_refused", "critical")
+				return r.pause(ctx, nil, bot, pauseCauseLiveGate, "Live start refused: "+err.Error(), "bot.live_start_refused", "risk.live_start_refused", "critical")
 			}
 		}
 		_, err := r.pool.Exec(ctx,
@@ -1058,7 +1071,7 @@ func (r *Runtime) applyDesired(ctx context.Context, botID int64) error {
 		); err != nil {
 			return err
 		}
-		_, err = r.cancelOpenOrders(ctx, bot.UserID, bot.ID, "bot.stop")
+		_, err = r.cancelOpenOrders(ctx, nil, bot.UserID, bot.ID, "bot.stop")
 		return err
 	}
 

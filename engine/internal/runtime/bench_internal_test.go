@@ -141,7 +141,11 @@ func BenchmarkPaperTick(b *testing.B) {
 	resetPaperBot(b, pool, botID)
 
 	logger := slog.New(slog.NewTextHandler(discardWriter{}, nil))
-	rt := New(pool, benchMarket{price: decimal.MustParse("100")}, logger)
+	options := []Option{}
+	if testTickStoreFactory != nil {
+		options = append(options, WithTickStore(testTickStoreFactory(pool)))
+	}
+	rt := New(pool, benchMarket{price: decimal.MustParse("100")}, logger, options...)
 	ctx := b.Context()
 
 	if err := rt.TickBot(ctx, botID); err != nil {
@@ -282,7 +286,7 @@ func BenchmarkTenOrderCancel(b *testing.B) {
 		tracer.statements = 0
 		b.StartTimer()
 
-		if _, err := rt.cancelOpenOrders(ctx, userID, botID, "benchmark"); err != nil {
+		if _, err := rt.cancelOpenOrders(ctx, nil, userID, botID, "benchmark"); err != nil {
 			b.Fatalf("cancel: %v", err)
 		}
 

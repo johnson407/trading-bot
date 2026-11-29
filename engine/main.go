@@ -213,7 +213,9 @@ func run() error {
 		runtime.WithTickStore(runtimeStore),
 		runtime.WithRuntimeStore(runtimeStore),
 		runtime.WithCommandStore(runtimeStore),
+		runtime.WithLiveStore(runtimeStore),
 	)
+	defer tradingRuntime.Close()
 
 	heartbeatWriter := heartbeat.NewWriter(redisHeartbeatSetter{client: redisClient})
 	engineStartedAt := time.Now().UTC()
