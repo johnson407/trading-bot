@@ -15,9 +15,11 @@ redirects, owner access, and cross-user denial.
 
 Shows bot counts by state, aggregate realized and unrealized P&L, the account
 equity history, and the ten most recent activity rows for the signed-in owner.
-Counts cover active (non-archived) bots, while aggregate realized and unrealized
-P&L include archived bots so their residual balances remain visible. Recent
-activity for an archived bot shows its name as plain text rather than a link.
+The account equity headline and chart occupy the main panel; triage and fleet
+counts sit in an operations rail beside it. Counts cover active (non-archived)
+bots, while aggregate realized and unrealized P&L include archived bots so their
+residual balances remain visible. Recent activity for an archived bot shows its
+name as plain text rather than a link.
 It also shows a warning when the Go engine heartbeat is missing or expired. The
 warning is informational only: it never pauses bots, cancels orders, or activates
 the kill-switch, and it refreshes with the same five-second partial reload.
@@ -25,11 +27,13 @@ the kill-switch, and it refreshes with the same five-second partial reload.
 A **Needs attention** panel lists only non-archived bots that need operator action:
 bots paused by the engine, bots missing a successful tick, and bots with an error.
 Each row shows issue badges, the last tick and last successful tick, and the
-engine's reason. The panel is hidden when no bot needs attention. Stale detection
-requires a fresh heartbeat, a known engine start time, at least one full stale
-threshold of engine uptime, and a running bot whose desired status is also running;
-the threshold is `max(180 seconds, bot interval + 30 seconds)`. This keeps an
-engine restart from briefly flagging every running bot as stale.
+engine's reason. The panel stays in place and shows **All bots healthy** when no
+bot needs attention; a bounded, keyboard-scrollable list keeps the fleet summary
+visible when many bots need action. Stale detection requires a fresh heartbeat, a
+known engine start time, at least one full stale threshold of engine uptime, and a
+running bot whose desired status is also running; the threshold is
+`max(180 seconds, bot interval + 30 seconds)`. This keeps an engine restart from
+briefly flagging every running bot as stale.
 
 For an engine-paused paper bot the row offers a one-click **Resume** via
 `bots.start`. For a live bot the row links to the bot detail page instead, so the
@@ -44,8 +48,11 @@ row changes state. Stale and error rows have no resume action.
 The equity section accepts `?range=7`, `?range=30`, or `?range=90`; an omitted or
 unknown range falls back to the configured 30-day default. It renders the selected
 range's account equity curve with period return, peak equity, and maximum
-drawdown. A range with no snapshots shows an empty state, and a range with fewer
-than two snapshots is marked as collecting without fabricated metrics. The section
+drawdown. The **Account equity** headline always comes from the latest snapshot,
+independent of the selected range, and shows the snapshot time; changing the
+range only updates the chart and metrics. A range with no snapshots shows an
+empty state, and a range with fewer than two snapshots is marked as collecting
+without fabricated metrics. The section
 refreshes independently every minute, while the summary and recent activity keep
 their five-second partial reload. See [analytics.md](analytics.md) for capture
 cadence, formulas, and retention.
@@ -121,6 +128,33 @@ advisories without writing anything. `GET /bots/market-data` (`bots.market-data`
 supplies the optional current-price button; when the exchange is unreachable the
 form falls back to a manually entered center price.
 
+The form also receives the owner's credentials as `[{id, exchange, testnet}]`
+with no keys or secrets, plus an optional already-cached snapshot for the
+default exchange. A cold cache renders `snapshot: null` and the page requests
+`GET /exchange-credentials/{credential}/account-snapshot` asynchronously; page
+rendering never calls a private exchange endpoint. Snapshot symbols are offered
+as suggestions only when the snapshot is usable and no source run locks the
+symbol. Typing any `BASE/QUOTE` symbol remains available, and a cold, stale, or
+unavailable snapshot never blocks paper creation.
+
+The snapshot card shows the UTC capture time, stale/unavailable/partial/
+truncated state, and whole-account free/used/total balances. Testnet credentials
+label their balances as sandbox funds and the card states that the wallet is
+shared and only one active live bot may use that credential. Paper mode labels
+balances as reference only; they never seed paper capital or P&L. The
+`account-snapshot` throttle covers both snapshot routes.
+
+Live capital prefill is the only mode that uses a balance. The page uses the
+selected symbol's quote asset and
+`max(0, free_quote * (1 - reserve_percent / 100) - reserve_min_quote)`, with
+`trading.account_snapshot.capital_reserve_percent` (default 2) and
+`capital_reserve_min_quote` (default 0). The display uses `formatMoney()` at two
+decimals while the untouched raw amount is submitted through `submittedMoney()`.
+A typed value, a source-run value, or a missing/non-positive quote balance is
+never overwritten; switching back to paper restores the previous paper or
+source-derived capital only while the prefill is untouched. The plan evaluator
+and `LiveModeGuard` still decide whether the bot can be saved or started.
+
 - Mode defaults to **paper**.
 - Live mode requires a stored exchange credential and the live configuration gate.
   The form explains that testnet and real-money live are different and that a
@@ -152,28 +186,36 @@ Feature tests: `tests/Feature/BotCreationTest.php`, `tests/Feature/BotPreviewTes
 
 ## Bot detail — `GET /bots/{bot}` (`bots.show`)
 
-Shows mode/status, realized and unrealized P&L, inventory, a grid ladder with
-the plan side, the actual open-order side when it differs, price, and state,
-open orders, recent fills, and risk limits. The header links to **Grid activity**,
-the price-and-churn view described below. The mark price for
-unrealized P&L is the bot's stored mark (latest tick), otherwise the average entry
-price — the same source the bot list and dashboard use.
+The page opens with a compact identity and action header: bot name, mode, status,
+desired status, primary Start/Pause/Stop/Archive controls, and links to Edit,
+**Grid activity**, and the activity log. A flat summary strip follows with
+realized and unrealized P&L, fees paid, and base inventory. Open orders lead the
+monitoring bands, with recent fills below; inventory and a bounded,
+keyboard-scrollable grid ladder sit beside them. The ladder shows the plan side,
+the actual open-order side when it differs, price, state, and level sequence.
+Amounts use money formatting; quantities are base-asset amounts with insignificant
+trailing zeroes trimmed but meaningful precision preserved. Empty states read
+**No open orders.**, **No fills yet.**, and **No active grid yet.** Protective
+exits and risk limits follow in a settings band. The mark price for unrealized P&L
+is the bot's stored mark (latest tick), otherwise the average entry price — the
+same source the bot list and dashboard use.
 
-When the bot was created from a backtest, a **Backtest comparison** card links to
-the source run and shows source and paper capital, net P&L, return percentages,
-fees, fills, source maximum drawdown, and paper-minus-backtest deltas. Return
-deltas are percentage points, not currency. A **Modified since creation** badge
-appears when capital, fee rate, strategy configuration, or protective exits differ
-from the source snapshot. Missing source metrics render as unavailable, zero
-capital yields no return, and a bot with no source run shows no card. If the
-source run is deleted, the link clears and the card disappears; the bot remains
-usable. The card includes a caveat that periods, close-only backtest fills, live
-paper data, current risk limits, and post-creation edits can differ.
+When the bot was created from a backtest, a collapsed **Backtest comparison**
+disclosure sits at the bottom of the page and links to the source run. Expanding
+it shows source and paper capital, net P&L, return percentages, fees, fills,
+source maximum drawdown, and paper-minus-backtest deltas. Return deltas are
+percentage points, not currency. A **Modified since creation** badge appears when
+capital, fee rate, strategy configuration, or protective exits differ from the
+source snapshot. Missing source metrics render as unavailable, zero capital
+yields no return, and a bot with no source run shows no disclosure. If the source
+run is deleted, the link clears and the disclosure disappears; the bot remains
+usable. The expanded content includes a caveat that periods, close-only backtest
+fills, live paper data, current risk limits, and post-creation edits can differ.
 
 The page polls every five seconds for
 `bot, grid, openOrders, recentFills, inventory, pnl, canArchive`, plus
 `backtestComparison` when the bot has a source run; a new fill appears on the next
-poll.
+poll, and refreshing values does not collapse an expanded Backtest comparison.
 
 Open orders have a **Cancel** action (`bots.orders.cancel`). It publishes
 `order.cancel` to the engine and leaves the order row unchanged until the engine
@@ -346,10 +388,13 @@ Feature test: `tests/Feature/KillSwitchUiTest.php`.
 
 Routes: `exchange-credentials.index`, `exchange-credentials.create`,
 `exchange-credentials.store`, `exchange-credentials.edit`,
-`exchange-credentials.update`, and `exchange-credentials.destroy`.
+`exchange-credentials.update`, `exchange-credentials.destroy`,
+`exchange-credentials.account-snapshot`, and
+`exchange-credentials.account-snapshot.refresh`.
 
 `index`, `create`, `store`, `edit`, `update`, and `destroy` are available; `show`
-is intentionally omitted.
+is intentionally omitted. The two snapshot routes are read-only JSON endpoints
+described under the create page and in [exchanges.md](exchanges.md).
 
 - API keys, secrets, and passphrases are encrypted at rest and never rendered.
 - List and edit responses expose only a masked key such as `abcd****5678`.
@@ -357,7 +402,10 @@ is intentionally omitted.
 - Another user cannot view, update, or delete a credential.
 - The form defaults to testnet and offers Binance only.
 
-Feature test: `tests/Feature/ExchangeCredentialUiTest.php`.
+Feature tests: `tests/Feature/ExchangeCredentialUiTest.php`,
+`tests/Feature/ExchangeAccountSnapshotEndpointTest.php`,
+`tests/Feature/ExchangeAccountSnapshotServiceTest.php`, and
+`tests/Feature/ExchangeAccountReaderTest.php`.
 
 ## Alerts — `GET /alerts` (`alerts.index`)
 
@@ -447,6 +495,7 @@ protection; a failed action never leaves a partial state change visible.
 | Activity | `bots.activity` | `ActivityLogTest` |
 | Kill switch | `kill-switch.create`, `kill-switch.store` | `KillSwitchUiTest` |
 | Credentials | `exchange-credentials.*` | `ExchangeCredentialUiTest` |
+| Account snapshot | `exchange-credentials.account-snapshot`, `exchange-credentials.account-snapshot.refresh` | `ExchangeAccountSnapshotEndpointTest`, `ExchangeAccountSnapshotServiceTest`, `ExchangeAccountReaderTest` |
 | Alerts | `alerts.index`, `alerts.groups.read`, `alerts.read`, `alerts.read-all` | `AlertInboxTest`, `AlertGroupedInboxTest` |
 | Backtest sweeps | `backtest-sweeps.index`, `backtest-sweeps.create`, `backtest-sweeps.store`, `backtest-sweeps.show` | `BacktestSweepDashboardTest` |
 | Authorization | all bot/credential routes | `AuthorizationTest` |

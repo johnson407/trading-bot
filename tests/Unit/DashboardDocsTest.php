@@ -28,6 +28,8 @@ it('documents every dashboard route that exists', function () {
         'exchange-credentials.edit',
         'exchange-credentials.update',
         'exchange-credentials.destroy',
+        'exchange-credentials.account-snapshot',
+        'exchange-credentials.account-snapshot.refresh',
         'backtest-sweeps.index',
         'backtest-sweeps.create',
         'backtest-sweeps.store',
@@ -55,6 +57,9 @@ it('names the feature test covering each documented flow', function () {
         'SettingsUiTest',
         'KillSwitchUiTest',
         'ExchangeCredentialUiTest',
+        'ExchangeAccountSnapshotEndpointTest',
+        'ExchangeAccountSnapshotServiceTest',
+        'ExchangeAccountReaderTest',
         'BacktestSweepDashboardTest',
     ] as $test) {
         expect($docs)->toContain($test);

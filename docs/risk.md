@@ -64,6 +64,20 @@ A trigger pauses the bot, cancels its pending, open, and partially-filled orders
 
 A cancellation failure during the exit is recorded as `risk.cancel_failed` and does not prevent the pause. Trigger events are `risk.stop_loss_triggered` (critical), `risk.take_profit_triggered` (warning), and `risk.range_exit_triggered` (warning); the alert catalog mirrors those severities, so stop-loss reaches email while take-profit and range exits stay in the in-app inbox.
 
+## Manual liquidation on safety pauses
+
+Every automatic safety pause is cancel-only. The covered causes are daily loss, protective exit, exchange failure threshold, repeated tick failure, stale tick, a closed live-trading gate, reconciliation conflict, strategy stop, unsupported exchange, and the kill switch. For every cause the engine:
+
+- cancels pending, open, and partially filled orders;
+- submits no market, liquidation, or compensating order;
+- leaves base and quote inventory unchanged.
+
+If a live cancellation fails, the affected order remains open and the engine records a cancellation-retry marker so the next reconciliation retries it. The policy is still cancel-only: it never substitutes a market, liquidation, or compensating order.
+
+A partial fill that races the cancel keeps its filled quantity in inventory; the unfilled remainder is canceled and retained. Inventory changes only when an exchange fill is applied, never because a bot paused.
+
+The engine has no automatic liquidation path. The operator flattens any remaining inventory manually by following [the manual flatten procedure](live-trading.md#manual-flatten): verify the exchange free balance, place limit orders only, confirm final balances and zero open orders, and record the evidence.
+
 ## Kill-switch
 
 Laravel writes `desired_status=paused` for every non-stopped active bot owned by
@@ -98,7 +112,7 @@ Paper mode is the default and never sends private exchange orders. There is no s
 
 ## Risk events
 
-Risk events are queryable per bot and per user, newest first. Important types include `risk.position_limit`, `risk.invalid_order`, `risk.open_order_limit`, `risk.daily_loss_limit`, `risk.kill_switch_cancel_failed`, `exchange.failure_threshold`, `risk.stop_loss_triggered`, `risk.take_profit_triggered`, `risk.range_exit_triggered`, `risk.cancel_failed`, `risk.live_trading_disabled`, `risk.live_start_refused`, and `risk.live_order_rejected`. Each event stores severity, message, and JSON context.
+Risk events are queryable per bot and per user, newest first. Important types include `risk.position_limit`, `risk.invalid_order`, `risk.open_order_limit`, `risk.daily_loss_limit`, `risk.kill_switch_cancel_failed`, `exchange.failure_threshold`, `risk.stop_loss_triggered`, `risk.take_profit_triggered`, `risk.range_exit_triggered`, `risk.cancel_failed`, `risk.live_cancel_failed`, `risk.stop_cancel_failed`, `risk.live_trading_disabled`, `risk.live_start_refused`, and `risk.live_order_rejected`. Each event stores severity, message, and JSON context.
 
 Invalid orders are aggregated per placement attempt: one `risk.invalid_order` event records `orders_skipped` and a `reasons` breakdown instead of one event per skipped order. Repeats for the same bot and event type are suppressed for five minutes, like position-limit blocks.
 

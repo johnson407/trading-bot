@@ -80,8 +80,8 @@ class CcxtExchangeClient implements ExchangeClient
                 Number::decimalString($last),
                 isset($ticker['bid']) ? Number::decimalString($ticker['bid']) : null,
                 isset($ticker['ask']) ? Number::decimalString($ticker['ask']) : null,
-                $this->precisionToDecimals($market['precision']['price'] ?? 8),
-                $this->precisionToDecimals($market['precision']['amount'] ?? 8),
+                CcxtSupport::precisionToDecimals($market['precision']['price'] ?? 8),
+                CcxtSupport::precisionToDecimals($market['precision']['amount'] ?? 8),
                 Number::decimalString($market['limits']['amount']['min'] ?? '0'),
                 Number::decimalString($market['limits']['cost']['min'] ?? '0'),
                 isset($ticker['timestamp'])
@@ -281,23 +281,6 @@ class CcxtExchangeClient implements ExchangeClient
         };
     }
 
-    private function precisionToDecimals(mixed $precision): int
-    {
-        if (is_int($precision)) {
-            return max(0, $precision);
-        }
-
-        if (is_float($precision) && $precision > 0) {
-            return max(0, (int) ceil(-log10($precision)));
-        }
-
-        if (is_numeric($precision) && (float) $precision > 0) {
-            return max(0, (int) ceil(-log10((float) $precision)));
-        }
-
-        return 8;
-    }
-
     private function publicClient(): object
     {
         if ($this->publicClient !== null) {
@@ -325,24 +308,11 @@ class CcxtExchangeClient implements ExchangeClient
             );
         }
 
-        $options = [
-            'apiKey' => (string) $credential->api_key,
-            'secret' => (string) $credential->api_secret,
-        ];
+        $options = CcxtSupport::exchangeOptions($credential);
 
-        if ($credential->passphrase !== null) {
-            $options['password'] = (string) $credential->passphrase;
-        }
+        $client = CcxtSupport::createClient($this->exchange(), $options, $this->clientFactory, $this->timeoutMs);
 
-        if ($credential->testnet) {
-            $options['sandbox'] = true;
-        }
-
-        $client = $this->createClient($options);
-
-        if ($credential->testnet && method_exists($client, 'set_sandbox_mode')) {
-            $client->set_sandbox_mode(true);
-        }
+        CcxtSupport::configureSandbox($client, $credential);
 
         return $this->privateClient = $client;
     }
@@ -350,28 +320,7 @@ class CcxtExchangeClient implements ExchangeClient
     /** @param array<string, mixed> $options */
     private function createClient(array $options): object
     {
-        $options = array_merge([
-            'enableRateLimit' => true,
-            'rateLimit' => (int) config('trading.exchange.rate_limit_ms', 1000),
-            'timeout' => $this->timeoutMs ?? (int) config('trading.exchange.timeout_ms', 10000),
-        ], $options);
-
-        if ($this->clientFactory !== null) {
-            return ($this->clientFactory)($options);
-        }
-
-        $class = '\\ccxt\\'.strtolower($this->exchange());
-
-        if (! class_exists($class)) {
-            throw ExchangeException::make(
-                ExchangeErrorType::Unsupported,
-                $this->exchange(),
-                'construct',
-                "CCXT exchange class [{$class}] is not available.",
-            );
-        }
-
-        return new $class($options);
+        return CcxtSupport::createClient($this->exchange(), $options, $this->clientFactory, $this->timeoutMs);
     }
 
     private function withRetry(string $operation, callable $callback): mixed

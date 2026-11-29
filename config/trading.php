@@ -42,6 +42,18 @@ return [
         'cache_seconds' => (int) env('TRADING_MARKET_DATA_CACHE_SECONDS', 60),
     ],
 
+    'account_snapshot' => [
+        // Read-only market and balance discovery for the create page. Entries
+        // stay in cache for the stale window; freshness is derived from the
+        // snapshot capture time.
+        'cache_ttl_seconds' => (int) env('TRADING_ACCOUNT_CACHE_TTL', 30),
+        'stale_seconds' => (int) env('TRADING_ACCOUNT_STALE_SECONDS', 300),
+        'refresh_cooldown_seconds' => (int) env('TRADING_ACCOUNT_REFRESH_COOLDOWN', 10),
+        'max_markets' => (int) env('TRADING_ACCOUNT_MAX_MARKETS', 300),
+        'capital_reserve_percent' => env('TRADING_ACCOUNT_RESERVE_PERCENT', '2'),
+        'capital_reserve_min_quote' => env('TRADING_ACCOUNT_RESERVE_MIN_QUOTE', '0'),
+    ],
+
     'grid_activity' => [
         // Fixed window definitions keep the chart and its price resolution in
         // sync. Candles are requested only for the selected window and are

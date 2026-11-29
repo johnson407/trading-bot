@@ -282,6 +282,7 @@ func (r *Runtime) tickBot(ctx context.Context, botID int64) (retErr error) {
 		pauseReason := "bot.exit_guard_triggered"
 		eventType := risk.Reason
 		message := fmt.Sprintf("Daily loss limit reached (%s). Bot paused and open orders canceled.", risk.Loss.String())
+		severity := "warning"
 		if risk.Signal != nil {
 			cause = pauseCauseProtectiveExit
 			pauseReason = "bot.exit_guard_triggered"
@@ -290,11 +291,13 @@ func (r *Runtime) tickBot(ctx context.Context, botID int64) (retErr error) {
 		} else {
 			cause = pauseCauseDailyLoss
 			pauseReason = "bot.daily_loss_paused"
+			eventType = "risk.daily_loss_limit"
+			severity = "critical"
 			if accountLoss {
 				message = fmt.Sprintf("Account daily loss limit reached (%s). Bot paused and open orders canceled.", risk.Loss.String())
 			}
 		}
-		if err := r.pause(ctx, stats, bot, cause, message, pauseReason, eventType, "warning"); err != nil {
+		if err := r.pause(ctx, stats, bot, cause, message, pauseReason, eventType, severity); err != nil {
 			return err
 		}
 		if accountLoss {
@@ -815,7 +818,7 @@ func (r *Runtime) pauseOtherBots(ctx context.Context, userID, currentBotID int64
 		if err != nil || other.Status != "running" {
 			continue
 		}
-		if err := r.pause(ctx, nil, other, pauseCauseDailyLoss, message, "bot.daily_loss_paused", "risk.daily_loss", "warning"); err != nil {
+		if err := r.pause(ctx, nil, other, pauseCauseDailyLoss, message, "bot.daily_loss_paused", "risk.daily_loss_limit", "critical"); err != nil {
 			r.logger.Error("pause another bot after account daily loss failed", "bot_id", other.ID, "error_type", fmt.Sprintf("%T", err))
 		}
 	}
@@ -883,7 +886,7 @@ func (r *Runtime) cancelOpenOrders(ctx context.Context, stats *tickStats, userID
 			canceled, err := r.cancelLiveOrder(ctx, bot, order)
 			if err != nil {
 				failures = append(failures, fmt.Errorf("cancel live order %d: %w", order.ID, err))
-				r.riskEvent(ctx, userID, botID, "risk.cancel_failed", "critical", "A live order could not be canceled.", map[string]any{"order_id": order.ID, "client_order_id": order.ClientOrderID})
+				r.riskEvent(ctx, userID, botID, "risk.live_cancel_failed", "critical", "A live order could not be canceled.", map[string]any{"order_id": order.ID, "client_order_id": order.ClientOrderID})
 				continue
 			}
 			if canceled {

@@ -87,9 +87,10 @@ jobs:
       - name: Install PHP dependencies
         run: composer install --prefer-dist --no-interaction --no-progress
 
-      - name: Install and build frontend
+      - name: Install, test, and build frontend
         run: |
           npm ci
+          npm run test:js
           npm run build
 
       - name: Prepare environment

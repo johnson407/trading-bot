@@ -34,6 +34,8 @@ class FakeCcxtClient
             'timestamp' => 1700000000000,
         ],
         public array $openOrders = [],
+        /** @var array<string, array<string, mixed>> */
+        public array $markets = [],
         /** @var list<array<int, mixed>> */
         public array $ohlcv = [
             [1700000000000, '100', '101', '99', '100.5', '10'],
@@ -47,8 +49,9 @@ class FakeCcxtClient
     public function load_markets(): array
     {
         $this->record('load_markets');
+        $this->maybeFail('load_markets');
 
-        return ['BTC/USDT' => $this->market];
+        return $this->markets === [] ? ['BTC/USDT' => $this->market] : $this->markets;
     }
 
     public function fetch_ticker(string $symbol): array

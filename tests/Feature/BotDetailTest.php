@@ -82,6 +82,68 @@ it('links to the grid activity view from the bot detail header', function () {
         ->and($show)->toContain('Grid activity');
 });
 
+it('formats quantities without raw decimal bindings', function () {
+    $show = file_get_contents(resource_path('js/Pages/Bots/Show.vue'));
+
+    expect($show)
+        ->toContain('formatQuantity(inventory.base)')
+        ->toContain('formatQuantity(order.quantity)')
+        ->toContain('formatQuantity(fill.quantity)')
+        ->not->toContain('{{ inventory.base }}')
+        ->not->toContain('{{ order.quantity }}')
+        ->not->toContain('{{ fill.quantity }}');
+});
+
+it('renders the compact bot detail composition', function () {
+    $show = file_get_contents(resource_path('js/Pages/Bots/Show.vue'));
+
+    expect($show)
+        ->not->toContain('<template #header>')
+        ->toContain('<h1')
+        ->toContain("route('bots.index')")
+        ->toContain('desired_status')
+        ->toContain('errors?.confirmation')
+        ->toContain('errors?.action')
+        ->toContain('errors?.engine')
+        ->toContain('Realized P&amp;L')
+        ->toContain('Unrealized P&amp;L')
+        ->toContain('Fees paid')
+        ->toContain('Base inventory')
+        ->toContain('grid grid-cols-2 gap-4 sm:grid-cols-4')
+        ->toContain('max-h-64')
+        ->toContain('tabindex="0"')
+        ->toContain('aria-label="Grid ladder levels"')
+        ->toContain('<details')
+        ->toContain('openOrders.length')
+        ->toContain('No open orders.')
+        ->toContain('No fills yet.')
+        ->toContain('No active grid yet.')
+        ->toContain('Grid ladder')
+        ->toContain('Protective exits')
+        ->toContain('<h2 class="text-sm font-semibold text-slate-100">Backtest comparison</h2>')
+        ->toContain('Geometric · ')
+        ->toContain('Arithmetic · ')
+        ->toContain('Dynamic · ')
+        ->not->toContain('{{ grid.spacing_value }}');
+
+    expect($show)->toMatch('/<section class="[^"]*lg:col-span-8[^"]*" aria-labelledby="open-orders-heading"/')
+        ->toMatch('/<aside class="[^"]*lg:col-span-4[^"]*" aria-labelledby="inventory-heading"/')
+        ->toMatch('/<section class="[^"]*lg:col-span-8[^"]*" aria-labelledby="recent-fills-heading"/')
+        ->toMatch('/<aside class="[^"]*lg:col-span-4[^"]*" aria-labelledby="grid-ladder-heading"/');
+
+    preg_match('/<details\b[^>]*>/', $show, $details);
+    expect($details[0] ?? '')->not->toContain(' open');
+
+    expect(strpos($show, 'Open orders'))->not->toBeFalse()
+        ->and(strpos($show, 'Recent fills'))->not->toBeFalse()
+        ->and(strpos($show, 'Grid ladder'))->not->toBeFalse()
+        ->and(strpos($show, 'Protective exits'))->not->toBeFalse()
+        ->and(strpos($show, 'Backtest comparison'))->not->toBeFalse()
+        ->and(strpos($show, 'Open orders'))->toBeLessThan(strpos($show, 'Grid ladder'))
+        ->and(strpos($show, 'Recent fills'))->toBeLessThan(strpos($show, 'Grid ladder'))
+        ->and(strpos($show, 'Protective exits'))->toBeLessThan(strpos($show, 'Backtest comparison'));
+});
+
 it('reflects a new fill on the next poll', function () {
     $user = User::factory()->create();
     $bot = Bot::factory()->for($user)->create();

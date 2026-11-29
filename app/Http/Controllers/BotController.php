@@ -20,6 +20,7 @@ use App\Domain\Order\Enums\OrderStatus;
 use App\Domain\Portfolio\InventoryLedger;
 use App\Domain\Portfolio\MarkPrice;
 use App\Domain\Risk\Exceptions\LiveConfirmationRequiredException;
+use App\Domain\Risk\Exceptions\LiveCredentialConflictException;
 use App\Domain\Risk\RiskLimitService;
 use App\Domain\Risk\ValueObjects\LiveStartConfirmation;
 use App\Domain\Strategy\StrategyRegistry;
@@ -37,6 +38,7 @@ use App\Services\Backtest\BacktestBotPrefill;
 use App\Services\Engine\CommandPublisher;
 use App\Services\Engine\EngineHeartbeat;
 use App\Services\Engine\GridPlanClient;
+use App\Services\Exchange\ExchangeAccountSnapshotService;
 use App\Services\Exchange\MarketDataResolver;
 use App\Services\GridActivity\GridActivityService;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
@@ -88,6 +90,7 @@ class BotController extends Controller
         StrategyRegistry $strategies,
         PresetResolver $presets,
         BacktestBotPrefill $prefill,
+        ExchangeAccountSnapshotService $snapshots,
     ): Response {
         $sourceRun = null;
         $initial = null;
@@ -131,6 +134,21 @@ class BotController extends Controller
             $initial = $prefill->fromRun($run);
         }
 
+        $credentials = $request->user()->exchangeCredentials()
+            ->orderBy('id')
+            ->get(['id', 'exchange', 'testnet'])
+            ->map(fn ($credential) => [
+                'id' => $credential->id,
+                'exchange' => $credential->exchange,
+                'testnet' => (bool) $credential->testnet,
+            ])
+            ->values();
+
+        $defaultExchange = (string) config('trading.default_exchange', 'binance');
+        $defaultCredential = $request->user()->exchangeCredentials()
+            ->where('exchange', $defaultExchange)
+            ->first();
+
         return Inertia::render('Bots/Create', [
             'strategies' => array_map(fn (string $key) => ['key' => $key], $strategies->keys()),
             'exchanges' => array_values(config('trading.exchanges', ['binance'])),
@@ -138,6 +156,12 @@ class BotController extends Controller
             'feeRate' => (string) config('trading.paper.fee_rate', '0'),
             'sourceRun' => $sourceRun,
             'initial' => $initial,
+            'credentials' => $credentials,
+            'snapshot' => $defaultCredential === null
+                ? null
+                : $snapshots->cached($defaultCredential)?->toArray(),
+            'capitalReservePercent' => (string) config('trading.account_snapshot.capital_reserve_percent', '2'),
+            'capitalReserveMinQuote' => (string) config('trading.account_snapshot.capital_reserve_min_quote', '0'),
         ]);
     }
 
@@ -235,12 +259,18 @@ class BotController extends Controller
             ]);
         }
 
-        $bot = $createBot->handle($request->user(), [
-            ...$data,
-            'mode' => $data['mode'] ?? 'paper',
-            'exchange' => (string) ($data['exchange'] ?? config('trading.default_exchange', 'binance')),
-            'configuration' => $request->strategyConfiguration(),
-        ]);
+        try {
+            $bot = $createBot->handle($request->user(), [
+                ...$data,
+                'mode' => $data['mode'] ?? 'paper',
+                'exchange' => (string) ($data['exchange'] ?? config('trading.default_exchange', 'binance')),
+                'configuration' => $request->strategyConfiguration(),
+            ]);
+        } catch (LiveCredentialConflictException $exception) {
+            throw ValidationException::withMessages([
+                'mode' => $exception->getMessage(),
+            ]);
+        }
 
         return redirect()->route('bots.index')->with('status', "Bot {$bot->name} created.");
     }
@@ -639,6 +669,8 @@ class BotController extends Controller
             return back()->with('status', 'Bot started.');
         } catch (LiveConfirmationRequiredException $exception) {
             return back()->withErrors(['confirmation' => $exception->getMessage()]);
+        } catch (LiveCredentialConflictException $exception) {
+            return back()->withErrors(['action' => $exception->getMessage()]);
         } catch (ModelNotFoundException) {
             abort(404);
         } catch (Throwable $exception) {
