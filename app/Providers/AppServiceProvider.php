@@ -2,6 +2,7 @@
 
 namespace App\Providers;
 
+use App\Domain\Exchange\Contracts\ExchangeAccountReader;
 use App\Domain\Strategy\StrategyRegistry;
 use App\Logging\RedactSecrets;
 use App\Models\BacktestRun;
@@ -13,6 +14,7 @@ use App\Policies\ExchangeCredentialPolicy;
 use App\Services\Engine\CommandPublisher;
 use App\Services\Engine\EngineHeartbeat;
 use App\Services\Engine\RedisCommandPublisher;
+use App\Services\Exchange\CcxtExchangeAccountReader;
 use App\Services\Exchange\ExchangeClientFactory;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
@@ -32,6 +34,7 @@ class AppServiceProvider extends ServiceProvider
     {
         $this->app->singleton(StrategyRegistry::class);
         $this->app->singleton(ExchangeClientFactory::class, fn () => new ExchangeClientFactory);
+        $this->app->bind(ExchangeAccountReader::class, CcxtExchangeAccountReader::class);
         $this->app->bind(CommandPublisher::class, RedisCommandPublisher::class);
         $this->app->singleton(EngineHeartbeat::class);
     }
@@ -49,6 +52,7 @@ class AppServiceProvider extends ServiceProvider
         RateLimiter::for('bot-preview', fn (Request $request) => Limit::perMinute(120)->by($request->user()?->id ?: $request->ip()));
         RateLimiter::for('kill-switch', fn (Request $request) => Limit::perMinute(5)->by($request->user()?->id ?: $request->ip()));
         RateLimiter::for('exchange-credentials', fn (Request $request) => Limit::perMinute(10)->by($request->user()?->id ?: $request->ip()));
+        RateLimiter::for('account-snapshot', fn (Request $request) => Limit::perMinute(30)->by($request->user()?->id ?: $request->ip()));
         RateLimiter::for('backtests', fn (Request $request) => Limit::perMinute(30)->by($request->user()?->id ?: $request->ip()));
 
         $logger = Log::getLogger();

@@ -128,6 +128,33 @@ advisories without writing anything. `GET /bots/market-data` (`bots.market-data`
 supplies the optional current-price button; when the exchange is unreachable the
 form falls back to a manually entered center price.
 
+The form also receives the owner's credentials as `[{id, exchange, testnet}]`
+with no keys or secrets, plus an optional already-cached snapshot for the
+default exchange. A cold cache renders `snapshot: null` and the page requests
+`GET /exchange-credentials/{credential}/account-snapshot` asynchronously; page
+rendering never calls a private exchange endpoint. Snapshot symbols are offered
+as suggestions only when the snapshot is usable and no source run locks the
+symbol. Typing any `BASE/QUOTE` symbol remains available, and a cold, stale, or
+unavailable snapshot never blocks paper creation.
+
+The snapshot card shows the UTC capture time, stale/unavailable/partial/
+truncated state, and whole-account free/used/total balances. Testnet credentials
+label their balances as sandbox funds and the card states that the wallet is
+shared and only one active live bot may use that credential. Paper mode labels
+balances as reference only; they never seed paper capital or P&L. The
+`account-snapshot` throttle covers both snapshot routes.
+
+Live capital prefill is the only mode that uses a balance. The page uses the
+selected symbol's quote asset and
+`max(0, free_quote * (1 - reserve_percent / 100) - reserve_min_quote)`, with
+`trading.account_snapshot.capital_reserve_percent` (default 2) and
+`capital_reserve_min_quote` (default 0). The display uses `formatMoney()` at two
+decimals while the untouched raw amount is submitted through `submittedMoney()`.
+A typed value, a source-run value, or a missing/non-positive quote balance is
+never overwritten; switching back to paper restores the previous paper or
+source-derived capital only while the prefill is untouched. The plan evaluator
+and `LiveModeGuard` still decide whether the bot can be saved or started.
+
 - Mode defaults to **paper**.
 - Live mode requires a stored exchange credential and the live configuration gate.
   The form explains that testnet and real-money live are different and that a
@@ -361,10 +388,13 @@ Feature test: `tests/Feature/KillSwitchUiTest.php`.
 
 Routes: `exchange-credentials.index`, `exchange-credentials.create`,
 `exchange-credentials.store`, `exchange-credentials.edit`,
-`exchange-credentials.update`, and `exchange-credentials.destroy`.
+`exchange-credentials.update`, `exchange-credentials.destroy`,
+`exchange-credentials.account-snapshot`, and
+`exchange-credentials.account-snapshot.refresh`.
 
 `index`, `create`, `store`, `edit`, `update`, and `destroy` are available; `show`
-is intentionally omitted.
+is intentionally omitted. The two snapshot routes are read-only JSON endpoints
+described under the create page and in [exchanges.md](exchanges.md).
 
 - API keys, secrets, and passphrases are encrypted at rest and never rendered.
 - List and edit responses expose only a masked key such as `abcd****5678`.
@@ -372,7 +402,10 @@ is intentionally omitted.
 - Another user cannot view, update, or delete a credential.
 - The form defaults to testnet and offers Binance only.
 
-Feature test: `tests/Feature/ExchangeCredentialUiTest.php`.
+Feature tests: `tests/Feature/ExchangeCredentialUiTest.php`,
+`tests/Feature/ExchangeAccountSnapshotEndpointTest.php`,
+`tests/Feature/ExchangeAccountSnapshotServiceTest.php`, and
+`tests/Feature/ExchangeAccountReaderTest.php`.
 
 ## Alerts — `GET /alerts` (`alerts.index`)
 
@@ -462,6 +495,7 @@ protection; a failed action never leaves a partial state change visible.
 | Activity | `bots.activity` | `ActivityLogTest` |
 | Kill switch | `kill-switch.create`, `kill-switch.store` | `KillSwitchUiTest` |
 | Credentials | `exchange-credentials.*` | `ExchangeCredentialUiTest` |
+| Account snapshot | `exchange-credentials.account-snapshot`, `exchange-credentials.account-snapshot.refresh` | `ExchangeAccountSnapshotEndpointTest`, `ExchangeAccountSnapshotServiceTest`, `ExchangeAccountReaderTest` |
 | Alerts | `alerts.index`, `alerts.groups.read`, `alerts.read`, `alerts.read-all` | `AlertInboxTest`, `AlertGroupedInboxTest` |
 | Backtest sweeps | `backtest-sweeps.index`, `backtest-sweeps.create`, `backtest-sweeps.store`, `backtest-sweeps.show` | `BacktestSweepDashboardTest` |
 | Authorization | all bot/credential routes | `AuthorizationTest` |
