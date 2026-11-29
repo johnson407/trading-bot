@@ -159,28 +159,36 @@ Feature tests: `tests/Feature/BotCreationTest.php`, `tests/Feature/BotPreviewTes
 
 ## Bot detail — `GET /bots/{bot}` (`bots.show`)
 
-Shows mode/status, realized and unrealized P&L, inventory, a grid ladder with
-the plan side, the actual open-order side when it differs, price, and state,
-open orders, recent fills, and risk limits. The header links to **Grid activity**,
-the price-and-churn view described below. The mark price for
-unrealized P&L is the bot's stored mark (latest tick), otherwise the average entry
-price — the same source the bot list and dashboard use.
+The page opens with a compact identity and action header: bot name, mode, status,
+desired status, primary Start/Pause/Stop/Archive controls, and links to Edit,
+**Grid activity**, and the activity log. A flat summary strip follows with
+realized and unrealized P&L, fees paid, and base inventory. Open orders lead the
+monitoring bands, with recent fills below; inventory and a bounded,
+keyboard-scrollable grid ladder sit beside them. The ladder shows the plan side,
+the actual open-order side when it differs, price, state, and level sequence.
+Amounts use money formatting; quantities are base-asset amounts with insignificant
+trailing zeroes trimmed but meaningful precision preserved. Empty states read
+**No open orders.**, **No fills yet.**, and **No active grid yet.** Protective
+exits and risk limits follow in a settings band. The mark price for unrealized P&L
+is the bot's stored mark (latest tick), otherwise the average entry price — the
+same source the bot list and dashboard use.
 
-When the bot was created from a backtest, a **Backtest comparison** card links to
-the source run and shows source and paper capital, net P&L, return percentages,
-fees, fills, source maximum drawdown, and paper-minus-backtest deltas. Return
-deltas are percentage points, not currency. A **Modified since creation** badge
-appears when capital, fee rate, strategy configuration, or protective exits differ
-from the source snapshot. Missing source metrics render as unavailable, zero
-capital yields no return, and a bot with no source run shows no card. If the
-source run is deleted, the link clears and the card disappears; the bot remains
-usable. The card includes a caveat that periods, close-only backtest fills, live
-paper data, current risk limits, and post-creation edits can differ.
+When the bot was created from a backtest, a collapsed **Backtest comparison**
+disclosure sits at the bottom of the page and links to the source run. Expanding
+it shows source and paper capital, net P&L, return percentages, fees, fills,
+source maximum drawdown, and paper-minus-backtest deltas. Return deltas are
+percentage points, not currency. A **Modified since creation** badge appears when
+capital, fee rate, strategy configuration, or protective exits differ from the
+source snapshot. Missing source metrics render as unavailable, zero capital
+yields no return, and a bot with no source run shows no disclosure. If the source
+run is deleted, the link clears and the disclosure disappears; the bot remains
+usable. The expanded content includes a caveat that periods, close-only backtest
+fills, live paper data, current risk limits, and post-creation edits can differ.
 
 The page polls every five seconds for
 `bot, grid, openOrders, recentFills, inventory, pnl, canArchive`, plus
 `backtestComparison` when the bot has a source run; a new fill appears on the next
-poll.
+poll, and refreshing values does not collapse an expanded Backtest comparison.
 
 Open orders have a **Cancel** action (`bots.orders.cancel`). It publishes
 `order.cancel` to the engine and leaves the order row unchanged until the engine

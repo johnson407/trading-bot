@@ -94,6 +94,21 @@ export function formatSignedMoney(value) {
 }
 
 /**
+ * Format a quantity by removing insignificant trailing zeroes without
+ * rounding, so precision needed to distinguish values is preserved.
+ */
+export function formatQuantity(value) {
+    const plain = toPlainDecimal(value);
+    const negative = plain.startsWith('-');
+    const unsigned = plain.replace(/^[+-]/, '');
+    const [integer, fraction = ''] = unsigned.split('.');
+    const trimmed = fraction.replace(/0+$/, '');
+    const quantity = trimmed === '' ? integer : `${integer}.${trimmed}`;
+
+    return negative && quantity !== '0' ? `-${quantity}` : quantity;
+}
+
+/**
  * Keep the original raw value when an editable field still shows the seeded
  * presentation, and otherwise submit exactly what the user entered.
  */
