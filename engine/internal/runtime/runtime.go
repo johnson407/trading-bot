@@ -111,6 +111,7 @@ type Runtime struct {
 	commandStore       CommandStore
 	liveStore          LiveStore
 	liveExecutor       *LiveExecutor
+	ticker             *Ticker
 	pool               *pgxpool.Pool
 	market             Market
 	logger             *slog.Logger
@@ -161,6 +162,7 @@ func New(pool *pgxpool.Pool, market Market, logger *slog.Logger, options ...Opti
 	if runtime.liveStore == nil && pool != nil && liveStoreFactoryForPool != nil {
 		runtime.liveStore = liveStoreFactoryForPool(pool)
 	}
+	runtime.ticker = newTicker(runtime)
 	runtime.liveExecutor = newLiveExecutor(
 		runtime.liveStore,
 		runtime.liveClients,

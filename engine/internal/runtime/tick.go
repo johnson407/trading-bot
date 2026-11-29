@@ -19,6 +19,10 @@ import (
 // TickBot evaluates one bot once. It serializes with control commands for the
 // same bot, so a stop or kill switch cannot interleave with order placement.
 func (r *Runtime) TickBot(ctx context.Context, botID int64) error {
+	if r.ticker != nil {
+		return r.ticker.TickBot(ctx, botID)
+	}
+
 	return r.withBotLock(ctx, botID, func(ctx context.Context) error {
 		return r.tickBot(ctx, botID)
 	})
