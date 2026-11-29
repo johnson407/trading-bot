@@ -93,7 +93,7 @@ func TestPaperInvalidOrdersAggregateAndThrottle(t *testing.T) {
 		{Side: strategy.SideBuy, Price: decimal.MustParse("-1"), Quantity: decimal.MustParse("1")},
 	}
 
-	if _, err := trading.placeOrders(ctx, bot, &gridState{}, intents); err != nil {
+	if _, err := trading.placeOrders(ctx, bot, &gridState{}, intents, nil, nil); err != nil {
 		t.Fatalf("place orders: %v", err)
 	}
 
@@ -119,13 +119,13 @@ func TestPaperInvalidOrdersAggregateAndThrottle(t *testing.T) {
 		t.Fatalf("non_positive = %d, want 3", nonPositive)
 	}
 
-	if _, err := trading.placeOrders(ctx, bot, &gridState{}, intents); err != nil {
+	if _, err := trading.placeOrders(ctx, bot, &gridState{}, intents, nil, nil); err != nil {
 		t.Fatalf("place orders inside cooldown: %v", err)
 	}
 	assertCountQuery(t, ctx, pool, `SELECT COUNT(*) FROM risk_events WHERE bot_id=$1 AND type='risk.invalid_order'`, 1, botID)
 
 	now = now.Add(5*time.Minute + time.Second)
-	if _, err := trading.placeOrders(ctx, bot, &gridState{}, intents); err != nil {
+	if _, err := trading.placeOrders(ctx, bot, &gridState{}, intents, nil, nil); err != nil {
 		t.Fatalf("place orders after cooldown: %v", err)
 	}
 	assertCountQuery(t, ctx, pool, `SELECT COUNT(*) FROM risk_events WHERE bot_id=$1 AND type='risk.invalid_order'`, 2, botID)
@@ -151,7 +151,7 @@ func TestLiveInvalidOrdersAggregate(t *testing.T) {
 		{Side: strategy.SideBuy, Price: decimal.MustParse("100"), Quantity: decimal.Zero()},
 	}
 
-	if _, err := trading.placeLiveOrders(ctx, bot, &gridState{}, intents); err != nil {
+	if _, err := trading.placeLiveOrders(ctx, bot, &gridState{}, intents, nil, nil); err != nil {
 		t.Fatalf("place live orders: %v", err)
 	}
 
@@ -203,7 +203,7 @@ func TestInvalidOrderEventWriteFailureReleasesCooldown(t *testing.T) {
 		{Side: strategy.SideBuy, Price: decimal.Zero(), Quantity: decimal.MustParse("1")},
 	}
 
-	if _, err := trading.placeOrders(ctx, bot, &gridState{}, intents); err != nil {
+	if _, err := trading.placeOrders(ctx, bot, &gridState{}, intents, nil, nil); err != nil {
 		t.Fatalf("place orders: %v", err)
 	}
 	assertCountQuery(t, ctx, pool, `SELECT COUNT(*) FROM risk_events WHERE bot_id=$1 AND type='risk.invalid_order'`, 0, botID)
@@ -211,7 +211,7 @@ func TestInvalidOrderEventWriteFailureReleasesCooldown(t *testing.T) {
 	if _, err := pool.Exec(ctx, `DROP TRIGGER IF EXISTS test_block_invalid_order_event_trigger ON risk_events`); err != nil {
 		t.Fatalf("drop risk event failure trigger: %v", err)
 	}
-	if _, err := trading.placeOrders(ctx, bot, &gridState{}, intents); err != nil {
+	if _, err := trading.placeOrders(ctx, bot, &gridState{}, intents, nil, nil); err != nil {
 		t.Fatalf("retry place orders: %v", err)
 	}
 	assertCountQuery(t, ctx, pool, `SELECT COUNT(*) FROM risk_events WHERE bot_id=$1 AND type='risk.invalid_order'`, 1, botID)

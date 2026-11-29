@@ -178,12 +178,29 @@ func (s *tickStats) finish(r *Runtime, recovered any, retErr error) {
 }
 
 func (r *Runtime) tickBot(ctx context.Context, botID int64) (retErr error) {
-	bot, err := r.loadBot(ctx, botID)
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil
+	var (
+		bot      *Bot
+		snapshot *TickSnapshot
+		err      error
+	)
+	if r.tickStore != nil {
+		loaded, loadErr := r.tickStore.LoadTick(ctx, botID)
+		if loadErr != nil {
+			if errors.Is(loadErr, ErrTickNotFound) {
+				return nil
+			}
+			return loadErr
 		}
-		return err
+		snapshot = &loaded
+		bot = &loaded.Bot
+	} else {
+		bot, err = r.loadBot(ctx, botID)
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil
+			}
+			return err
+		}
 	}
 	if bot.Status != "running" {
 		return nil
@@ -287,7 +304,13 @@ func (r *Runtime) tickBot(ctx context.Context, botID int64) (retErr error) {
 		return nil
 	}
 
-	state, config, err := r.loadStrategy(ctx, bot)
+	var state strategy.State
+	var config strategy.Config
+	if snapshot != nil {
+		state, config, err = decodeStrategyConfig(bot.StrategyKey, snapshot.StrategyConfig)
+	} else {
+		state, config, err = r.loadStrategy(ctx, bot)
+	}
 	if err != nil {
 		return r.tickFailure(ctx, bot, err)
 	}
@@ -314,9 +337,14 @@ func (r *Runtime) tickBot(ctx context.Context, botID int64) (retErr error) {
 		}
 	}
 
-	open, err := r.openOrders(ctx, bot.ID)
-	if err != nil {
-		return err
+	var open []openOrder
+	if snapshot != nil {
+		open = snapshot.OpenOrders
+	} else {
+		open, err = r.openOrders(ctx, bot.ID)
+		if err != nil {
+			return err
+		}
 	}
 	input := strategy.Input{Market: market, Bot: bot.snapshot(open), Config: config, State: state}
 
@@ -326,9 +354,14 @@ func (r *Runtime) tickBot(ctx context.Context, botID int64) (retErr error) {
 	}
 	decision.Stop = decision.Stop || liveStop
 
-	active, err := r.activeGrid(ctx, bot.ID)
-	if err != nil {
-		return err
+	var active *gridState
+	if snapshot != nil {
+		active = snapshot.Grid
+	} else {
+		active, err = r.activeGrid(ctx, bot.ID)
+		if err != nil {
+			return err
+		}
 	}
 	gridAfter, replaced, err := r.syncGrid(ctx, bot, decision.Levels, active, stats)
 	if err != nil {
@@ -369,7 +402,7 @@ func (r *Runtime) tickBot(ctx context.Context, botID int64) (retErr error) {
 	}
 
 	if gridAfter != nil {
-		placed, err := r.placeOrders(ctx, bot, gridAfter, decision.Orders)
+		placed, err := r.placeOrders(ctx, bot, gridAfter, decision.Orders, ordersFromSnapshot(snapshot, !replaced), limitsFromSnapshot(snapshot))
 		if err != nil {
 			return r.tickFailure(ctx, bot, err)
 		}
@@ -416,7 +449,7 @@ func (r *Runtime) tickBot(ctx context.Context, botID int64) (retErr error) {
 			return err
 		} else if gridState != nil {
 			gridAfter = gridState
-			placed, err := r.placeOrders(ctx, refreshed, gridState, fillDecision.Orders)
+			placed, err := r.placeOrders(ctx, refreshed, gridState, fillDecision.Orders, nil, limitsFromSnapshot(snapshot))
 			if err != nil {
 				return err
 			}
@@ -863,9 +896,17 @@ func (r *Runtime) loadStrategy(ctx context.Context, bot *Bot) (strategy.State, s
 		return strategy.State{}, strategy.Config{}, err
 	}
 
+	return decodeStrategyConfig(bot.StrategyKey, StrategyConfig{
+		Configuration: configuration,
+		State:         rawState,
+		StateVersion:  version,
+	})
+}
+
+func decodeStrategyConfig(key string, stored StrategyConfig) (strategy.State, strategy.Config, error) {
 	values := map[string]any{}
-	if len(configuration) > 0 {
-		decoder := json.NewDecoder(bytes.NewReader(configuration))
+	if len(stored.Configuration) > 0 {
+		decoder := json.NewDecoder(bytes.NewReader(stored.Configuration))
 		decoder.UseNumber()
 		if err := decoder.Decode(&values); err != nil {
 			return strategy.State{}, strategy.Config{}, fmt.Errorf("decode strategy configuration: %w", err)
@@ -873,26 +914,26 @@ func (r *Runtime) loadStrategy(ctx context.Context, bot *Bot) (strategy.State, s
 	}
 
 	state := strategy.NewState()
-	if len(rawState) > 0 {
-		var stored struct {
+	if len(stored.State) > 0 {
+		var decoded struct {
 			Version int            `json:"version"`
 			Data    map[string]any `json:"data"`
 		}
-		if err := json.Unmarshal(rawState, &stored); err != nil {
+		if err := json.Unmarshal(stored.State, &decoded); err != nil {
 			return strategy.State{}, strategy.Config{}, fmt.Errorf("decode strategy state: %w", err)
 		}
-		if stored.Version > 0 {
-			state.Version = stored.Version
+		if decoded.Version > 0 {
+			state.Version = decoded.Version
 		}
-		if stored.Data != nil {
-			state.Data = stored.Data
+		if decoded.Data != nil {
+			state.Data = decoded.Data
 		}
 	}
-	if version > 0 {
-		state.Version = version
+	if stored.StateVersion > 0 {
+		state.Version = stored.StateVersion
 	}
 
-	return state, strategy.Config{Key: bot.StrategyKey, Values: values}, nil
+	return state, strategy.Config{Key: key, Values: values}, nil
 }
 
 type liveFill struct {
@@ -1239,7 +1280,25 @@ func placementPrice(bot *Bot) decimal.Decimal {
 	return mustDecimal(raw)
 }
 
-func (r *Runtime) placeOrders(ctx context.Context, bot *Bot, active *gridState, intents []strategy.OrderIntent) (int, error) {
+func ordersFromSnapshot(snapshot *TickSnapshot, usable bool) []openOrder {
+	if snapshot == nil || !usable {
+		return nil
+	}
+
+	return snapshot.OpenOrders
+}
+
+func limitsFromSnapshot(snapshot *TickSnapshot) *RiskLimits {
+	if snapshot == nil || snapshot.RiskLimits.MaxOpenOrders == 0 {
+		return nil
+	}
+
+	limits := snapshot.RiskLimits
+
+	return &limits
+}
+
+func (r *Runtime) placeOrders(ctx context.Context, bot *Bot, active *gridState, intents []strategy.OrderIntent, snapshotOpen []openOrder, snapshotLimits *RiskLimits) (int, error) {
 	if active == nil {
 		return 0, nil
 	}
@@ -1247,12 +1306,16 @@ func (r *Runtime) placeOrders(ctx context.Context, bot *Bot, active *gridState, 
 	intents = strategy.SortOrderIntents(intents, placementPrice(bot))
 
 	if bot.live() {
-		return r.placeLiveOrders(ctx, bot, active, intents)
+		return r.placeLiveOrders(ctx, bot, active, intents, snapshotOpen, snapshotLimits)
 	}
 
-	open, err := r.openOrders(ctx, bot.ID)
-	if err != nil {
-		return 0, err
+	open := snapshotOpen
+	var err error
+	if open == nil {
+		open, err = r.openOrders(ctx, bot.ID)
+		if err != nil {
+			return 0, err
+		}
 	}
 
 	tx, err := r.pool.Begin(ctx)
@@ -1297,13 +1360,19 @@ func (r *Runtime) placeOrders(ctx context.Context, bot *Bot, active *gridState, 
 	}
 
 	maxOpen := defaultMaxOpen
-	maxNotionalRaw := defaultMaxNotional
-	_ = tx.QueryRow(ctx,
-		`SELECT COALESCE(max_open_orders, $2), COALESCE(max_position_notional::text, $4) FROM risk_limits WHERE bot_id = $1
-		 UNION ALL SELECT COALESCE(max_open_orders, $2), COALESCE(max_position_notional::text, $4) FROM risk_limits WHERE user_id = $3 AND scope = 'user' AND bot_id IS NULL LIMIT 1`,
-		bot.ID, defaultMaxOpen, bot.UserID, defaultMaxNotional,
-	).Scan(&maxOpen, &maxNotionalRaw)
-	maxNotional := mustDecimal(maxNotionalRaw)
+	maxNotional := mustDecimal(defaultMaxNotional)
+	if snapshotLimits != nil {
+		maxOpen = snapshotLimits.MaxOpenOrders
+		maxNotional = snapshotLimits.MaxPositionNotional
+	} else {
+		maxNotionalRaw := defaultMaxNotional
+		_ = tx.QueryRow(ctx,
+			`SELECT COALESCE(max_open_orders, $2), COALESCE(max_position_notional::text, $4) FROM risk_limits WHERE bot_id = $1
+			 UNION ALL SELECT COALESCE(max_open_orders, $2), COALESCE(max_position_notional::text, $4) FROM risk_limits WHERE user_id = $3 AND scope = 'user' AND bot_id IS NULL LIMIT 1`,
+			bot.ID, defaultMaxOpen, bot.UserID, defaultMaxNotional,
+		).Scan(&maxOpen, &maxNotionalRaw)
+		maxNotional = mustDecimal(maxNotionalRaw)
+	}
 
 	placed := 0
 	positionLimitSkips := 0

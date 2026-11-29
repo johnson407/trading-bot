@@ -105,6 +105,7 @@ type riskEventKey struct {
 
 // Runtime is a PostgreSQL-backed trading runtime.
 type Runtime struct {
+	tickStore          TickStore
 	pool               *pgxpool.Pool
 	market             Market
 	logger             *slog.Logger
@@ -1269,4 +1270,9 @@ func (r *Runtime) riskEvent(ctx context.Context, userID, botID int64, typ, sever
 	}
 
 	return nil
+}
+
+// WithTickStore injects the per-tick snapshot store.
+func WithTickStore(store TickStore) Option {
+	return func(r *Runtime) { r.tickStore = store }
 }

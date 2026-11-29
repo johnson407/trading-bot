@@ -33,6 +33,7 @@ import (
 	"github.com/johnson407/trading-bot/engine/internal/plan"
 	"github.com/johnson407/trading-bot/engine/internal/protocol"
 	"github.com/johnson407/trading-bot/engine/internal/runtime"
+	"github.com/johnson407/trading-bot/engine/internal/store/postgres"
 )
 
 func main() {
@@ -208,6 +209,7 @@ func run() error {
 		runtime.WithLiveTrading(cfg.LiveTrading),
 		runtime.WithOrderSyncInterval(cfg.TradingOrderSync),
 		runtime.WithLiveClients(liveClients.Client),
+		runtime.WithTickStore(postgres.New(pool)),
 	)
 
 	heartbeatWriter := heartbeat.NewWriter(redisHeartbeatSetter{client: redisClient})

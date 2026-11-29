@@ -167,7 +167,7 @@ func (r *Runtime) persistLiveIntent(ctx context.Context, bot *Bot, active *gridS
 	return orderID, true, nil
 }
 
-func (r *Runtime) placeLiveOrders(ctx context.Context, bot *Bot, active *gridState, intents []strategy.OrderIntent) (int, error) {
+func (r *Runtime) placeLiveOrders(ctx context.Context, bot *Bot, active *gridState, intents []strategy.OrderIntent, snapshotOpen []openOrder, snapshotLimits *RiskLimits) (int, error) {
 	if active == nil || len(intents) == 0 {
 		return 0, nil
 	}
@@ -191,9 +191,12 @@ func (r *Runtime) placeLiveOrders(ctx context.Context, bot *Bot, active *gridSta
 		return 0, err
 	}
 
-	open, err := r.openOrders(ctx, bot.ID)
-	if err != nil {
-		return 0, err
+	open := snapshotOpen
+	if open == nil {
+		open, err = r.openOrders(ctx, bot.ID)
+		if err != nil {
+			return 0, err
+		}
 	}
 	openCount := 0
 	for _, order := range open {
@@ -202,7 +205,14 @@ func (r *Runtime) placeLiveOrders(ctx context.Context, bot *Bot, active *gridSta
 		}
 	}
 
-	maxOpen, maxNotional := r.riskLimits(ctx, bot)
+	maxOpen := defaultMaxOpen
+	maxNotional := mustDecimal(defaultMaxNotional)
+	if snapshotLimits != nil {
+		maxOpen = snapshotLimits.MaxOpenOrders
+		maxNotional = snapshotLimits.MaxPositionNotional
+	} else {
+		maxOpen, maxNotional = r.riskLimits(ctx, bot)
+	}
 	atPrice, atSequence, openBuyNotional, reservedSell := orderRiskState(open)
 	openBuyFee := openBuyNotional.Mul(bot.FeeRate)
 
