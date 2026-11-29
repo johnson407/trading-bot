@@ -38,6 +38,7 @@ use App\Services\Backtest\BacktestBotPrefill;
 use App\Services\Engine\CommandPublisher;
 use App\Services\Engine\EngineHeartbeat;
 use App\Services\Engine\GridPlanClient;
+use App\Services\Exchange\ExchangeAccountSnapshotService;
 use App\Services\Exchange\MarketDataResolver;
 use App\Services\GridActivity\GridActivityService;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
@@ -89,6 +90,7 @@ class BotController extends Controller
         StrategyRegistry $strategies,
         PresetResolver $presets,
         BacktestBotPrefill $prefill,
+        ExchangeAccountSnapshotService $snapshots,
     ): Response {
         $sourceRun = null;
         $initial = null;
@@ -132,6 +134,21 @@ class BotController extends Controller
             $initial = $prefill->fromRun($run);
         }
 
+        $credentials = $request->user()->exchangeCredentials()
+            ->orderBy('id')
+            ->get(['id', 'exchange', 'testnet'])
+            ->map(fn ($credential) => [
+                'id' => $credential->id,
+                'exchange' => $credential->exchange,
+                'testnet' => (bool) $credential->testnet,
+            ])
+            ->values();
+
+        $defaultExchange = (string) config('trading.default_exchange', 'binance');
+        $defaultCredential = $request->user()->exchangeCredentials()
+            ->where('exchange', $defaultExchange)
+            ->first();
+
         return Inertia::render('Bots/Create', [
             'strategies' => array_map(fn (string $key) => ['key' => $key], $strategies->keys()),
             'exchanges' => array_values(config('trading.exchanges', ['binance'])),
@@ -139,6 +156,12 @@ class BotController extends Controller
             'feeRate' => (string) config('trading.paper.fee_rate', '0'),
             'sourceRun' => $sourceRun,
             'initial' => $initial,
+            'credentials' => $credentials,
+            'snapshot' => $defaultCredential === null
+                ? null
+                : $snapshots->cached($defaultCredential)?->toArray(),
+            'capitalReservePercent' => (string) config('trading.account_snapshot.capital_reserve_percent', '2'),
+            'capitalReserveMinQuote' => (string) config('trading.account_snapshot.capital_reserve_min_quote', '0'),
         ]);
     }
 

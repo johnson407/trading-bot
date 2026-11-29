@@ -26,6 +26,12 @@ Configuration keys:
 | `trading.orders.sync_interval_seconds` | `TRADING_ORDER_SYNC_SECONDS` | `5` |
 | `trading.tick.interval_seconds` | `TRADING_TICK_INTERVAL` | `10` |
 | `trading.tick.stale_after_seconds` | `TRADING_STALE_TICK_SECONDS` | `180` |
+| `trading.account_snapshot.cache_ttl_seconds` | `TRADING_ACCOUNT_CACHE_TTL` | `30` |
+| `trading.account_snapshot.stale_seconds` | `TRADING_ACCOUNT_STALE_SECONDS` | `300` |
+| `trading.account_snapshot.refresh_cooldown_seconds` | `TRADING_ACCOUNT_REFRESH_COOLDOWN` | `10` |
+| `trading.account_snapshot.max_markets` | `TRADING_ACCOUNT_MAX_MARKETS` | `300` |
+| `trading.account_snapshot.capital_reserve_percent` | `TRADING_ACCOUNT_RESERVE_PERCENT` | `2` |
+| `trading.account_snapshot.capital_reserve_min_quote` | `TRADING_ACCOUNT_RESERVE_MIN_QUOTE` | `0` |
 
 Check the effective values with:
 
@@ -48,6 +54,59 @@ php artisan config:show trading
 Credentials are encrypted at rest, hidden from JSON serialization, and masked
 as `abcd****5678`. Rotating a credential replaces the existing row for the same
 user and exchange instead of creating a duplicate.
+
+## Read-only account snapshot
+
+The create-bot form can request a credential-scoped, read-only account snapshot
+with active spot markets and free/used/total balances. It never places an order
+or requires a bot. Routes are
+`GET /exchange-credentials/{credential}/account-snapshot`
+(`exchange-credentials.account-snapshot`) and
+`POST /exchange-credentials/{credential}/account-snapshot/refresh`
+(`exchange-credentials.account-snapshot.refresh`). Both require a signed-in,
+verified owner and use the named `account-snapshot` throttle.
+
+The payload contains symbol base/quote, price and amount precision, and nullable
+minimum amount/notional. A `null` minimum means the exchange did not report one;
+it is not zero. Markets are limited to active spot symbols, sorted by symbol,
+and capped at `trading.account_snapshot.max_markets` with `truncated: true`.
+CCXT values pass through `Number::decimalString()` before `Decimal`, so tiny
+floats never reach the domain. Responses never include API keys, secrets,
+passphrases, raw CCXT payloads, or unsanitized exchange error bodies.
+
+Snapshots are cached under `exchange-account:{credentialId}:{updatedAt}` for the
+300-second stale window. They are fresh for 30 seconds from `captured_at`; a
+fresh read makes no exchange call. A stale read attempts at most one refresh per
+10-second cooldown and falls back to the cached snapshot while it is younger
+than 300 seconds. Beyond that window, or in a cold cache with an active
+cooldown, the response is explicitly unavailable with `retry_after_seconds`.
+Failures never become a zero balance. If markets load but the balance read
+fails, the markets are returned with `balances_available: false`. Rotating a
+credential changes `updated_at` and selects a new cache key; deleting it purges
+the snapshot and cooldown keys. The create page's initial Inertia prop contains
+only an already-cached snapshot; a cold cache never performs a private exchange
+call during page render.
+
+Balances are whole-account, not reserved for one bot. Only one active live bot
+may use a credential, and every bot on that credential shares the same wallet.
+Testnet provenance comes from the credential, not
+`trading.exchange.sandbox`; testnet balances are labelled sandbox funds. API
+keys with read-only permission can power market and balance discovery. Live
+trading still requires spot-trade permission with withdrawals disabled, and
+discovery permission never satisfies the live gate.
+
+Live-only capital prefill uses the selected symbol's quote asset and computes
+`max(0, free_quote * (1 - reserve_percent / 100) - reserve_min_quote)`. For
+example, 1000 free quote with a 2 percent reserve and a zero floor displays
+`980.00`; the untouched raw amount is submitted, not the rounded display. Paper
+and backtest-derived capital never use exchange balances. A missing or
+non-positive quote balance leaves the current value unchanged. The Go plan
+evaluator and `LiveModeGuard` remain authoritative.
+
+Feature tests: `tests/Feature/ExchangeAccountSnapshotEndpointTest.php`,
+`tests/Feature/ExchangeAccountSnapshotServiceTest.php`, and
+`tests/Feature/ExchangeAccountReaderTest.php`; JS helper coverage lives in
+`resources/js/Support/accountSnapshot.test.js`.
 
 ## Testnet
 

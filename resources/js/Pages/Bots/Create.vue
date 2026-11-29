@@ -6,6 +6,18 @@ import PlanPreview from '@/Components/PlanPreview.vue';
 import PrimaryButton from '@/Components/PrimaryButton.vue';
 import TextInput from '@/Components/TextInput.vue';
 import { hiddenFields, marketNotice, mergeDerivedValues, previewPayload } from '@/Support/botSetup.js';
+import {
+    balanceContext,
+    capturedAtLabel,
+    liveCapitalPrefill,
+    restorePaperCapital,
+    shouldApplyPrefill,
+    snapshotMatchesCredential,
+    snapshotState,
+    symbolOptions,
+    unavailableMessage,
+} from '@/Support/accountSnapshot.js';
+import { formatMoney, submittedMoney } from '@/Support/money.js';
 import { strategyOptions } from '@/Support/strategies.js';
 import { Head, Link, useForm } from '@inertiajs/vue3';
 import axios from 'axios';
@@ -18,6 +30,10 @@ const props = defineProps({
     feeRate: { type: String, default: '0' },
     sourceRun: { type: Object, default: null },
     initial: { type: Object, default: null },
+    credentials: { type: Array, default: () => [] },
+    snapshot: { type: Object, default: null },
+    capitalReservePercent: { type: String, default: '2' },
+    capitalReserveMinQuote: { type: String, default: '0' },
 });
 
 const presetChoices = computed(() => Object.entries(props.presets).map(([key, preset]) => ({ key, ...preset })));
@@ -63,6 +79,30 @@ const form = useForm({
     range_high: initial.range_high ?? '',
     live_confirmation: '',
 });
+
+const accountSnapshot = ref(props.snapshot ?? null);
+const snapshotLoading = ref(false);
+const snapshotError = ref('');
+const capitalPrefill = ref(null);
+const capitalTouched = ref(false);
+const paperCapital = ref(form.capital_allocation);
+const livePrefillHint = ref('');
+
+const credential = computed(() =>
+    props.credentials.find((item) => item.exchange === form.exchange) ?? null,
+);
+const snapshotMarkets = computed(() => symbolOptions(accountSnapshot.value, { sourceMode: sourceMode.value }));
+const snapshotBalances = computed(() => accountSnapshot.value?.snapshot?.balances ?? []);
+const snapshotAvailable = computed(
+    () => accountSnapshot.value?.available === true && accountSnapshot.value?.snapshot != null,
+);
+const snapshotStale = computed(() => snapshotState(accountSnapshot.value) === 'stale');
+const snapshotPartial = computed(() => accountSnapshot.value?.snapshot?.balances_available === false);
+const snapshotTruncated = computed(() => Boolean(accountSnapshot.value?.snapshot?.truncated));
+const snapshotCapturedAt = computed(() => capturedAtLabel(accountSnapshot.value?.snapshot?.captured_at));
+const snapshotLabels = computed(() => balanceContext(accountSnapshot.value, form.mode));
+const snapshotUnavailable = computed(() => unavailableMessage(accountSnapshot.value, snapshotLoading.value));
+const prefillQuote = computed(() => capitalPrefill.value?.quote ?? null);
 
 const strategyChoices = computed(() => strategyOptions(props.strategies.map((strategy) => strategy.key)));
 const selectedPreset = computed(() => props.presets[presetKey.value] ?? null);
@@ -153,6 +193,167 @@ async function useMarketPrice() {
     }
 }
 
+async function loadAccountSnapshot() {
+    if (sourceMode.value || credential.value === null) {
+        accountSnapshot.value = null;
+        snapshotError.value = '';
+        applyLiveCapitalPrefill();
+
+        return;
+    }
+
+    if (accountSnapshot.value !== null
+        && !snapshotMatchesCredential(accountSnapshot.value, credential.value.id)) {
+        accountSnapshot.value = null;
+    }
+
+    if (props.snapshot !== null && accountSnapshot.value !== null) {
+        applyLiveCapitalPrefill();
+
+        return;
+    }
+
+    const requestedId = credential.value.id;
+    let staleResponse = false;
+    snapshotLoading.value = true;
+
+    try {
+        const { data } = await axios.get(
+            route('exchange-credentials.account-snapshot', requestedId),
+        );
+
+        if (credential.value?.id !== requestedId
+            || (data?.snapshot != null && !snapshotMatchesCredential(data, requestedId))) {
+            staleResponse = true;
+
+            return;
+        }
+
+        accountSnapshot.value = data;
+        snapshotError.value = '';
+    } catch {
+        accountSnapshot.value = null;
+        snapshotError.value = 'The account snapshot is unavailable. Enter the symbol and capital manually.';
+    } finally {
+        snapshotLoading.value = false;
+
+        if (!staleResponse) {
+            applyLiveCapitalPrefill();
+        }
+    }
+}
+
+async function refreshAccountSnapshot() {
+    if (credential.value === null) {
+        return;
+    }
+
+    const requestedId = credential.value.id;
+    let staleResponse = false;
+    snapshotLoading.value = true;
+
+    try {
+        const { data } = await axios.post(
+            route('exchange-credentials.account-snapshot.refresh', requestedId),
+        );
+
+        if (credential.value?.id !== requestedId
+            || (data?.snapshot != null && !snapshotMatchesCredential(data, requestedId))) {
+            staleResponse = true;
+
+            return;
+        }
+
+        accountSnapshot.value = data;
+        snapshotError.value = '';
+    } catch {
+        snapshotError.value = 'The account snapshot is unavailable right now. Enter the symbol and capital manually.';
+    } finally {
+        snapshotLoading.value = false;
+
+        if (!staleResponse) {
+            applyLiveCapitalPrefill();
+        }
+    }
+}
+
+function applyLiveCapitalPrefill() {
+    if (!shouldApplyPrefill({
+        mode: form.mode,
+        sourceMode: sourceMode.value,
+        capitalTouched: capitalTouched.value,
+    })) {
+        if (form.mode !== 'live' || sourceMode.value) {
+            livePrefillHint.value = '';
+        }
+
+        return;
+    }
+
+    const next = liveCapitalPrefill({
+        result: accountSnapshot.value,
+        symbol: form.symbol,
+        reservePercent: props.capitalReservePercent,
+        reserveMinQuote: props.capitalReserveMinQuote,
+    });
+
+    if (next === null) {
+        livePrefillHint.value =
+            accountSnapshot.value === null || snapshotLoading.value
+                ? ''
+                : 'No usable free quote balance is available for this symbol. Capital stays unchanged.';
+
+        return;
+    }
+
+    livePrefillHint.value = '';
+    capitalPrefill.value = next;
+    form.capital_allocation = next.display;
+}
+
+watch(
+    () => form.mode,
+    (mode, previous) => {
+        if (mode === 'live' && previous !== 'live') {
+            paperCapital.value = form.capital_allocation;
+            capitalPrefill.value = null;
+            applyLiveCapitalPrefill();
+
+            return;
+        }
+
+        if (mode !== 'live' && previous === 'live') {
+            form.capital_allocation = restorePaperCapital({
+                capital: form.capital_allocation,
+                capitalTouched: capitalTouched.value,
+                prefill: capitalPrefill.value,
+                paperCapital: paperCapital.value,
+            });
+            capitalPrefill.value = null;
+            livePrefillHint.value = '';
+        }
+    },
+);
+
+watch(
+    () => form.exchange,
+    () => {
+        accountSnapshot.value = null;
+        snapshotError.value = '';
+
+        if (form.mode === 'live' && !capitalTouched.value) {
+            form.capital_allocation = paperCapital.value;
+            capitalPrefill.value = null;
+        }
+
+        void loadAccountSnapshot();
+    },
+);
+
+watch(() => form.symbol, applyLiveCapitalPrefill);
+
+void loadAccountSnapshot();
+
 watch(
     () => [
         setupMode.value,
@@ -184,15 +385,32 @@ watch(
 onBeforeUnmount(() => clearTimeout(previewTimer));
 
 const submit = () => {
-    if (setupMode.value === 'quick') {
-        // The server re-derives from the preset, so a slow preview cannot make
-        // the stored grid disagree with what the user selected.
-        form.transform((data) => ({ ...data, preset_key: presetKey.value })).post(route('bots.store'));
+    form.transform((data) => {
+        const payload = { ...data };
 
-        return;
-    }
+        if (
+            !sourceMode.value &&
+            form.mode === 'live' &&
+            capitalPrefill.value !== null &&
+            !capitalTouched.value
+        ) {
+            // The untouched field shows the two-decimal presentation, but the
+            // server stores the exact raw reserve result.
+            payload.capital_allocation = submittedMoney(
+                data.capital_allocation,
+                capitalPrefill.value.display,
+                capitalPrefill.value.raw,
+            );
+        }
 
-    form.post(route('bots.store'));
+        if (setupMode.value === 'quick') {
+            // The server re-derives from the preset, so a slow preview cannot make
+            // the stored grid disagree with what the user selected.
+            payload.preset_key = presetKey.value;
+        }
+
+        return payload;
+    }).post(route('bots.store'));
 };
 </script>
 
@@ -285,7 +503,21 @@ const submit = () => {
 
                         <div>
                             <InputLabel for="symbol" value="Symbol" />
-                            <TextInput id="symbol" v-model="form.symbol" class="mt-1 block w-full" placeholder="BTC/USDT" required :readonly="sourceMode" />
+                            <TextInput
+                                id="symbol"
+                                v-model="form.symbol"
+                                class="mt-1 block w-full"
+                                placeholder="BTC/USDT"
+                                required
+                                :readonly="sourceMode"
+                                :list="!sourceMode && snapshotMarkets.length ? 'snapshot-symbols' : undefined"
+                            />
+                            <datalist v-if="!sourceMode && snapshotMarkets.length" id="snapshot-symbols">
+                                <option v-for="symbol in snapshotMarkets" :key="symbol" :value="symbol" />
+                            </datalist>
+                            <p class="mt-1 text-xs text-slate-400">
+                                Type any BASE/QUOTE symbol. Snapshot symbols are suggestions only.
+                            </p>
                             <InputError class="mt-2" :message="form.errors.symbol" />
                         </div>
 
@@ -333,6 +565,58 @@ const submit = () => {
                         </div>
                     </div>
 
+                    <div v-if="!sourceMode" class="rounded-md border border-slate-700 bg-slate-900 p-4 text-sm text-slate-300">
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                            <span class="font-semibold text-slate-100">Account snapshot</span>
+                            <div class="flex items-center gap-2 text-xs">
+                                <span v-if="snapshotLoading">Loading...</span>
+                                <span v-else-if="snapshotStale" class="text-amber-300">Stale</span>
+                                <button
+                                    v-if="credential"
+                                    type="button"
+                                    class="rounded bg-slate-700 px-2 py-1 text-slate-100"
+                                    :disabled="snapshotLoading"
+                                    @click="refreshAccountSnapshot"
+                                >
+                                    Refresh
+                                </button>
+                            </div>
+                        </div>
+
+                        <p v-if="!credential" class="mt-2 text-amber-300">
+                            No exchange credential for {{ form.exchange }}. Enter BASE/QUOTE and capital manually;
+                            paper bots can still be created.
+                        </p>
+                        <template v-else-if="snapshotAvailable">
+                            <p class="mt-2">
+                                Captured {{ snapshotCapturedAt }}
+                                <span v-if="snapshotStale"> · stale, refresh for current balances</span>
+                                <span v-if="snapshotPartial"> · balances unavailable</span>
+                                <span v-if="snapshotTruncated"> · showing the first {{ snapshotMarkets.length }} markets</span>
+                            </p>
+                            <p class="mt-1 text-xs">{{ snapshotLabels.scope }} {{ snapshotLabels.liveLimit }}</p>
+                            <p
+                                class="mt-1 text-xs"
+                                :class="accountSnapshot?.snapshot?.testnet ? 'text-amber-300' : 'text-slate-400'"
+                            >
+                                {{ snapshotLabels.funds }}
+                            </p>
+                            <p v-if="snapshotLabels.paper" class="mt-1 text-xs text-slate-400">
+                                {{ snapshotLabels.paper }}
+                            </p>
+                            <ul v-if="snapshotBalances.length" class="mt-2 grid gap-1 text-xs sm:grid-cols-2">
+                                <li v-for="balance in snapshotBalances" :key="balance.asset" class="font-mono">
+                                    {{ balance.asset }} free {{ formatMoney(balance.free) }} · used
+                                    {{ formatMoney(balance.used) }} · total {{ formatMoney(balance.total) }}
+                                </li>
+                            </ul>
+                            <p v-else-if="snapshotPartial" class="mt-2 text-xs text-amber-300">
+                                Balances are explicitly unavailable, not zero.
+                            </p>
+                        </template>
+                        <p v-else class="mt-2 text-amber-300">{{ snapshotError || snapshotUnavailable }}</p>
+                    </div>
+
                     <div
                         v-if="Object.keys(form.errors).length"
                         class="rounded-md border border-rose-700 bg-rose-950 p-4 text-sm text-rose-200"
@@ -363,9 +647,28 @@ const submit = () => {
                             <div class="grid gap-6 md:grid-cols-2">
                                 <div>
                                     <InputLabel for="capital_allocation" value="Capital allocation (quote)" />
-                                    <TextInput id="capital_allocation" v-model="form.capital_allocation" class="mt-1 block w-full" required :readonly="sourceMode" />
+                                    <TextInput
+                                        id="capital_allocation"
+                                        v-model="form.capital_allocation"
+                                        class="mt-1 block w-full"
+                                        required
+                                        :readonly="sourceMode"
+                                        @input="capitalTouched = true"
+                                    />
                                     <p class="mt-1 text-xs text-slate-400">
                                         Seeded into the bot's quote balance and spread across the ladder.
+                                    </p>
+                                    <p v-if="form.mode === 'live' && !sourceMode" class="mt-1 text-xs text-slate-400">
+                                        <template v-if="prefillQuote">
+                                            Prefilled from the free {{ prefillQuote }} balance minus
+                                            {{ capitalReservePercent }}% reserve and
+                                            {{ capitalReserveMinQuote }} minimum.
+                                        </template>
+                                        <span v-if="livePrefillHint" class="text-amber-300">{{ livePrefillHint }}</span>
+                                        <span v-else>
+                                            Balances are whole-account and shared; only one active live bot may use
+                                            this credential.
+                                        </span>
                                     </p>
                                     <InputError class="mt-2" :message="form.errors.capital_allocation" />
                                 </div>
@@ -417,7 +720,22 @@ const submit = () => {
                             <div class="grid gap-6 md:grid-cols-2">
                                 <div>
                                     <InputLabel for="capital_allocation" value="Capital allocation (quote)" />
-                                    <TextInput id="capital_allocation" v-model="form.capital_allocation" class="mt-1 block w-full" required :readonly="sourceMode" />
+                                    <TextInput
+                                        id="capital_allocation"
+                                        v-model="form.capital_allocation"
+                                        class="mt-1 block w-full"
+                                        required
+                                        :readonly="sourceMode"
+                                        @input="capitalTouched = true"
+                                    />
+                                    <p v-if="form.mode === 'live' && !sourceMode" class="mt-1 text-xs text-slate-400">
+                                        <template v-if="prefillQuote">
+                                            Prefilled from the free {{ prefillQuote }} balance minus
+                                            {{ capitalReservePercent }}% reserve and
+                                            {{ capitalReserveMinQuote }} minimum.
+                                        </template>
+                                        <span v-if="livePrefillHint" class="text-amber-300">{{ livePrefillHint }}</span>
+                                    </p>
                                     <InputError class="mt-2" :message="form.errors.capital_allocation" />
                                 </div>
 

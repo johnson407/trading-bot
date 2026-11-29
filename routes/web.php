@@ -6,6 +6,7 @@ use App\Http\Controllers\BacktestSweepController;
 use App\Http\Controllers\BotController;
 use App\Http\Controllers\BotExitGuardController;
 use App\Http\Controllers\DashboardController;
+use App\Http\Controllers\ExchangeAccountSnapshotController;
 use App\Http\Controllers\ExchangeCredentialController;
 use App\Http\Controllers\KillSwitchController;
 use App\Http\Controllers\ProfileController;
@@ -78,6 +79,13 @@ Route::middleware(['auth', 'verified'])->group(function () {
                 ->parameters(['credentials' => 'exchangeCredential']);
         });
     });
+
+    Route::get('exchange-credentials/{credential}/account-snapshot', [ExchangeAccountSnapshotController::class, 'show'])
+        ->name('exchange-credentials.account-snapshot')
+        ->middleware('throttle:account-snapshot');
+    Route::post('exchange-credentials/{credential}/account-snapshot/refresh', [ExchangeAccountSnapshotController::class, 'refresh'])
+        ->name('exchange-credentials.account-snapshot.refresh')
+        ->middleware('throttle:account-snapshot');
 
     Route::get('kill-switch', [KillSwitchController::class, 'create'])->name('kill-switch.create');
     Route::post('kill-switch', [KillSwitchController::class, 'store'])->name('kill-switch.store')->middleware('throttle:kill-switch');
