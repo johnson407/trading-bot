@@ -73,7 +73,7 @@ To add a strategy for preview, implement `App\Domain\Strategy\Contracts\Strategy
 
 - Use `App\Domain\Support\Decimal` (bcmath strings). Floats are rejected on purpose and must never enter monetary or quantity calculations.
 - Eloquent `decimal:16` casts return strings with trailing zeros, e.g. `"1000.0000000000000000"`. Tests assert those strings.
-- On the frontend, format monetary values with `resources/js/Support/money.js` (`formatMoney` / `formatSignedMoney`); do not use `toFixed` or raw bindings. Keep quantities, fee rates, and percentages unformatted.
+- On the frontend, format monetary values with `resources/js/Support/money.js` (`formatMoney` / `formatSignedMoney`) and quantities with `formatQuantity`; do not use `toFixed` or raw bindings. Keep fee rates and percentages unformatted.
 
 ## Safety constraints
 
@@ -89,7 +89,7 @@ To add a strategy for preview, implement `App\Domain\Strategy\Contracts\Strategy
 
 ## CI and deployment
 
-- `.github/workflows/ci.yml` runs the PHP suite and frontend build on pull requests and pushes. Pull requests also build the production image without pushing it.
+- `.github/workflows/ci.yml` runs the PHP suite, JS unit tests, and frontend build on pull requests and pushes. Pull requests also build the production image without pushing it.
 - Pushes to `main` publish SHA-tagged and `latest` application/Nginx images to GHCR. A QNAP NAS pulls them on a schedule; see `docs/deployment.md`.
 - Local development uses `docker-compose.yml` (bind mount). Production uses `docker-compose.prod.yml` (prebuilt images, no bind mount) and must keep `RUN_MIGRATIONS=false` on Horizon and the scheduler.
 
