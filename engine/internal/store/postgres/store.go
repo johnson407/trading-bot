@@ -577,3 +577,121 @@ func (s *Store) CommitTick(ctx context.Context, botID int64, change runtime.Tick
 
 	return tx.Commit(ctx)
 }
+
+// DueBotIDs returns running bots whose stored tick interval has elapsed.
+func (s *Store) DueBotIDs(ctx context.Context) ([]int64, error) {
+	rows, err := s.pool.Query(ctx,
+		`SELECT id FROM bots
+		 WHERE deleted_at IS NULL
+		   AND status = 'running'
+		   AND (last_tick_at IS NULL OR last_tick_at <= now() - make_interval(secs => GREATEST(tick_interval_seconds, 1)))
+		 ORDER BY id`,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+
+	return ids, rows.Err()
+}
+
+// ReconcileCandidates returns bots with desired-status drift or pending work.
+func (s *Store) ReconcileCandidates(ctx context.Context) ([]runtime.ReconcileCandidate, error) {
+	rows, err := s.pool.Query(ctx,
+		`SELECT id FROM bots
+		 WHERE deleted_at IS NULL
+		   AND ((status = 'running' AND desired_status IN ('paused','stopped'))
+		    OR (status = 'paused' AND desired_status = 'stopped')
+		    OR (status = 'stopped' AND desired_status = 'running')
+		    OR (status = 'idle' AND desired_status = 'running')
+		    OR kill_switch_requested_at IS NOT NULL
+		    OR cancel_retry_requested = true
+		    OR strategy_reset_pending = true
+		    OR reconcile_pending = true)
+		 ORDER BY id`,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var ids []runtime.ReconcileCandidate
+	for rows.Next() {
+		var candidate runtime.ReconcileCandidate
+		if err := rows.Scan(&candidate.ID); err != nil {
+			return nil, err
+		}
+		ids = append(ids, candidate)
+	}
+
+	return ids, rows.Err()
+}
+
+// StoppedBotsWithOpenOrders returns stopped bots that still need cancellation.
+func (s *Store) StoppedBotsWithOpenOrders(ctx context.Context) ([]runtime.StoppedBotWithOrders, error) {
+	rows, err := s.pool.Query(ctx,
+		`SELECT DISTINCT b.id, b.user_id FROM bots b JOIN orders o ON o.bot_id = b.id
+		 WHERE b.deleted_at IS NULL AND b.status = 'stopped' AND o.status IN ('pending','open','partially_filled')
+		 ORDER BY b.id`,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var bots []runtime.StoppedBotWithOrders
+	for rows.Next() {
+		var bot runtime.StoppedBotWithOrders
+		if err := rows.Scan(&bot.ID, &bot.UserID); err != nil {
+			return nil, err
+		}
+		bots = append(bots, bot)
+	}
+
+	return bots, rows.Err()
+}
+
+// RunningBots returns the stale-tick inputs for running bots.
+func (s *Store) RunningBots(ctx context.Context) ([]runtime.RunningBot, error) {
+	rows, err := s.pool.Query(ctx,
+		`SELECT id, COALESCE(last_successful_tick_at, last_tick_at, created_at), tick_interval_seconds
+		 FROM bots
+		 WHERE deleted_at IS NULL AND status = 'running'
+		 ORDER BY id`,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var bots []runtime.RunningBot
+	for rows.Next() {
+		var bot runtime.RunningBot
+		if err := rows.Scan(&bot.ID, &bot.LastSuccessful, &bot.Interval); err != nil {
+			return nil, err
+		}
+		bots = append(bots, bot)
+	}
+
+	return bots, rows.Err()
+}
+
+// BotActive reports whether a bot exists and is not archived.
+func (s *Store) BotActive(ctx context.Context, botID int64) (bool, error) {
+	var active bool
+	err := s.pool.QueryRow(ctx,
+		`SELECT EXISTS(SELECT 1 FROM bots WHERE id = $1 AND deleted_at IS NULL)`,
+		botID,
+	).Scan(&active)
+
+	return active, err
+}

@@ -106,6 +106,7 @@ type riskEventKey struct {
 // Runtime is a PostgreSQL-backed trading runtime.
 type Runtime struct {
 	tickStore          TickStore
+	runtimeStore       RuntimeStore
 	pool               *pgxpool.Pool
 	market             Market
 	logger             *slog.Logger
@@ -612,33 +613,44 @@ func (r *Runtime) Reconcile(ctx context.Context) error {
 }
 
 func (r *Runtime) reconcile(ctx context.Context) error {
-	rows, err := r.pool.Query(ctx,
-		`SELECT id FROM bots
-		 WHERE deleted_at IS NULL
-		   AND ((status = 'running' AND desired_status IN ('paused','stopped'))
-		    OR (status = 'paused' AND desired_status = 'stopped')
-		    OR (status = 'stopped' AND desired_status = 'running')
-		    OR (status = 'idle' AND desired_status = 'running')
-		    OR kill_switch_requested_at IS NOT NULL
-		    OR cancel_retry_requested = true
-		    OR strategy_reset_pending = true
-		    OR reconcile_pending = true)`,
-	)
-	if err != nil {
-		return fmt.Errorf("load desired-status drift: %w", err)
-	}
-	defer rows.Close()
-
 	var ids []int64
-	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
+	var err error
+	if r.runtimeStore != nil {
+		candidates, err := r.runtimeStore.ReconcileCandidates(ctx)
+		if err != nil {
+			return fmt.Errorf("load desired-status drift: %w", err)
+		}
+		for _, candidate := range candidates {
+			ids = append(ids, candidate.ID)
+		}
+	} else {
+		rows, err := r.pool.Query(ctx,
+			`SELECT id FROM bots
+			 WHERE deleted_at IS NULL
+			   AND ((status = 'running' AND desired_status IN ('paused','stopped'))
+			    OR (status = 'paused' AND desired_status = 'stopped')
+			    OR (status = 'stopped' AND desired_status = 'running')
+			    OR (status = 'idle' AND desired_status = 'running')
+			    OR kill_switch_requested_at IS NOT NULL
+			    OR cancel_retry_requested = true
+			    OR strategy_reset_pending = true
+			    OR reconcile_pending = true)`,
+		)
+		if err != nil {
+			return fmt.Errorf("load desired-status drift: %w", err)
+		}
+		defer rows.Close()
+
+		for rows.Next() {
+			var id int64
+			if err := rows.Scan(&id); err != nil {
+				return err
+			}
+			ids = append(ids, id)
+		}
+		if err := rows.Err(); err != nil {
 			return err
 		}
-		ids = append(ids, id)
-	}
-	if err := rows.Err(); err != nil {
-		return err
 	}
 
 	cleanupFailed := false
@@ -669,29 +681,36 @@ func (r *Runtime) reconcile(ctx context.Context) error {
 
 	// Retry cancellation for stopped bots whose previous stop attempt failed
 	// after the status update committed.
-	stopped, err := r.pool.Query(ctx,
-		`SELECT DISTINCT b.id, b.user_id FROM bots b JOIN orders o ON o.bot_id = b.id
-		 WHERE b.deleted_at IS NULL AND b.status = 'stopped' AND o.status IN ('pending','open','partially_filled')`,
-	)
-	if err != nil {
-		return fmt.Errorf("load stopped bots with open orders: %w", err)
-	}
-	defer stopped.Close()
+	var stoppedBots []StoppedBotWithOrders
+	if r.runtimeStore != nil {
+		stoppedBots, err = r.runtimeStore.StoppedBotsWithOpenOrders(ctx)
+		if err != nil {
+			return fmt.Errorf("load stopped bots with open orders: %w", err)
+		}
+	} else {
+		stopped, err := r.pool.Query(ctx,
+			`SELECT DISTINCT b.id, b.user_id FROM bots b JOIN orders o ON o.bot_id = b.id
+			 WHERE b.deleted_at IS NULL AND b.status = 'stopped' AND o.status IN ('pending','open','partially_filled')`,
+		)
+		if err != nil {
+			return fmt.Errorf("load stopped bots with open orders: %w", err)
+		}
+		defer stopped.Close()
 
-	var stoppedBots []struct{ id, userID int64 }
-	for stopped.Next() {
-		var id, userID int64
-		if err := stopped.Scan(&id, &userID); err != nil {
+		for stopped.Next() {
+			var bot StoppedBotWithOrders
+			if err := stopped.Scan(&bot.ID, &bot.UserID); err != nil {
+				return err
+			}
+			stoppedBots = append(stoppedBots, bot)
+		}
+		if err := stopped.Err(); err != nil {
 			return err
 		}
-		stoppedBots = append(stoppedBots, struct{ id, userID int64 }{id, userID})
-	}
-	if err := stopped.Err(); err != nil {
-		return err
 	}
 
 	for _, entry := range stoppedBots {
-		botID, userID := entry.id, entry.userID
+		botID, userID := entry.ID, entry.UserID
 		if err := withBotLock(ctx, botID, func(ctx context.Context) error {
 			_, err := r.cancelOpenOrders(ctx, userID, botID, "bot.stop")
 			return err
@@ -704,51 +723,53 @@ func (r *Runtime) reconcile(ctx context.Context) error {
 	// process's first scheduling attempt for the bot are older than the
 	// effective threshold. The latter grants a restart grace so downtime does
 	// not pause every running bot before its first post-restart tick.
-	stale, err := r.pool.Query(ctx,
-		`SELECT id,
-		        COALESCE(last_successful_tick_at, last_tick_at, created_at),
-		        tick_interval_seconds
-		 FROM bots
-		 WHERE deleted_at IS NULL
-		   AND status = 'running'
-		 ORDER BY id`,
-	)
-	if err != nil {
-		return fmt.Errorf("load running bots for stale check: %w", err)
-	}
-	defer stale.Close()
+	var running []RunningBot
+	if r.runtimeStore != nil {
+		running, err = r.runtimeStore.RunningBots(ctx)
+		if err != nil {
+			return fmt.Errorf("load running bots for stale check: %w", err)
+		}
+	} else {
+		stale, err := r.pool.Query(ctx,
+			`SELECT id,
+			        COALESCE(last_successful_tick_at, last_tick_at, created_at),
+			        tick_interval_seconds
+			 FROM bots
+			 WHERE deleted_at IS NULL
+			   AND status = 'running'
+			 ORDER BY id`,
+		)
+		if err != nil {
+			return fmt.Errorf("load running bots for stale check: %w", err)
+		}
+		defer stale.Close()
 
-	type runningBot struct {
-		id             int64
-		lastSuccessful time.Time
-		interval       int
-	}
-	var running []runningBot
-	for stale.Next() {
-		var bot runningBot
-		if err := stale.Scan(&bot.id, &bot.lastSuccessful, &bot.interval); err != nil {
+		for stale.Next() {
+			var bot RunningBot
+			if err := stale.Scan(&bot.ID, &bot.LastSuccessful, &bot.Interval); err != nil {
+				return err
+			}
+			running = append(running, bot)
+		}
+		if err := stale.Err(); err != nil {
 			return err
 		}
-		running = append(running, bot)
-	}
-	if err := stale.Err(); err != nil {
-		return err
 	}
 
 	now := r.now()
 	runningIDs := make(map[int64]struct{}, len(running))
 	var staleIDs []int64
 	for _, bot := range running {
-		runningIDs[bot.id] = struct{}{}
-		threshold := staleThreshold(bot.interval)
-		firstScheduled := r.firstScheduledAt(bot.id, now)
+		runningIDs[bot.ID] = struct{}{}
+		threshold := staleThreshold(bot.Interval)
+		firstScheduled := r.firstScheduledAt(bot.ID, now)
 		if !firstScheduled.Add(threshold).Before(now) {
 			continue
 		}
-		if !bot.lastSuccessful.Add(threshold).Before(now) {
+		if !bot.LastSuccessful.Add(threshold).Before(now) {
 			continue
 		}
-		staleIDs = append(staleIDs, bot.id)
+		staleIDs = append(staleIDs, bot.ID)
 	}
 	r.pruneFirstScheduled(runningIDs)
 	r.pruneRiskEventCooldowns(runningIDs)
@@ -1039,6 +1060,9 @@ func (r *Runtime) markPaused(ctx context.Context, bot *Bot, cause pauseCause, me
 }
 
 func (r *Runtime) dueBotIDs(ctx context.Context) ([]int64, error) {
+	if r.runtimeStore != nil {
+		return r.runtimeStore.DueBotIDs(ctx)
+	}
 	rows, err := r.pool.Query(ctx,
 		`SELECT id FROM bots
 		 WHERE deleted_at IS NULL
@@ -1275,4 +1299,9 @@ func (r *Runtime) riskEvent(ctx context.Context, userID, botID int64, typ, sever
 // WithTickStore injects the per-tick snapshot store.
 func WithTickStore(store TickStore) Option {
 	return func(r *Runtime) { r.tickStore = store }
+}
+
+// WithRuntimeStore injects the scheduler and reconciliation store.
+func WithRuntimeStore(store RuntimeStore) Option {
+	return func(r *Runtime) { r.runtimeStore = store }
 }

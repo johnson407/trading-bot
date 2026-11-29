@@ -202,6 +202,7 @@ func run() error {
 		},
 	)
 
+	runtimeStore := postgres.New(pool)
 	tradingRuntime := runtime.New(
 		pool,
 		prices,
@@ -209,7 +210,8 @@ func run() error {
 		runtime.WithLiveTrading(cfg.LiveTrading),
 		runtime.WithOrderSyncInterval(cfg.TradingOrderSync),
 		runtime.WithLiveClients(liveClients.Client),
-		runtime.WithTickStore(postgres.New(pool)),
+		runtime.WithTickStore(runtimeStore),
+		runtime.WithRuntimeStore(runtimeStore),
 	)
 
 	heartbeatWriter := heartbeat.NewWriter(redisHeartbeatSetter{client: redisClient})
