@@ -20,6 +20,7 @@ type LiveOrderChange struct {
 	Closed          bool
 	GridState       string
 	Fill            *LiveFill
+	Err             error
 }
 
 // LiveFill is one newly applied venue fill and the balances it produced.
@@ -138,7 +139,10 @@ func BuildLiveOrderChange(bot *Bot, orderID int64, previousFilled decimal.Decima
 		inventoryFill.QuoteFee = decimal.Zero()
 	}
 
-	newBase, newQuote, newAverage, newRealized, newFees := applyInventory(bot, inventoryFill)
+	newBase, newQuote, newAverage, newRealized, newFees, err := applyInventory(bot, inventoryFill)
+	if err != nil {
+		return LiveOrderChange{Err: err}
+	}
 	change.Fill = &LiveFill{
 		ClientOrderID: remote.ClientOrderID,
 		Exchange:      bot.Exchange,

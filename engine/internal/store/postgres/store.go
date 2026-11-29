@@ -128,6 +128,7 @@ func loadBot(ctx context.Context, tx pgx.Tx, botID int64) (runtime.Bot, runtime.
 	bot.Realized = parseDecimal(realized)
 	bot.Fees = parseDecimal(fees)
 	bot.FeeRate = parseDecimal(feeRate)
+	bot.Settings = map[string]any{}
 	if len(settingsRaw) > 0 {
 		_ = json.Unmarshal(settingsRaw, &bot.Settings)
 	}

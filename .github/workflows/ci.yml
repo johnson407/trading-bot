@@ -169,7 +169,8 @@ jobs:
         run: php artisan migrate --force --no-interaction
 
       - name: Run engine parity
-        run: make -C engine parity
+        working-directory: engine
+        run: go test ./... -run Parity -count=1
 
   build-validate:
     name: Build images without pushing

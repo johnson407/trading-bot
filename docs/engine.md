@@ -253,13 +253,13 @@ contains the bot row, settings, strategy configuration and state, active grid
 and levels, open orders, risk limits, and account risk. The tick then performs
 its market, strategy, and risk work in memory.
 
-Durable tick writes are collected into one `TickChange`: fills, order changes,
-inventory and ledger entries, grid create/replace and level states, strategy
-state, bot timestamps, settings, risk-limit baselines, activity, and risk
-events. `TickStore.CommitTick` applies the change in one transaction with a bot
-row lock. Exchange HTTP calls for live orders stay outside that transaction.
-Strategy state is omitted when unchanged, and all paper fills for a tick are
-committed in the same change. The PostgreSQL implementation lives in
+Paper fills and their order, inventory, ledger, grid-level, and activity
+changes are collected into one `TickChange`. `TickStore.CommitTick` applies
+that change in one transaction with a bot row lock. Exchange HTTP calls for live
+orders stay outside that transaction, and all paper fills for a tick are
+committed in the same change. Other tick persistence (strategy state, settings,
+grid replacement, bot timestamps, and risk-limit baselines) continues through
+the store methods that own those writes. The PostgreSQL implementation lives in
 `engine/internal/store/postgres`; `Runtime` holds only the store interfaces.
 
 ### Running paper configuration reconcile
@@ -337,7 +337,7 @@ then; the engine never runs migrations.
 `engine/internal/marketdata` implements the public Binance feed from design §5
 without credentials: the `<symbol>@trade` stream,
 exponential reconnect backoff, trade-id gap and quiet-period detection, a
-public REST `24hr` ticker snapshot for recovery, and periodic REST tickers while
+public REST `/api/v3/ticker/price` snapshot for recovery, and periodic REST tickers while
 the socket cannot connect. A degraded feed emits `marketdata.degraded` (with a
 secret-free reason) and recovery emits `marketdata.recovered`.
 

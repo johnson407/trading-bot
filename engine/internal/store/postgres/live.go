@@ -196,6 +196,9 @@ func (s *Store) ApplyLiveOrder(ctx context.Context, bot *runtime.Bot, orderID in
 	}
 
 	change := runtime.BuildLiveOrderChange(bot, orderID, previousFilled, remote)
+	if change.Err != nil {
+		return false, change.Err
+	}
 
 	if _, err := tx.Exec(ctx,
 		`UPDATE orders SET exchange_order_id = NULLIF($2::text, ''), status = $3::text, filled_quantity = $4::numeric,

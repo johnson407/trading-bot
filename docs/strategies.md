@@ -49,7 +49,7 @@ type Strategy interface {
 
 `Input` is immutable and contains:
 
-- `Market` — symbol, current price, recent prices, timestamp.
+- `Market` — current price, recent prices, timestamp.
 - `Bot` — open orders at the current grid levels.
 - `Config` — the strategy configuration stored on the bot.
 - `State` — the versioned strategy state resumed from the database.

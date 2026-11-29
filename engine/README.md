@@ -63,7 +63,7 @@ It is **idle until a symbol is needed**:
   start and stop;
 - reconnects with exponential backoff;
 - detects a trade-id gap or an unexpected quiet period, takes a public REST
-  `24hr` ticker snapshot, then resubscribes;
+  `/api/v3/ticker/price` snapshot, then resubscribes;
 - polls the public REST ticker while the socket cannot be established and marks
   the feed degraded (`marketdata.degraded` event plus a structured log line);
 - marks recovery with `marketdata.recovered`.

@@ -182,3 +182,57 @@ func TestLoadTickReturnsOneSnapshot(t *testing.T) {
 		t.Fatalf("account risk = %+v", snapshot.AccountRisk)
 	}
 }
+
+func TestLoadTickNormalizesEmptySettings(t *testing.T) {
+	dsn := os.Getenv("RUNTIME_TEST_DSN")
+	if dsn == "" {
+		t.Skip("RUNTIME_TEST_DSN is not set")
+	}
+
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	t.Cleanup(pool.Close)
+
+	var userID int64
+	if err := pool.QueryRow(ctx,
+		`INSERT INTO users (name,email,password,created_at,updated_at)
+		 VALUES ('Empty settings test',$1,'x',now(),now()) RETURNING id`,
+		"empty-settings-"+time.Now().Format("20060102150405.000000000"),
+	).Scan(&userID); err != nil {
+		t.Fatalf("insert user: %v", err)
+	}
+	t.Cleanup(func() {
+		if _, err := pool.Exec(context.Background(), `DELETE FROM users WHERE id=$1`, userID); err != nil {
+			t.Errorf("cleanup user: %v", err)
+		}
+	})
+
+	store := postgres.New(pool)
+	for _, settings := range []any{"[]", nil} {
+		var botID int64
+		if err := pool.QueryRow(ctx,
+			`INSERT INTO bots (
+				user_id,name,exchange,symbol,strategy_key,mode,status,desired_status,
+				capital_allocation,quote_inventory,fee_rate,tick_interval_seconds,settings,created_at,updated_at
+			 ) VALUES ($1,'Empty settings bot','binance','BTC/USDT','simple-grid','paper','running','running',
+				'1000','1000','0',10,$2::jsonb,now(),now()) RETURNING id`,
+			userID, settings,
+		).Scan(&botID); err != nil {
+			t.Fatalf("insert bot with settings %v: %v", settings, err)
+		}
+
+		snapshot, err := store.LoadTick(ctx, botID)
+		if err != nil {
+			t.Fatalf("LoadTick settings %v: %v", settings, err)
+		}
+		if snapshot.Settings == nil {
+			t.Fatalf("settings %v loaded as nil map", settings)
+		}
+		if len(snapshot.Settings) != 0 {
+			t.Fatalf("settings %v loaded as %v, want empty", settings, snapshot.Settings)
+		}
+	}
+}

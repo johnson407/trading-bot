@@ -85,3 +85,44 @@ func TestSameStrategyState(t *testing.T) {
 		t.Fatal("different strategy versions compared equal")
 	}
 }
+
+func TestRecordPaperFillsBatchGuardsAgainstRunningBalances(t *testing.T) {
+	store := NewMemoryTickStore()
+	runtime := &Runtime{tickStore: store, now: time.Now}
+	bot := &Bot{
+		ID:           1,
+		UserID:       2,
+		Symbol:       "BTC/USDT",
+		Base:         decimal.Zero(),
+		Quote:        decimal.MustParse("1000"),
+		AverageEntry: decimal.Zero(),
+		Realized:     decimal.Zero(),
+		Fees:         decimal.Zero(),
+		FeeRate:      decimal.Zero(),
+	}
+	first := openOrder{ClientOrderID: "buy-600-a", Side: "buy", Price: decimal.MustParse("600"), Quantity: decimal.MustParse("1"), FilledQuantity: decimal.Zero(), Status: "open"}
+	second := openOrder{ClientOrderID: "buy-600-b", Side: "buy", Price: decimal.MustParse("600"), Quantity: decimal.MustParse("1"), FilledQuantity: decimal.Zero(), Status: "open"}
+	store.Seed(1, TickSnapshot{Bot: *bot})
+
+	fills := []execution.Fill{
+		{ClientOrderID: "buy-600-a", Side: execution.SideBuy, Price: decimal.MustParse("600"), Quantity: decimal.MustParse("1"), Fee: decimal.Zero(), QuoteFee: decimal.Zero()},
+		{ClientOrderID: "buy-600-b", Side: execution.SideBuy, Price: decimal.MustParse("600"), Quantity: decimal.MustParse("1"), Fee: decimal.Zero(), QuoteFee: decimal.Zero()},
+	}
+	applied, err := runtime.recordPaperFillsBatch(context.Background(), bot, fills, map[string]openOrder{"buy-600-a": first, "buy-600-b": second})
+	if err != nil {
+		t.Fatalf("record paper fills: %v", err)
+	}
+	if len(applied) != 1 {
+		t.Fatalf("applied fills = %d, want 1", len(applied))
+	}
+	change := store.Commits(1)[0]
+	if len(change.Fills) != 1 {
+		t.Fatalf("committed fills = %d, want 1", len(change.Fills))
+	}
+	if change.Fills[0].FeeCurrency != "USDT" {
+		t.Fatalf("fee currency = %q, want USDT", change.Fills[0].FeeCurrency)
+	}
+	if !bot.Quote.Equals(decimal.MustParse("400")) {
+		t.Fatalf("quote = %s, want 400", bot.Quote.String())
+	}
+}

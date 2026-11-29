@@ -403,7 +403,9 @@ func (r *Runtime) tickBot(ctx context.Context, botID int64) (retErr error) {
 			return nil
 		}
 
-		placed, err := r.placeOrders(ctx, bot, gridAfter, decision.Orders, ordersFromSnapshot(snapshot, !replaced), limitsFromSnapshot(snapshot))
+		placed, err := r.placeOrders(ctx, bot, gridAfter, decision.Orders,
+			ordersFromSnapshot(snapshot, !replaced && !bot.live() && stats.ordersPlaced == 0 && stats.ordersCanceled == 0),
+			limitsFromSnapshot(snapshot))
 		if err != nil {
 			return r.tickFailure(ctx, stats, bot, err)
 		}
@@ -415,7 +417,8 @@ func (r *Runtime) tickBot(ctx context.Context, botID int64) (retErr error) {
 		// Live fills are applied by syncLiveOrders before the strategy decision.
 		fills = nil
 	} else {
-		fills, err = r.processPaperFills(ctx, bot, gridAfter, tickStart, ordersFromSnapshot(snapshot, !replaced && stats.ordersPlaced == 0))
+		fills, err = r.processPaperFills(ctx, bot, gridAfter, tickStart,
+			ordersFromSnapshot(snapshot, !replaced && stats.ordersPlaced == 0 && stats.ordersCanceled == 0))
 		if err != nil {
 			return r.tickFailure(ctx, stats, bot, err)
 		}
@@ -1551,9 +1554,12 @@ func (r *Runtime) recordPaperFillsBatch(ctx context.Context, bot *Bot, fills []e
 	for _, fill := range fills {
 		order := byClient[fill.ClientOrderID]
 		remaining := order.Quantity.Sub(order.FilledQuantity)
-		if !fill.Quantity.Equals(remaining) || !fill.Quantity.IsPositive() || !paperFillAllowed(bot, fill) {
+		running := *bot
+		running.Base, running.Quote = portfolio.Base, portfolio.Quote
+		if !fill.Quantity.Equals(remaining) || !fill.Quantity.IsPositive() || !paperFillAllowed(&running, fill) {
 			continue
 		}
+		fill.FeeCurrency = quoteAsset(bot.Symbol)
 
 		baseBefore, quoteBefore := portfolio.Base, portfolio.Quote
 		if err := portfolio.Apply(fill); err != nil {
@@ -1715,7 +1721,11 @@ func (r *Runtime) processPaperFills(ctx context.Context, bot *Bot, active *gridS
 			return nil, err
 		}
 
-		newBase, newQuote, newAverage, newRealized, newFees := applyInventory(bot, fill)
+		newBase, newQuote, newAverage, newRealized, newFees, err := applyInventory(bot, fill)
+		if err != nil {
+			_ = tx.Rollback(ctx)
+			return nil, err
+		}
 		baseDelta := newBase.Sub(bot.Base)
 		quoteDelta := newQuote.Sub(bot.Quote)
 		if _, err := tx.Exec(ctx,
@@ -1782,7 +1792,7 @@ func paperFillAllowed(bot *Bot, fill execution.Fill) bool {
 	}
 }
 
-func applyInventory(bot *Bot, fill execution.Fill) (decimal.Decimal, decimal.Decimal, decimal.Decimal, decimal.Decimal, decimal.Decimal) {
+func applyInventory(bot *Bot, fill execution.Fill) (decimal.Decimal, decimal.Decimal, decimal.Decimal, decimal.Decimal, decimal.Decimal, error) {
 	portfolio := execution.Portfolio{
 		Base:         bot.Base,
 		Quote:        bot.Quote,
@@ -1791,8 +1801,8 @@ func applyInventory(bot *Bot, fill execution.Fill) (decimal.Decimal, decimal.Dec
 		Fees:         bot.Fees,
 	}
 	if err := portfolio.Apply(fill); err != nil {
-		return bot.Base, bot.Quote, bot.AverageEntry, bot.Realized, bot.Fees
+		return bot.Base, bot.Quote, bot.AverageEntry, bot.Realized, bot.Fees, err
 	}
 
-	return portfolio.Base, portfolio.Quote, portfolio.AverageEntry, portfolio.RealizedPnL, portfolio.Fees
+	return portfolio.Base, portfolio.Quote, portfolio.AverageEntry, portfolio.RealizedPnL, portfolio.Fees, nil
 }
