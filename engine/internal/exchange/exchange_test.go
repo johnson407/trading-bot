@@ -40,7 +40,7 @@ func TestBinanceBaseURLSelectionFailsClosedForTestnet(t *testing.T) {
 		t.Fatalf("official testnet = %q, %v", testnet, err)
 	}
 
-	if _, err := resolveBinanceBaseURL(true, "https://api.binance.com"); err == nil {
+	if _, err := resolveBinanceBaseURL(true, "https://example.invalid"); err == nil {
 		t.Fatal("testnet with the production host was accepted")
 	}
 

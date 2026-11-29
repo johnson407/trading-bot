@@ -11,9 +11,9 @@ import (
 	"time"
 )
 
-// tickerPath is Binance's public 24-hour ticker endpoint. It returns last, bid,
-// and ask without an API key and is the REST fallback required by the design.
-const tickerPath = "/api/v3/ticker/24hr"
+// tickerPath is Binance's lightweight public price endpoint. It returns the
+// last price without an API key and is the REST fallback required by design.
+const tickerPath = "/api/v3/ticker/price"
 
 const maxTickerResponseBytes = 1 << 20
 
@@ -24,10 +24,8 @@ type RESTClient struct {
 }
 
 type restTicker struct {
-	Symbol    string `json:"symbol"`
-	LastPrice string `json:"lastPrice"`
-	BidPrice  string `json:"bidPrice"`
-	AskPrice  string `json:"askPrice"`
+	Symbol string `json:"symbol"`
+	Price  string `json:"price"`
 }
 
 // Fetch requests a public snapshot for symbols. Binance accepts the symbols
@@ -97,23 +95,13 @@ func (c *RESTClient) Fetch(ctx context.Context, symbols []string) (map[string]Ti
 			continue
 		}
 
-		if !validDecimal(parsed.LastPrice) {
+		if !validDecimal(parsed.Price) {
 			return nil, fmt.Errorf("public ticker for %s has an invalid last price", symbol)
-		}
-
-		if parsed.BidPrice != "" && !validDecimal(parsed.BidPrice) {
-			return nil, fmt.Errorf("public ticker for %s has an invalid bid price", symbol)
-		}
-
-		if parsed.AskPrice != "" && !validDecimal(parsed.AskPrice) {
-			return nil, fmt.Errorf("public ticker for %s has an invalid ask price", symbol)
 		}
 
 		tickers[symbol] = Ticker{
 			Symbol:    symbol,
-			Last:      parsed.LastPrice,
-			Bid:       parsed.BidPrice,
-			Ask:       parsed.AskPrice,
+			Last:      parsed.Price,
 			UpdatedAt: now,
 		}
 	}

@@ -335,7 +335,7 @@ then; the engine never runs migrations.
 ## Market data (cached tick price source)
 
 `engine/internal/marketdata` implements the public Binance feed from design §5
-without credentials: `<symbol>@trade` plus `<symbol>@bookTicker` streams,
+without credentials: the `<symbol>@trade` stream,
 exponential reconnect backoff, trade-id gap and quiet-period detection, a
 public REST `24hr` ticker snapshot for recovery, and periodic REST tickers while
 the socket cannot connect. A degraded feed emits `marketdata.degraded` (with a

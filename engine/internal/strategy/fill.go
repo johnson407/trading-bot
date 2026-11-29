@@ -6,22 +6,14 @@ import (
 )
 
 // ExecutionFillEvent adapts a shared execution fill to the strategy lifecycle
-// event. ExchangeFillID and OrderPrice are venue/bookkeeping details that the
-// execution kernel deliberately does not carry.
-func ExecutionFillEvent(fill execution.Fill, exchangeFillID string, orderPrice decimal.Decimal) FillEvent {
-	var clientOrderID *string
-	if fill.ClientOrderID != "" {
-		clientOrderID = &fill.ClientOrderID
-	}
-
+// event. OrderPrice is the filled limit price used for disarm bookkeeping.
+func ExecutionFillEvent(fill execution.Fill, orderPrice decimal.Decimal) FillEvent {
 	return FillEvent{
-		ExchangeFillID:    exchangeFillID,
 		Side:              Side(fill.Side),
 		Price:             fill.Price,
 		OrderPrice:        orderPrice,
 		Quantity:          fill.Quantity,
 		Fee:               fill.Fee,
-		ClientOrderID:     clientOrderID,
 		GridLevelSequence: fill.LevelSequence,
 	}
 }

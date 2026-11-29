@@ -56,8 +56,8 @@ On start the process:
 `internal/marketdata` implements the Binance public feed required by design §5.
 It is **idle until a symbol is needed**:
 
-- subscribes to `<symbol>@trade` and `<symbol>@bookTicker` public streams, which
-  supply last, bid, and ask without credentials;
+- subscribes to the `<symbol>@trade` public stream, which supplies the last
+  price without credentials;
 - follows the union of running/starting Binance bots plus the optional
   `ENGINE_MARKET_DATA_SYMBOLS` watchlist, subscribing and unsubscribing as bots
   start and stop;

@@ -46,6 +46,8 @@ func (o *SimulatedOrder) IsEligible(candleIndex int) bool {
 type SimulatedOrderBook struct {
 	orders           []*SimulatedOrder
 	byID             map[string]*SimulatedOrder
+	open             []*SimulatedOrder
+	openByID         map[string]*SimulatedOrder
 	nextOrderID      int
 	nextFillSequence int
 	quoteCurrency    string
@@ -55,6 +57,7 @@ type SimulatedOrderBook struct {
 func NewSimulatedOrderBook(quoteCurrency string) *SimulatedOrderBook {
 	return &SimulatedOrderBook{
 		byID:             map[string]*SimulatedOrder{},
+		openByID:         map[string]*SimulatedOrder{},
 		nextOrderID:      1,
 		nextFillSequence: 1,
 		quoteCurrency:    quoteCurrency,
@@ -76,26 +79,21 @@ func (b *SimulatedOrderBook) Place(side strategy.Side, price, quantity decimal.D
 	b.nextOrderID++
 	b.orders = append(b.orders, order)
 	b.byID[order.ClientOrderID] = order
+	b.open = append(b.open, order)
+	b.openByID[order.ClientOrderID] = order
 
 	return order
 }
 
 // OpenOrders returns open orders in insertion order.
 func (b *SimulatedOrderBook) OpenOrders() []*SimulatedOrder {
-	open := make([]*SimulatedOrder, 0, len(b.orders))
-	for _, order := range b.orders {
-		if order.IsOpen() {
-			open = append(open, order)
-		}
-	}
-
-	return open
+	return append([]*SimulatedOrder(nil), b.open...)
 }
 
 // OpenOrdersBefore returns open orders placed on an earlier candle.
 func (b *SimulatedOrderBook) OpenOrdersBefore(candleIndex int) []*SimulatedOrder {
-	eligible := make([]*SimulatedOrder, 0, len(b.orders))
-	for _, order := range b.orders {
+	eligible := make([]*SimulatedOrder, 0, len(b.open))
+	for _, order := range b.open {
 		if order.IsEligible(candleIndex) {
 			eligible = append(eligible, order)
 		}
@@ -127,6 +125,7 @@ func (b *SimulatedOrderBook) Matches(close decimal.Decimal, candleIndex int, fee
 func (b *SimulatedOrderBook) ApplyMatch(order *SimulatedOrder, match execution.Fill, filledAt time.Time) Fill {
 	order.FilledQuantity = order.Quantity
 	order.Status = OrderFilled
+	b.removeOpen(order.ClientOrderID)
 
 	result := Fill{
 		Sequence:          b.nextFillSequence,
@@ -174,6 +173,7 @@ func (b *SimulatedOrderBook) Cancel(clientOrderID string) *SimulatedOrder {
 		return nil
 	}
 	order.Status = OrderCanceled
+	b.removeOpen(order.ClientOrderID)
 
 	return order
 }
@@ -183,9 +183,23 @@ func (b *SimulatedOrderBook) CancelAll() []*SimulatedOrder {
 	canceled := b.OpenOrders()
 	for _, order := range canceled {
 		order.Status = OrderCanceled
+		b.removeOpen(order.ClientOrderID)
 	}
 
 	return canceled
+}
+
+func (b *SimulatedOrderBook) removeOpen(clientOrderID string) {
+	if _, ok := b.openByID[clientOrderID]; !ok {
+		return
+	}
+	delete(b.openByID, clientOrderID)
+	for index, order := range b.open {
+		if order.ClientOrderID == clientOrderID {
+			b.open = append(b.open[:index], b.open[index+1:]...)
+			return
+		}
+	}
 }
 
 // HasOpenAtPrice reports an open order at the price.

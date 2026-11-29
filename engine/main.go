@@ -551,10 +551,10 @@ func (p commandProcessor) Process(ctx context.Context, command protocol.Envelope
 // venues without a WebSocket. It never uses credentials.
 func newPublicREST(baseURL string, timeout time.Duration) *marketdata.RESTClient {
 	if baseURL == "" {
-		baseURL = "https://api.binance.com"
+		baseURL = config.DefaultBinanceRESTURL
 	}
 	if timeout <= 0 {
-		timeout = 10 * time.Second
+		timeout = config.DefaultPublicRequestTimeout
 	}
 
 	return &marketdata.RESTClient{

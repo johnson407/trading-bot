@@ -71,7 +71,7 @@ func (s *SimpleGrid) OnTick(input Input) (Decision, error) {
 			return Decision{}, err
 		}
 
-		orders, err := s.orderIntents(input.WithState(initialized.State))
+		orders, err := s.orderIntents(input.WithState(initialized.State), initialized.Levels)
 		if err != nil {
 			return Decision{}, err
 		}
@@ -86,7 +86,7 @@ func (s *SimpleGrid) OnTick(input Input) (Decision, error) {
 		return Decision{}, err
 	}
 
-	orders, err := s.orderIntents(input)
+	orders, err := s.orderIntents(input, levels)
 	if err != nil {
 		return Decision{}, err
 	}
@@ -187,13 +187,8 @@ func (s *SimpleGrid) getGridLevels(input Input) ([]GridLevelPlan, error) {
 	return BuildLevels(s.Key(), center, spacingType, spacing, perSide)
 }
 
-func (s *SimpleGrid) orderIntents(input Input) ([]OrderIntent, error) {
+func (s *SimpleGrid) orderIntents(input Input, levels []GridLevelPlan) ([]OrderIntent, error) {
 	quantity, err := orderQuantity(s.Key(), input.Config)
-	if err != nil {
-		return nil, err
-	}
-
-	levels, err := s.getGridLevels(input)
 	if err != nil {
 		return nil, err
 	}

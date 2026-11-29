@@ -63,24 +63,24 @@
 
 ## Phase 5 — Remaining efficiency and config
 
-- [ ] 5.1 Ensure each strategy builds its ladder once per call and memoizes it for that call (dynamic and martingale); remove any remaining internal ladder recomputation. Verify strategy fixture outputs equal the Phase 0 recorded outputs and the replacement scenario is unchanged.
-- [ ] 5.2 Replace the string-keyed level index and nested geometric loop with a keyed index and iterative pricing; verify the ladder benchmark improves and golden outputs are unchanged.
-- [ ] 5.3 Remove the unused `bookTicker` subscription and the fabricated `Bid=Ask=Last`; also remove the fields confirmed unread: `MarketSnapshot.Bid`, `Ask`, `Symbol`; `BotSnapshot.BotID`, `BaseInventory`, `QuoteInventory`, `AverageEntryPrice`, `RealizedPnL`, `CapitalAllocation`; and `FillEvent.ExchangeFillID` and `FillEvent.ClientOrderID`. Update `runtime/tick.go`, `backtest/engine.go`, `engine/internal/plan/plan.go`, `strategy/golden_test.go`, `plan_test.go`, and `docs/engine.md`. Verify no strategy or runtime reads bid/ask and the market-data, plan, and golden suites pass.
-- [ ] 5.4 Decode each market-data frame once into a typed struct; verify the frame-decode benchmark improves and the feed tests pass.
-- [ ] 5.5 Write REST fallback prices back to the cache, coalesce concurrent misses per symbol, and use the lighter ticker endpoint; verify a test proves one upstream request for concurrent misses and a cache hit on the next tick.
-- [ ] 5.6 Replace the backtest order book's append-only scan with a live open-order index pruned on fill/cancel; verify the backtest benchmark improves and the golden outputs are unchanged.
-- [ ] 5.7 Batch backtest candle inserts; verify the backfill benchmark improves and stored candles match the previous run.
-- [ ] 5.8 Cache decimal powers of ten and avoid re-normalizing equal scales; verify the decimal benchmark improves and arithmetic tests pass.
-- [ ] 5.9 Route duplicated configuration defaults and base URLs through `config`, updating `engine/main.go:newPublicREST` and `engine/internal/backtest/fetcher.go`; verify the config tests and confirm `grep -rn api.binance.com engine` returns only `engine/internal/exchange/binance.go:binanceProductionURL`.
-- [ ] 5.10 Phase 5 gate: run all benchmarks against the Phase 0 baseline, the parity suite, and the golden suite; confirm no decision changed and record the deltas in `engine/BENCHMARKS.md`.
+- [x] 5.1 Ensure each strategy builds its ladder once per call and memoizes it for that call (dynamic and martingale); remove any remaining internal ladder recomputation. Verify strategy fixture outputs equal the Phase 0 recorded outputs and the replacement scenario is unchanged.
+- [x] 5.2 Replace the string-keyed level index and nested geometric loop with a keyed index and iterative pricing; verify the ladder benchmark improves and golden outputs are unchanged.
+- [x] 5.3 Remove the unused `bookTicker` subscription and the fabricated `Bid=Ask=Last`; also remove the fields confirmed unread: `MarketSnapshot.Bid`, `Ask`, `Symbol`; `BotSnapshot.BotID`, `BaseInventory`, `QuoteInventory`, `AverageEntryPrice`, `RealizedPnL`, `CapitalAllocation`; and `FillEvent.ExchangeFillID` and `FillEvent.ClientOrderID`. Update `runtime/tick.go`, `backtest/engine.go`, `engine/internal/plan/plan.go`, `strategy/golden_test.go`, `plan_test.go`, and `docs/engine.md`. Verify no strategy or runtime reads bid/ask and the market-data, plan, and golden suites pass.
+- [x] 5.4 Decode each market-data frame once into a typed struct; verify the frame-decode benchmark improves and the feed tests pass.
+- [x] 5.5 Write REST fallback prices back to the cache, coalesce concurrent misses per symbol, and use the lighter ticker endpoint; verify a test proves one upstream request for concurrent misses and a cache hit on the next tick.
+- [x] 5.6 Replace the backtest order book's append-only scan with a live open-order index pruned on fill/cancel; verify the backtest benchmark improves and the golden outputs are unchanged.
+- [x] 5.7 Batch backtest candle inserts; verify the backfill benchmark improves and stored candles match the previous run.
+- [x] 5.8 Cache decimal powers of ten and avoid re-normalizing equal scales; verify the decimal benchmark improves and arithmetic tests pass.
+- [x] 5.9 Route duplicated configuration defaults and base URLs through `config`, updating `engine/main.go:newPublicREST` and `engine/internal/backtest/fetcher.go`; verify the config tests and confirm `grep -rn api.binance.com engine` returns only `engine/internal/exchange/binance.go:binanceProductionURL`.
+- [x] 5.10 Phase 5 gate: run all benchmarks against the Phase 0 baseline, the parity suite, and the golden suite; confirm no decision changed and record the deltas in `engine/BENCHMARKS.md`.
 
 ## Integration verification
 
-- [ ] 6.1 Run `make -C engine fmt`, `make -C engine vet`, `make -C engine test`, `make -C engine parity`, and `make -C engine build`; all must pass.
-- [ ] 6.2 Run the PHP suite with the documented `-e` overrides and confirm no PHP test changed or failed (including `ExchangeDocsTest`).
-- [ ] 6.3 Run `openspec validate refactor-engine-cohesion --strict` and resolve every warning.
-- [ ] 6.4 Review the final diff for live safety: confirm the live-enabled gate, credential check, balance check, confirmation string, kill switch, and auto-resume rules are untouched.
-- [ ] 6.5 Grep the tree for deleted package names, stale `app/Strategies` references, and “ports deleted PHP” comments; confirm only intentional historical references remain.
+- [x] 6.1 Run `make -C engine fmt`, `make -C engine vet`, `make -C engine test`, `make -C engine parity`, and `make -C engine build`; all must pass.
+- [x] 6.2 Run the PHP suite with the documented `-e` overrides and confirm no PHP test changed or failed (including `ExchangeDocsTest`).
+- [x] 6.3 Run `openspec validate refactor-engine-cohesion --strict` and resolve every warning.
+- [x] 6.4 Review the final diff for live safety: confirm the live-enabled gate, credential check, balance check, confirmation string, kill switch, and auto-resume rules are untouched.
+- [x] 6.5 Grep the tree for deleted package names, stale `app/Strategies` references, and “ports deleted PHP” comments; confirm only intentional historical references remain.
 
 ## Workflow follow-up
 

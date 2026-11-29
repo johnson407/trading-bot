@@ -54,9 +54,9 @@ func waitFor(t *testing.T, description string, condition func() bool) {
 	t.Fatalf("timed out waiting for %s", description)
 }
 
-func writeRESTTicker(w http.ResponseWriter, symbol, last, bid, ask string) {
+func writeRESTTicker(w http.ResponseWriter, symbol, price string, _ ...string) {
 	w.Header().Set("Content-Type", "application/json")
-	_, _ = fmt.Fprintf(w, `[{"symbol":%q,"lastPrice":%q,"bidPrice":%q,"askPrice":%q}]`, symbol, last, bid, ask)
+	_, _ = fmt.Fprintf(w, `[{"symbol":%q,"price":%q}]`, symbol, price)
 }
 
 type eventRecorder struct {
@@ -137,9 +137,9 @@ func TestFeedSubscribesAndAppliesPublicTickerMessages(t *testing.T) {
 
 	go func() { _ = feed.Run(ctx, []string{"btcusdt"}) }()
 
-	waitFor(t, "trade and book ticker snapshot", func() bool {
+	waitFor(t, "trade snapshot", func() bool {
 		ticker, ok := feed.Snapshot("BTCUSDT")
-		return ok && ticker.Last == "100.50" && ticker.Bid == "100.40" && ticker.Ask == "100.60"
+		return ok && ticker.Last == "100.50"
 	})
 
 	if status := feed.Status(); status.Mode != marketdata.ModeWebSocket || status.Degraded {
@@ -149,7 +149,7 @@ func TestFeedSubscribesAndAppliesPublicTickerMessages(t *testing.T) {
 	select {
 	case params := <-subscriptions:
 		joined := strings.Join(params, ",")
-		for _, expected := range []string{"btcusdt@trade", "btcusdt@bookTicker"} {
+		for _, expected := range []string{"btcusdt@trade"} {
 			if !strings.Contains(joined, expected) {
 				t.Errorf("subscription params = %v, want %s", params, expected)
 			}
@@ -168,7 +168,7 @@ func TestFeedReconnectsAfterDisconnect(t *testing.T) {
 	var restCalls atomic.Int32
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/v3/ticker/24hr" {
+		if r.URL.Path == "/api/v3/ticker/price" {
 			restCalls.Add(1)
 			writeRESTTicker(w, "BTCUSDT", "99.00", "98.90", "99.10")
 			return
@@ -231,7 +231,7 @@ func TestFeedDetectsTradeGapAndRecovers(t *testing.T) {
 	var restCalls atomic.Int32
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/v3/ticker/24hr" {
+		if r.URL.Path == "/api/v3/ticker/price" {
 			restCalls.Add(1)
 			writeRESTTicker(w, "BTCUSDT", "102.50", "102.40", "102.60")
 			return
@@ -296,7 +296,7 @@ func TestFeedRecoversFromQuietPeriod(t *testing.T) {
 	var restCalls atomic.Int32
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/v3/ticker/24hr" {
+		if r.URL.Path == "/api/v3/ticker/price" {
 			restCalls.Add(1)
 			writeRESTTicker(w, "BTCUSDT", "101.00", "100.90", "101.10")
 			return
@@ -351,7 +351,7 @@ func TestFeedFallsBackToPeriodicRESTTickers(t *testing.T) {
 	var logs bytes.Buffer
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/v3/ticker/24hr" {
+		if r.URL.Path == "/api/v3/ticker/price" {
 			restCalls.Add(1)
 			writeRESTTicker(w, "BTCUSDT", "100.00", "99.90", "100.10")
 			return
@@ -410,7 +410,7 @@ func TestFeedResumesAfterDisconnectAndRESTSnapshot(t *testing.T) {
 	allowSecondConnection := make(chan struct{})
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/v3/ticker/24hr" {
+		if r.URL.Path == "/api/v3/ticker/price" {
 			restCalls.Add(1)
 			writeRESTTicker(w, "BTCUSDT", "101.00", "100.90", "101.10")
 			return

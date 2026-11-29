@@ -321,8 +321,7 @@ func (r *Runtime) tickBot(ctx context.Context, botID int64) (retErr error) {
 	}
 
 	market := strategy.MarketSnapshot{
-		Symbol: bot.Symbol, Price: price, Bid: &price, Ask: &price,
-		RecentPrices: recentPrices(bot.Settings), Timestamp: &tickStart,
+		Price: price, RecentPrices: recentPrices(bot.Settings), Timestamp: &tickStart,
 	}
 
 	// Reconciliation applies live inventory; OnFill applies the same fill to
@@ -442,7 +441,7 @@ func (r *Runtime) tickBot(ctx context.Context, botID int64) (retErr error) {
 			Quantity:      fill.Quantity,
 			Fee:           fill.Fee,
 			LevelSequence: fill.Sequence,
-		}, fill.ExchangeFillID, fill.OrderPrice))
+		}, fill.OrderPrice))
 		if err != nil {
 			return r.tickFailure(ctx, stats, refreshed, err)
 		}
@@ -1048,7 +1047,7 @@ func (r *Runtime) applyLiveFills(ctx context.Context, bot *Bot, impl strategy.St
 				Quantity:      fill.Quantity,
 				Fee:           fill.Fee,
 				LevelSequence: fill.Sequence,
-			}, fill.ExchangeFillID, fill.OrderPrice),
+			}, fill.OrderPrice),
 		)
 		if err != nil {
 			return state, nil, false, err
@@ -1305,7 +1304,7 @@ func (r *Runtime) strategyInput(ctx context.Context, bot *Bot, state strategy.St
 	}
 	orders, _ := r.openOrders(ctx, bot.ID)
 	return strategy.Input{
-		Market: strategy.MarketSnapshot{Symbol: bot.Symbol, Price: price, RecentPrices: recentPrices(bot.Settings)},
+		Market: strategy.MarketSnapshot{Price: price, RecentPrices: recentPrices(bot.Settings)},
 		Bot:    bot.snapshot(orders), State: state,
 	}
 }

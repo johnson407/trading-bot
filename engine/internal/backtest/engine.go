@@ -138,10 +138,7 @@ func (e *Engine) RunContext(ctx context.Context, configuration Configuration, ca
 		}
 
 		market := strategy.MarketSnapshot{
-			Symbol:       configuration.Symbol,
 			Price:        closePrice,
-			Bid:          decimalPointer(closePrice),
-			Ask:          decimalPointer(closePrice),
 			RecentPrices: append([]decimal.Decimal(nil), recentPrices...),
 			Timestamp:    timePointer(at),
 		}
@@ -268,7 +265,7 @@ func (e *Engine) RunContext(ctx context.Context, configuration Configuration, ca
 					Quantity:      fill.Quantity,
 					Fee:           fill.Fee,
 					LevelSequence: fill.GridLevelSequence,
-				}, "backtest-"+itoa(fill.Sequence), order.Price),
+				}, order.Price),
 			)
 			if fillErr != nil {
 				return Result{}, fillErr
@@ -517,15 +514,7 @@ func (e *Engine) inputFor(
 
 	return strategy.Input{
 		Market: market,
-		Bot: strategy.BotSnapshot{
-			BotID:             configuration.BotID,
-			BaseInventory:     portfolio.Base,
-			QuoteInventory:    portfolio.Quote,
-			AverageEntryPrice: portfolio.AverageEntry,
-			RealizedPnL:       portfolio.RealizedPnL,
-			CapitalAllocation: configuration.CapitalAllocation,
-			OpenOrders:        openOrders,
-		},
+		Bot:    strategy.BotSnapshot{OpenOrders: openOrders},
 		Config: strategyConfiguration,
 		State:  state,
 	}
@@ -586,10 +575,6 @@ func quoteAsset(symbol string) string {
 	}
 
 	return parts[1]
-}
-
-func decimalPointer(value decimal.Decimal) *decimal.Decimal {
-	return &value
 }
 
 func timePointer(value time.Time) *time.Time {

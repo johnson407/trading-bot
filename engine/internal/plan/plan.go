@@ -95,8 +95,7 @@ func Evaluate(request Request) Response {
 		return failedPlan(request, err, center)
 	}
 
-	capital, err := decimalOrZero(request.CapitalAllocation)
-	if err != nil {
+	if _, err := decimalOrZero(request.CapitalAllocation); err != nil {
 		return failedPlan(request, err, center)
 	}
 
@@ -118,15 +117,8 @@ func Evaluate(request Request) Response {
 	}
 
 	decision, err := strategyImpl.OnTick(strategy.Input{
-		Market: strategy.MarketSnapshot{Symbol: request.Symbol, Price: marketPrice},
-		Bot: strategy.BotSnapshot{
-			BotID:             0,
-			BaseInventory:     baseInventory,
-			QuoteInventory:    capital,
-			AverageEntryPrice: decimal.Zero(),
-			RealizedPnL:       decimal.Zero(),
-			CapitalAllocation: capital,
-		},
+		Market: strategy.MarketSnapshot{Price: marketPrice},
+		Bot:    strategy.BotSnapshot{},
 		Config: configuration,
 		State:  strategy.NewState(),
 	})

@@ -114,11 +114,7 @@ func (b *Bot) snapshot(open []openOrder) strategy.BotSnapshot {
 		})
 	}
 
-	return strategy.BotSnapshot{
-		BotID: int(b.ID), BaseInventory: b.Base, QuoteInventory: b.Quote,
-		AverageEntryPrice: b.AverageEntry, RealizedPnL: b.Realized,
-		CapitalAllocation: b.Capital, OpenOrders: orders,
-	}
+	return strategy.BotSnapshot{OpenOrders: orders}
 }
 
 type openOrder struct {

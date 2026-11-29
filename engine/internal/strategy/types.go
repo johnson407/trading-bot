@@ -45,10 +45,7 @@ type Strategy interface {
 
 // MarketSnapshot mirrors App\Domain\Strategy\ValueObjects\MarketSnapshot.
 type MarketSnapshot struct {
-	Symbol       string
 	Price        decimal.Decimal
-	Bid          *decimal.Decimal
-	Ask          *decimal.Decimal
 	RecentPrices []decimal.Decimal
 	Timestamp    *time.Time
 }
@@ -65,13 +62,7 @@ type OpenOrderSnapshot struct {
 
 // BotSnapshot mirrors App\Domain\Strategy\ValueObjects\BotSnapshot.
 type BotSnapshot struct {
-	BotID             int
-	BaseInventory     decimal.Decimal
-	QuoteInventory    decimal.Decimal
-	AverageEntryPrice decimal.Decimal
-	RealizedPnL       decimal.Decimal
-	CapitalAllocation decimal.Decimal
-	OpenOrders        []OpenOrderSnapshot
+	OpenOrders []OpenOrderSnapshot
 }
 
 // HasOpenOrderAt mirrors BotSnapshot::hasOpenOrderAt.
@@ -271,13 +262,11 @@ type OrderIntent struct {
 // when the market gaps through it. OrderPrice identifies the filled level and
 // is used for disarm bookkeeping; it falls back to Price when zero.
 type FillEvent struct {
-	ExchangeFillID    string
 	Side              Side
 	Price             decimal.Decimal
 	OrderPrice        decimal.Decimal
 	Quantity          decimal.Decimal
 	Fee               decimal.Decimal
-	ClientOrderID     *string
 	GridLevelSequence *int
 }
 

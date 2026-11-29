@@ -46,15 +46,13 @@ func TestValidDecimalRejectsExponentsAndNonNumbers(t *testing.T) {
 	}
 }
 
-func TestApplyMessageDecodesBinanceTradeAndBookTickerFrames(t *testing.T) {
+func TestApplyMessageDecodesBinanceTradeFrames(t *testing.T) {
 	t.Parallel()
 
 	testCases := []struct {
 		name        string
 		frame       string
 		wantLast    string
-		wantBid     string
-		wantAsk     string
 		wantChanged bool
 	}{
 		{
@@ -67,20 +65,6 @@ func TestApplyMessageDecodesBinanceTradeAndBookTickerFrames(t *testing.T) {
 			name:        "combined trade has numeric buyer and seller order ids",
 			frame:       `{"stream":"btcusdt@trade","data":{"e":"trade","E":123456789,"s":"BTCUSDT","t":12346,"p":"101.25","q":"1.0","b":99,"a":51,"T":123456786}}`,
 			wantLast:    "101.25",
-			wantChanged: true,
-		},
-		{
-			name:        "book ticker has string best bid and ask",
-			frame:       `{"u":400900217,"s":"BTCUSDT","b":"100.40000000","B":"31.21000000","a":"100.60000000","A":"40.66000000"}`,
-			wantBid:     "100.40000000",
-			wantAsk:     "100.60000000",
-			wantChanged: true,
-		},
-		{
-			name:        "combined book ticker has string best bid and ask",
-			frame:       `{"stream":"btcusdt@bookTicker","data":{"u":400900218,"s":"BTCUSDT","b":"102.10","B":"1","a":"102.20","A":"2"}}`,
-			wantBid:     "102.10",
-			wantAsk:     "102.20",
 			wantChanged: true,
 		},
 		{
@@ -124,12 +108,6 @@ func TestApplyMessageDecodesBinanceTradeAndBookTickerFrames(t *testing.T) {
 			}
 			if ticker.Last != testCase.wantLast {
 				t.Errorf("ticker.Last = %q, want %q", ticker.Last, testCase.wantLast)
-			}
-			if ticker.Bid != testCase.wantBid {
-				t.Errorf("ticker.Bid = %q, want %q", ticker.Bid, testCase.wantBid)
-			}
-			if ticker.Ask != testCase.wantAsk {
-				t.Errorf("ticker.Ask = %q, want %q", ticker.Ask, testCase.wantAsk)
 			}
 		})
 	}
@@ -182,7 +160,7 @@ func TestApplyMessageIgnoresAcknowledgementWithoutChangingQuote(t *testing.T) {
 	}
 }
 
-func TestApplyTradeSequenceGapAndBookTickerFreshness(t *testing.T) {
+func TestApplyTradeSequenceGapAndFreshness(t *testing.T) {
 	t.Parallel()
 
 	feed, _ := newInternalFeed()
@@ -217,16 +195,13 @@ func TestApplyTradeSequenceGapAndBookTickerFreshness(t *testing.T) {
 	}
 
 	clock = base.Add(time.Second)
-	if changed, gap := feed.applyMessage([]byte(`{"s":"BTCUSDT","b":"101.10","B":"1","a":"101.20","A":"2"}`)); !changed || gap {
-		t.Fatalf("book update changed=%t gap=%t, want true false", changed, gap)
+	if changed, gap := feed.applyMessage([]byte(`{"s":"BTCUSDT","b":"101.10","B":"1","a":"101.20","A":"2"}`)); changed || gap {
+		t.Fatalf("book update changed=%t gap=%t, want false false", changed, gap)
 	}
 
 	ticker, _ = feed.Snapshot("BTCUSDT")
-	if ticker.TradeAt != tradeAt {
-		t.Errorf("book update changed TradeAt from %s to %s", tradeAt, ticker.TradeAt)
-	}
-	if !ticker.UpdatedAt.Equal(clock) {
-		t.Errorf("book update UpdatedAt = %s, want %s", ticker.UpdatedAt, clock)
+	if !ticker.TradeAt.Equal(tradeAt) {
+		t.Errorf("ignored book update changed TradeAt from %s to %s", tradeAt, ticker.TradeAt)
 	}
 }
 
