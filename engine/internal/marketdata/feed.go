@@ -1,7 +1,7 @@
 // Package marketdata provides the engine's public exchange market-data feed.
 //
-// It subscribes to Binance's public WebSocket streams (<symbol>@trade and
-// <symbol>@bookTicker), reconnects with exponential backoff, detects trade-id
+// It subscribes to Binance's public <symbol>@trade WebSocket streams, reconnects
+// with exponential backoff, detects trade-id
 // gaps and unexpected quiet periods, and recovers with a public REST ticker
 // snapshot before resubscribing. While the socket is unavailable it polls the
 // public REST ticker endpoint so a last price remains available.
@@ -58,13 +58,10 @@ const (
 
 // Ticker is a normalized public quote. Prices stay decimal strings so callers
 // keep exact exchange precision and never introduce floats into money paths.
-// TradeAt records when Last changed; a book-ticker update refreshes UpdatedAt
-// but must not make an old trade price look fresh to a tick.
+// TradeAt records when Last changed.
 type Ticker struct {
 	Symbol    string
 	Last      string
-	Bid       string
-	Ask       string
 	UpdatedAt time.Time
 	TradeAt   time.Time
 }
@@ -404,6 +401,25 @@ func (f *Feed) waitForChange(ctx context.Context) bool {
 	}
 }
 
+// Store writes a price fetched by the fallback source back into the cache when
+// the symbol is wanted.
+func (f *Feed) Store(ticker Ticker) {
+	symbol := normalizeSymbol(ticker.Symbol)
+	if symbol == "" {
+		return
+	}
+
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	if !f.wantedLocked(symbol) {
+		return
+	}
+
+	ticker.Symbol = symbol
+	f.tickers[symbol] = ticker
+}
+
 // Snapshot returns the latest normalized quote for symbol.
 func (f *Feed) Snapshot(symbol string) (Ticker, bool) {
 	f.mu.RLock()
@@ -492,105 +508,58 @@ func (f *Feed) read(ctx context.Context, connection *websocket.Conn) (string, bo
 	}
 }
 
-// applyMessage normalizes a trade or book-ticker message. It decodes the event
-// type before binding fields because Binance trade frames use numeric b/a for
-// buyer/seller order IDs, while bookTicker frames use b/a for best bid/ask.
-// BookTicker payloads may omit an event type, so the shape is used as a
-// fallback. It ignores symbols that are not actively subscribed and reports
-// whether a quote changed and whether the trade-id sequence skipped.
+type marketTrade struct {
+	Event     string `json:"e"`
+	EventTime int64  `json:"E"`
+	Symbol    string `json:"s"`
+	TradeID   int64  `json:"t"`
+	TradeTime int64  `json:"T"`
+	Price     any    `json:"p"`
+}
+
+type marketMessage struct {
+	ID   *int64       `json:"id"`
+	Data *marketTrade `json:"data"`
+	marketTrade
+}
+
+// applyMessage decodes one trade frame into a typed struct. Combined stream
+// frames carry the trade under "data"; raw frames carry it at the top level.
+// It ignores symbols that are not actively subscribed and reports whether a
+// quote changed and whether the trade-id sequence skipped.
 func (f *Feed) applyMessage(payload []byte) (bool, bool) {
-	var envelope struct {
-		Stream string          `json:"stream"`
-		Data   json.RawMessage `json:"data"`
-		ID     *int64          `json:"id"`
-	}
-
-	if err := json.Unmarshal(payload, &envelope); err != nil {
+	var message marketMessage
+	if err := json.Unmarshal(payload, &message); err != nil {
 		f.warnDecodeFailure(err)
 		return false, false
 	}
 
-	if len(envelope.Stream) > 0 {
-		if len(envelope.Data) == 0 {
-			return false, false
-		}
-
-		payload = envelope.Data
+	trade := message.marketTrade
+	if message.Data != nil {
+		trade = *message.Data
 	}
-
-	// A struct bind is unsafe here: encoding/json matches keys case-insensitively,
-	// so trade frames' E/T collide with e/t and bookTicker's B/A collide with b/a.
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(payload, &fields); err != nil {
-		f.warnDecodeFailure(err)
-		return false, false
-	}
-
-	event, _ := jsonString(fields["e"])
-	symbolText, _ := jsonString(fields["s"])
 
 	// Subscription acknowledgements carry only an id and a null result.
-	if envelope.ID != nil && symbolText == "" {
+	if message.ID != nil && trade.Symbol == "" {
 		return false, false
 	}
 
-	symbol := normalizeSymbol(symbolText)
+	symbol := normalizeSymbol(trade.Symbol)
 	if symbol == "" || !f.isActive(symbol) {
 		return false, false
 	}
 
-	tradeID, hasTradeID := jsonInt64(fields["t"])
-	tradePrice, hasTradePrice := jsonString(fields["p"])
-	bidRaw := fields["b"]
-	askRaw := fields["a"]
-
-	if event == "trade" {
-		if !hasTradeID || !hasTradePrice {
-			f.warnThrottled("market data trade is missing a numeric id or text price", "symbol", symbol)
-			return false, false
-		}
-
-		return f.applyTrade(symbol, tradeID, tradePrice)
+	price, _ := trade.Price.(string)
+	if trade.Event != "trade" && !(trade.Event == "" && trade.TradeID > 0 && price != "") {
+		return false, false
 	}
 
-	if event == "" && hasTradeID && hasTradePrice {
-		return f.applyTrade(symbol, tradeID, tradePrice)
+	if trade.TradeID <= 0 || price == "" {
+		f.warnThrottled("market data trade is missing a numeric id or text price", "symbol", symbol)
+		return false, false
 	}
 
-	if event == "bookTicker" || (event == "" && (len(bidRaw) > 0 || len(askRaw) > 0)) {
-		bid, _ := jsonString(bidRaw)
-		ask, _ := jsonString(askRaw)
-
-		return f.applyBookTicker(symbol, bid, ask), false
-	}
-
-	return false, false
-}
-
-func jsonString(raw json.RawMessage) (string, bool) {
-	if len(raw) == 0 || string(raw) == "null" {
-		return "", false
-	}
-
-	var value string
-	if err := json.Unmarshal(raw, &value); err != nil {
-		return "", false
-	}
-
-	return value, true
-}
-
-func jsonInt64(raw json.RawMessage) (int64, bool) {
-	if len(raw) == 0 || string(raw) == "null" {
-		return 0, false
-	}
-
-	var value int64
-	if err := json.Unmarshal(raw, &value); err != nil {
-		return 0, false
-	}
-
-	return value, true
+	return f.applyTrade(symbol, trade.TradeID, price)
 }
 
 func (f *Feed) applyTrade(symbol string, tradeID int64, price string) (bool, bool) {
@@ -625,41 +594,6 @@ func (f *Feed) applyTrade(symbol string, tradeID int64, price string) (bool, boo
 	f.status.LastMessageAt = now
 
 	return true, gap
-}
-
-func (f *Feed) applyBookTicker(symbol, bid, ask string) bool {
-	if bid == "" && ask == "" {
-		return false
-	}
-
-	if bid != "" && !validDecimal(bid) {
-		f.warnThrottled("market data book has an invalid bid", "symbol", symbol)
-		return false
-	}
-
-	if ask != "" && !validDecimal(ask) {
-		f.warnThrottled("market data book has an invalid ask", "symbol", symbol)
-		return false
-	}
-
-	now := f.now()
-
-	f.mu.Lock()
-	defer f.mu.Unlock()
-
-	ticker := f.tickers[symbol]
-	ticker.Symbol = symbol
-	if bid != "" {
-		ticker.Bid = bid
-	}
-	if ask != "" {
-		ticker.Ask = ask
-	}
-	ticker.UpdatedAt = now
-	f.tickers[symbol] = ticker
-	f.status.LastMessageAt = now
-
-	return true
 }
 
 // warnDecodeFailure records malformed frames without flooding the log.
@@ -873,10 +807,9 @@ type subscriptionRequest struct {
 }
 
 func streamNames(symbols []string) []string {
-	names := make([]string, 0, len(symbols)*2)
+	names := make([]string, 0, len(symbols))
 	for _, symbol := range symbols {
-		lower := strings.ToLower(symbol)
-		names = append(names, lower+"@trade", lower+"@bookTicker")
+		names = append(names, strings.ToLower(symbol)+"@trade")
 	}
 
 	return names

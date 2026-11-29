@@ -6,16 +6,15 @@ import (
 	"time"
 
 	"github.com/johnson407/trading-bot/engine/internal/decimal"
-	"github.com/johnson407/trading-bot/engine/internal/grid"
 	"github.com/johnson407/trading-bot/engine/internal/strategy"
 )
 
 func TestSyncGridDoesNotReplaceMatchingHysteresisLevels(t *testing.T) {
 	active := &gridState{
 		ID: 1,
-		Levels: []grid.GridLevel{
-			{Sequence: 1, Price: decimal.MustParse("90"), Side: grid.SideBuy},
-			{Sequence: 2, Price: decimal.MustParse("110"), Side: grid.SideSell},
+		Levels: []GridLevel{
+			{Sequence: 1, Price: decimal.MustParse("90"), Side: SideBuy},
+			{Sequence: 2, Price: decimal.MustParse("110"), Side: SideSell},
 		},
 	}
 	levels := []strategy.GridLevelPlan{

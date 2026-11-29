@@ -14,17 +14,14 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"strings"
 	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/johnson407/trading-bot/engine/internal/decimal"
 	"github.com/johnson407/trading-bot/engine/internal/exchange"
 	"github.com/johnson407/trading-bot/engine/internal/protocol"
-	"github.com/johnson407/trading-bot/engine/internal/tick"
 )
 
 const (
@@ -107,7 +104,14 @@ type riskEventKey struct {
 
 // Runtime is a PostgreSQL-backed trading runtime.
 type Runtime struct {
-	pool               *pgxpool.Pool
+	tickStore          TickStore
+	botLocks           sync.Map
+	runtimeStore       RuntimeStore
+	commandStore       CommandStore
+	liveStore          LiveStore
+	liveExecutor       *LiveExecutor
+	ticker             *Ticker
+	db                 Database
 	market             Market
 	logger             *slog.Logger
 	now                func() time.Time
@@ -115,9 +119,6 @@ type Runtime struct {
 	liveTrading        bool
 	liveClients        LiveClientFactory
 	orderSyncInterval  time.Duration
-	lastOrderSync      map[int64]time.Time
-	orderSyncNotBefore map[int64]time.Time
-	syncMu             sync.Mutex
 	firstScheduled     map[int64]time.Time
 	firstScheduledMu   sync.Mutex
 	riskEventNotBefore map[riskEventKey]time.Time
@@ -130,32 +131,45 @@ type Runtime struct {
 }
 
 // New builds a runtime. A nil logger discards logs.
-func New(pool *pgxpool.Pool, market Market, logger *slog.Logger, options ...Option) *Runtime {
+func New(db Database, market Market, logger *slog.Logger, options ...Option) *Runtime {
 	if logger == nil {
 		logger = slog.New(slog.NewTextHandler(discardWriter{}, nil))
 	}
 
 	runtime := &Runtime{
-		pool:               pool,
+		db:                 db,
 		market:             market,
 		logger:             logger,
 		now:                func() time.Time { return time.Now().UTC() },
 		orderSyncInterval:  5 * time.Second,
-		lastOrderSync:      map[int64]time.Time{},
-		orderSyncNotBefore: map[int64]time.Time{},
 		firstScheduled:     map[int64]time.Time{},
 		riskEventNotBefore: map[riskEventKey]time.Time{},
 		autoResumePending:  true,
 		autoResumeBots:     map[int64]struct{}{},
 	}
 	runtime.cancelOrders = func(ctx context.Context, userID, botID int64, reason string) error {
-		_, err := runtime.cancelOpenOrders(ctx, userID, botID, reason)
+		_, err := runtime.cancelOpenOrders(ctx, nil, userID, botID, reason)
 
 		return err
 	}
 	for _, option := range options {
 		option(runtime)
 	}
+	// Production injects the postgres store through WithLiveStore. Pool-only
+	// construction (unit and integration tests) installs the same store through
+	// the test export, because this package cannot import postgres.
+	if runtime.liveStore == nil && db != nil && liveStoreFactoryForPool != nil {
+		runtime.liveStore = liveStoreFactoryForPool(db)
+	}
+	runtime.ticker = newTicker(runtime)
+	runtime.liveExecutor = newLiveExecutor(
+		runtime.liveStore,
+		runtime.liveClients,
+		runtime.liveTrading,
+		runtime.orderSyncInterval,
+		runtime.now,
+		runtime.logger,
+	)
 
 	return runtime
 }
@@ -191,7 +205,7 @@ func (r *Runtime) setStatus(ctx context.Context, command protocol.Envelope, stat
 	}
 
 	if status == "running" {
-		return withBotLock(ctx, command.BotID, func(ctx context.Context) error {
+		return r.withBotLock(ctx, command.BotID, func(ctx context.Context) error {
 			return r.applyStatus(ctx, command, status, cancel)
 		})
 	}
@@ -228,20 +242,20 @@ func (r *Runtime) applyStatus(ctx context.Context, command protocol.Envelope, st
 			if bot.live() {
 				// Pausing must also remove any resting live orders. A refused
 				// start is not allowed to leave exchange orders working.
-				return r.pause(ctx, bot, pauseCauseLiveGate, message, "bot.live_trading_disabled", "risk.live_trading_disabled", "critical")
+				return r.pause(ctx, nil, bot, pauseCauseLiveGate, message, "bot.live_trading_disabled", "risk.live_trading_disabled", "critical")
 			}
 
 			return r.markPaused(ctx, bot, pauseCauseUnsupportedExchange, message)
 		}
 		if bot.live() {
 			if err := r.liveBalanceAllowsStart(ctx, bot); err != nil {
-				return r.pause(ctx, bot, pauseCauseLiveGate, "Live start refused: "+err.Error(), "bot.live_start_refused", "risk.live_start_refused", "critical")
+				return r.pause(ctx, nil, bot, pauseCauseLiveGate, "Live start refused: "+err.Error(), "bot.live_start_refused", "risk.live_start_refused", "critical")
 			}
 		}
 		if !bot.live() && bot.ReconcilePending {
 			if err := r.reconcilePendingPaper(ctx, bot); err != nil {
 				message := "Start refused: pending reconcile failed: " + err.Error()
-				_, _ = r.pool.Exec(ctx, `UPDATE bots SET last_error = $2, desired_status = status,
+				_, _ = r.db.Exec(ctx, `UPDATE bots SET last_error = $2, desired_status = status,
 					pause_reason_recorded_at = CASE WHEN status = 'paused' AND pause_reason IS NOT NULL THEN now() ELSE pause_reason_recorded_at END,
 					updated_at = now() WHERE id = $1 AND deleted_at IS NULL`, bot.ID, message)
 
@@ -255,7 +269,7 @@ func (r *Runtime) applyStatus(ctx context.Context, command protocol.Envelope, st
 			bot = refreshed
 		}
 		if bot.StrategyReset {
-			if _, err := r.pool.Exec(ctx,
+			if _, err := r.db.Exec(ctx,
 				`UPDATE strategy_configs SET state = NULL, updated_at = now()
 				 WHERE bot_id = $1
 				   AND EXISTS (SELECT 1 FROM bots WHERE bots.id = $1 AND bots.deleted_at IS NULL)`,
@@ -263,7 +277,7 @@ func (r *Runtime) applyStatus(ctx context.Context, command protocol.Envelope, st
 			); err != nil {
 				return err
 			}
-			if _, err := r.pool.Exec(ctx, `UPDATE bots SET strategy_reset_pending = false, updated_at = now() WHERE id = $1 AND deleted_at IS NULL`, bot.ID); err != nil {
+			if _, err := r.db.Exec(ctx, `UPDATE bots SET strategy_reset_pending = false, updated_at = now() WHERE id = $1 AND deleted_at IS NULL`, bot.ID); err != nil {
 				return err
 			}
 		}
@@ -274,8 +288,10 @@ func (r *Runtime) applyStatus(ctx context.Context, command protocol.Envelope, st
 	// retried command still performs the cancellation work. Starting also
 	// refreshes stale timestamps so the reconciler does not pause the bot
 	// before its first due tick.
-	if status == "running" {
-		_, err = r.pool.Exec(ctx,
+	if r.commandStore != nil {
+		err = r.commandStore.SetStatus(ctx, StatusChange{BotID: command.BotID, UserID: command.UserID, Status: status, PauseCause: pauseCauseUser.String()})
+	} else if status == "running" {
+		_, err = r.db.Exec(ctx,
 			`UPDATE bots
 			    SET status = 'running', last_tick_at = NULL, last_successful_tick_at = now(),
 			        consecutive_failures = 0, last_error = NULL,
@@ -284,14 +300,14 @@ func (r *Runtime) applyStatus(ctx context.Context, command protocol.Envelope, st
 			command.BotID, command.UserID,
 		)
 	} else if status == "paused" {
-		_, err = r.pool.Exec(ctx,
+		_, err = r.db.Exec(ctx,
 			`UPDATE bots
 			    SET status = 'paused', pause_reason = $2, pause_reason_recorded_at = now(), updated_at = now()
 			  WHERE id = $1 AND user_id = $3 AND deleted_at IS NULL`,
 			command.BotID, pauseCauseUser.String(), command.UserID,
 		)
 	} else {
-		_, err = r.pool.Exec(ctx,
+		_, err = r.db.Exec(ctx,
 			`UPDATE bots
 			    SET status = $2, pause_reason = NULL, pause_reason_recorded_at = NULL, updated_at = now()
 			  WHERE id = $1 AND user_id = $3 AND deleted_at IS NULL`,
@@ -303,7 +319,7 @@ func (r *Runtime) applyStatus(ctx context.Context, command protocol.Envelope, st
 	}
 
 	if cancel {
-		if _, err := r.cancelOpenOrders(ctx, command.UserID, command.BotID, "bot.stop"); err != nil {
+		if _, err := r.cancelOpenOrders(ctx, nil, command.UserID, command.BotID, "bot.stop"); err != nil {
 			return err
 		}
 	}
@@ -316,7 +332,7 @@ func (r *Runtime) resetStrategyState(ctx context.Context, command protocol.Envel
 		return fmt.Errorf("bot.config is missing bot_id")
 	}
 
-	return withBotLock(ctx, command.BotID, func(ctx context.Context) error {
+	return r.withBotLock(ctx, command.BotID, func(ctx context.Context) error {
 		reconcile, _ := command.PayloadBool("reconcile")
 		if reconcile {
 			bot, err := r.loadBot(ctx, command.BotID)
@@ -338,7 +354,7 @@ func (r *Runtime) resetStrategyState(ctx context.Context, command protocol.Envel
 			return r.reconcileRunningPaper(ctx, bot)
 		}
 
-		_, err := r.pool.Exec(ctx,
+		_, err := r.db.Exec(ctx,
 			`UPDATE strategy_configs SET state = NULL, updated_at = now()
 			 WHERE bot_id = $1
 			   AND EXISTS (SELECT 1 FROM bots WHERE bots.id = $1 AND bots.user_id = $2 AND bots.deleted_at IS NULL)`,
@@ -347,7 +363,7 @@ func (r *Runtime) resetStrategyState(ctx context.Context, command protocol.Envel
 		if err != nil {
 			return fmt.Errorf("reset strategy state: %w", err)
 		}
-		_, err = r.pool.Exec(ctx, `UPDATE bots
+		_, err = r.db.Exec(ctx, `UPDATE bots
 			SET strategy_reset_pending = false,
 			    pause_reason_recorded_at = CASE WHEN status = 'paused' AND pause_reason IS NOT NULL
 			                                    THEN now() ELSE pause_reason_recorded_at END,
@@ -364,7 +380,7 @@ func (r *Runtime) resetStrategyState(ctx context.Context, command protocol.Envel
 func (r *Runtime) reconcileRunningPaper(ctx context.Context, bot *Bot) error {
 	if bot.live() {
 		if bot.ReconcilePending {
-			if _, err := r.pool.Exec(ctx, `UPDATE bots
+			if _, err := r.db.Exec(ctx, `UPDATE bots
 				SET reconcile_pending = false,
 				    pause_reason_recorded_at = CASE WHEN status = 'paused' AND pause_reason IS NOT NULL
 				                                    THEN now() ELSE pause_reason_recorded_at END,
@@ -400,7 +416,7 @@ func (r *Runtime) reconcilePaperState(ctx context.Context, bot *Bot) error {
 	}
 
 	if err := r.cancelOrders(ctx, bot.UserID, bot.ID, "reconcile"); err != nil {
-		_, _ = r.pool.Exec(ctx, `UPDATE bots
+		_, _ = r.db.Exec(ctx, `UPDATE bots
 			SET cancel_retry_requested = true,
 			    pause_reason_recorded_at = CASE WHEN status = 'paused' AND pause_reason IS NOT NULL
 			                                    THEN now() ELSE pause_reason_recorded_at END,
@@ -410,7 +426,7 @@ func (r *Runtime) reconcilePaperState(ctx context.Context, bot *Bot) error {
 		return fmt.Errorf("reconcile cancel open orders: %w", err)
 	}
 
-	if _, err := r.pool.Exec(ctx,
+	if _, err := r.db.Exec(ctx,
 		`UPDATE strategy_configs SET state = NULL, updated_at = now()
 		 WHERE bot_id = $1
 		   AND EXISTS (SELECT 1 FROM bots WHERE bots.id = $1 AND bots.deleted_at IS NULL)`,
@@ -419,7 +435,7 @@ func (r *Runtime) reconcilePaperState(ctx context.Context, bot *Bot) error {
 		return fmt.Errorf("reconcile reset strategy state: %w", err)
 	}
 
-	if _, err := r.pool.Exec(ctx,
+	if _, err := r.db.Exec(ctx,
 		`UPDATE bots
 		    SET reconcile_pending = false, cancel_retry_requested = false,
 		        strategy_reset_pending = false,
@@ -448,7 +464,7 @@ func (r *Runtime) cancelOrder(ctx context.Context, command protocol.Envelope) er
 		var botID int64
 		var gridLevelID *int64
 		var mode, clientOrderID, exchangeOrderID, filledQuantity string
-		err := r.pool.QueryRow(ctx,
+		err := r.db.QueryRow(ctx,
 			`SELECT orders.bot_id, orders.grid_level_id, orders.mode, orders.client_order_id,
 			        COALESCE(orders.exchange_order_id, ''), orders.filled_quantity::text
 			 FROM orders JOIN bots ON bots.id = orders.bot_id
@@ -478,7 +494,7 @@ func (r *Runtime) cancelOrder(ctx context.Context, command protocol.Envelope) er
 			}
 		}
 
-		if _, err := r.pool.Exec(ctx,
+		if _, err := r.db.Exec(ctx,
 			`UPDATE orders SET status = 'canceled', closed_at = now(), updated_at = now()
 			 WHERE id = $1 AND status IN ('pending','open','partially_filled')`,
 			orderID,
@@ -487,7 +503,7 @@ func (r *Runtime) cancelOrder(ctx context.Context, command protocol.Envelope) er
 		}
 
 		if gridLevelID != nil {
-			_, _ = r.pool.Exec(ctx, `UPDATE grid_levels SET state = 'canceled', updated_at = now()
+			_, _ = r.db.Exec(ctx, `UPDATE grid_levels SET state = 'canceled', updated_at = now()
 				WHERE id = $1 AND state IN ('idle', 'open')`, *gridLevelID)
 		}
 
@@ -502,25 +518,33 @@ func (r *Runtime) killSwitch(ctx context.Context, command protocol.Envelope) err
 		return fmt.Errorf("kill_switch is missing user_id")
 	}
 
-	rows, err := r.pool.Query(ctx,
-		`SELECT id FROM bots WHERE user_id = $1 AND status <> 'stopped' AND desired_status = 'paused' AND deleted_at IS NULL ORDER BY id`,
-		command.UserID,
-	)
-	if err != nil {
-		return fmt.Errorf("load kill-switch bots: %w", err)
-	}
-	defer rows.Close()
-
 	var ids []int64
-	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
+	if r.commandStore != nil {
+		var err error
+		ids, err = r.commandStore.KillSwitchBots(ctx, command.UserID)
+		if err != nil {
+			return fmt.Errorf("load kill-switch bots: %w", err)
+		}
+	} else {
+		rows, err := r.db.Query(ctx,
+			`SELECT id FROM bots WHERE user_id = $1 AND status <> 'stopped' AND desired_status = 'paused' AND deleted_at IS NULL ORDER BY id`,
+			command.UserID,
+		)
+		if err != nil {
+			return fmt.Errorf("load kill-switch bots: %w", err)
+		}
+		defer rows.Close()
+
+		for rows.Next() {
+			var id int64
+			if err := rows.Scan(&id); err != nil {
+				return err
+			}
+			ids = append(ids, id)
+		}
+		if err := rows.Err(); err != nil {
 			return err
 		}
-		ids = append(ids, id)
-	}
-	if err := rows.Err(); err != nil {
-		return err
 	}
 
 	var failures []error
@@ -529,7 +553,7 @@ func (r *Runtime) killSwitch(ctx context.Context, command protocol.Envelope) err
 		botID := id
 		if err := runBotCommand(ctx, func(ctx context.Context) error {
 			message := "Kill-switch activated; bot paused and open orders canceled."
-			if _, err := r.pool.Exec(ctx,
+			if _, err := r.db.Exec(ctx,
 				`UPDATE bots
 				    SET status = 'paused', last_error = $2, pause_reason = $3,
 				        pause_reason_recorded_at = now(), updated_at = now()
@@ -538,10 +562,10 @@ func (r *Runtime) killSwitch(ctx context.Context, command protocol.Envelope) err
 			); err != nil {
 				return fmt.Errorf("pause bot %d: %w", botID, err)
 			}
-			if _, err := r.cancelOpenOrders(ctx, command.UserID, botID, "kill_switch"); err != nil {
+			if _, err := r.cancelOpenOrders(ctx, nil, command.UserID, botID, "kill_switch"); err != nil {
 				return fmt.Errorf("cancel bot %d orders: %w", botID, err)
 			}
-			if _, err := r.pool.Exec(ctx, `UPDATE bots SET kill_switch_requested_at = NULL WHERE id = $1 AND deleted_at IS NULL`, botID); err != nil {
+			if _, err := r.db.Exec(ctx, `UPDATE bots SET kill_switch_requested_at = NULL WHERE id = $1 AND deleted_at IS NULL`, botID); err != nil {
 				return err
 			}
 
@@ -562,8 +586,15 @@ func (r *Runtime) killSwitch(ctx context.Context, command protocol.Envelope) err
 
 // RunningCount reports bots currently claimed as running for the heartbeat.
 func (r *Runtime) RunningCount(ctx context.Context) int {
+	if r.commandStore != nil {
+		count, err := r.commandStore.RunningCount(ctx)
+		if err != nil {
+			return 0
+		}
+		return count
+	}
 	var count int
-	if err := r.pool.QueryRow(ctx, `SELECT count(*) FROM bots WHERE status = 'running' AND deleted_at IS NULL`).Scan(&count); err != nil {
+	if err := r.db.QueryRow(ctx, `SELECT count(*) FROM bots WHERE status = 'running' AND deleted_at IS NULL`).Scan(&count); err != nil {
 		return 0
 	}
 
@@ -605,39 +636,50 @@ func (r *Runtime) Reconcile(ctx context.Context) error {
 }
 
 func (r *Runtime) reconcile(ctx context.Context) error {
-	rows, err := r.pool.Query(ctx,
-		`SELECT id FROM bots
-		 WHERE deleted_at IS NULL
-		   AND ((status = 'running' AND desired_status IN ('paused','stopped'))
-		    OR (status = 'paused' AND desired_status = 'stopped')
-		    OR (status = 'stopped' AND desired_status = 'running')
-		    OR (status = 'idle' AND desired_status = 'running')
-		    OR kill_switch_requested_at IS NOT NULL
-		    OR cancel_retry_requested = true
-		    OR strategy_reset_pending = true
-		    OR reconcile_pending = true)`,
-	)
-	if err != nil {
-		return fmt.Errorf("load desired-status drift: %w", err)
-	}
-	defer rows.Close()
-
 	var ids []int64
-	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
+	var err error
+	if r.runtimeStore != nil {
+		candidates, err := r.runtimeStore.ReconcileCandidates(ctx)
+		if err != nil {
+			return fmt.Errorf("load desired-status drift: %w", err)
+		}
+		for _, candidate := range candidates {
+			ids = append(ids, candidate.ID)
+		}
+	} else {
+		rows, err := r.db.Query(ctx,
+			`SELECT id FROM bots
+			 WHERE deleted_at IS NULL
+			   AND ((status = 'running' AND desired_status IN ('paused','stopped'))
+			    OR (status = 'paused' AND desired_status = 'stopped')
+			    OR (status = 'stopped' AND desired_status = 'running')
+			    OR (status = 'idle' AND desired_status = 'running')
+			    OR kill_switch_requested_at IS NOT NULL
+			    OR cancel_retry_requested = true
+			    OR strategy_reset_pending = true
+			    OR reconcile_pending = true)`,
+		)
+		if err != nil {
+			return fmt.Errorf("load desired-status drift: %w", err)
+		}
+		defer rows.Close()
+
+		for rows.Next() {
+			var id int64
+			if err := rows.Scan(&id); err != nil {
+				return err
+			}
+			ids = append(ids, id)
+		}
+		if err := rows.Err(); err != nil {
 			return err
 		}
-		ids = append(ids, id)
-	}
-	if err := rows.Err(); err != nil {
-		return err
 	}
 
 	cleanupFailed := false
 	for _, id := range ids {
 		botID := id
-		if err := withBotLock(ctx, botID, func(ctx context.Context) error {
+		if err := r.withBotLock(ctx, botID, func(ctx context.Context) error {
 			return r.applyDesired(ctx, botID)
 		}); err != nil {
 			cleanupFailed = true
@@ -662,31 +704,38 @@ func (r *Runtime) reconcile(ctx context.Context) error {
 
 	// Retry cancellation for stopped bots whose previous stop attempt failed
 	// after the status update committed.
-	stopped, err := r.pool.Query(ctx,
-		`SELECT DISTINCT b.id, b.user_id FROM bots b JOIN orders o ON o.bot_id = b.id
-		 WHERE b.deleted_at IS NULL AND b.status = 'stopped' AND o.status IN ('pending','open','partially_filled')`,
-	)
-	if err != nil {
-		return fmt.Errorf("load stopped bots with open orders: %w", err)
-	}
-	defer stopped.Close()
+	var stoppedBots []StoppedBotWithOrders
+	if r.runtimeStore != nil {
+		stoppedBots, err = r.runtimeStore.StoppedBotsWithOpenOrders(ctx)
+		if err != nil {
+			return fmt.Errorf("load stopped bots with open orders: %w", err)
+		}
+	} else {
+		stopped, err := r.db.Query(ctx,
+			`SELECT DISTINCT b.id, b.user_id FROM bots b JOIN orders o ON o.bot_id = b.id
+			 WHERE b.deleted_at IS NULL AND b.status = 'stopped' AND o.status IN ('pending','open','partially_filled')`,
+		)
+		if err != nil {
+			return fmt.Errorf("load stopped bots with open orders: %w", err)
+		}
+		defer stopped.Close()
 
-	var stoppedBots []struct{ id, userID int64 }
-	for stopped.Next() {
-		var id, userID int64
-		if err := stopped.Scan(&id, &userID); err != nil {
+		for stopped.Next() {
+			var bot StoppedBotWithOrders
+			if err := stopped.Scan(&bot.ID, &bot.UserID); err != nil {
+				return err
+			}
+			stoppedBots = append(stoppedBots, bot)
+		}
+		if err := stopped.Err(); err != nil {
 			return err
 		}
-		stoppedBots = append(stoppedBots, struct{ id, userID int64 }{id, userID})
-	}
-	if err := stopped.Err(); err != nil {
-		return err
 	}
 
 	for _, entry := range stoppedBots {
-		botID, userID := entry.id, entry.userID
-		if err := withBotLock(ctx, botID, func(ctx context.Context) error {
-			_, err := r.cancelOpenOrders(ctx, userID, botID, "bot.stop")
+		botID, userID := entry.ID, entry.UserID
+		if err := r.withBotLock(ctx, botID, func(ctx context.Context) error {
+			_, err := r.cancelOpenOrders(ctx, nil, userID, botID, "bot.stop")
 			return err
 		}); err != nil {
 			r.logger.Error("stopped-bot cancellation reconciliation failed", "bot_id", botID, "error_type", fmt.Sprintf("%T", err))
@@ -697,58 +746,60 @@ func (r *Runtime) reconcile(ctx context.Context) error {
 	// process's first scheduling attempt for the bot are older than the
 	// effective threshold. The latter grants a restart grace so downtime does
 	// not pause every running bot before its first post-restart tick.
-	stale, err := r.pool.Query(ctx,
-		`SELECT id,
-		        COALESCE(last_successful_tick_at, last_tick_at, created_at),
-		        tick_interval_seconds
-		 FROM bots
-		 WHERE deleted_at IS NULL
-		   AND status = 'running'
-		 ORDER BY id`,
-	)
-	if err != nil {
-		return fmt.Errorf("load running bots for stale check: %w", err)
-	}
-	defer stale.Close()
+	var running []RunningBot
+	if r.runtimeStore != nil {
+		running, err = r.runtimeStore.RunningBots(ctx)
+		if err != nil {
+			return fmt.Errorf("load running bots for stale check: %w", err)
+		}
+	} else {
+		stale, err := r.db.Query(ctx,
+			`SELECT id,
+			        COALESCE(last_successful_tick_at, last_tick_at, created_at),
+			        tick_interval_seconds
+			 FROM bots
+			 WHERE deleted_at IS NULL
+			   AND status = 'running'
+			 ORDER BY id`,
+		)
+		if err != nil {
+			return fmt.Errorf("load running bots for stale check: %w", err)
+		}
+		defer stale.Close()
 
-	type runningBot struct {
-		id             int64
-		lastSuccessful time.Time
-		interval       int
-	}
-	var running []runningBot
-	for stale.Next() {
-		var bot runningBot
-		if err := stale.Scan(&bot.id, &bot.lastSuccessful, &bot.interval); err != nil {
+		for stale.Next() {
+			var bot RunningBot
+			if err := stale.Scan(&bot.ID, &bot.LastSuccessful, &bot.Interval); err != nil {
+				return err
+			}
+			running = append(running, bot)
+		}
+		if err := stale.Err(); err != nil {
 			return err
 		}
-		running = append(running, bot)
-	}
-	if err := stale.Err(); err != nil {
-		return err
 	}
 
 	now := r.now()
 	runningIDs := make(map[int64]struct{}, len(running))
 	var staleIDs []int64
 	for _, bot := range running {
-		runningIDs[bot.id] = struct{}{}
-		threshold := staleThreshold(bot.interval)
-		firstScheduled := r.firstScheduledAt(bot.id, now)
+		runningIDs[bot.ID] = struct{}{}
+		threshold := staleThreshold(bot.Interval)
+		firstScheduled := r.firstScheduledAt(bot.ID, now)
 		if !firstScheduled.Add(threshold).Before(now) {
 			continue
 		}
-		if !bot.lastSuccessful.Add(threshold).Before(now) {
+		if !bot.LastSuccessful.Add(threshold).Before(now) {
 			continue
 		}
-		staleIDs = append(staleIDs, bot.id)
+		staleIDs = append(staleIDs, bot.ID)
 	}
 	r.pruneFirstScheduled(runningIDs)
 	r.pruneRiskEventCooldowns(runningIDs)
 
 	for _, id := range staleIDs {
 		botID := id
-		if err := withBotLock(ctx, botID, func(ctx context.Context) error {
+		if err := r.withBotLock(ctx, botID, func(ctx context.Context) error {
 			bot, err := r.loadBot(ctx, botID)
 			if err != nil {
 				if errors.Is(err, pgx.ErrNoRows) {
@@ -759,7 +810,7 @@ func (r *Runtime) reconcile(ctx context.Context) error {
 			if bot.Status != "running" {
 				return nil
 			}
-			return r.pause(ctx, bot, pauseCauseStaleTick, "No successful tick within the stale-tick threshold. Bot paused and open orders canceled.", "bot.stale", "risk.stale_bot", "warning")
+			return r.pause(ctx, nil, bot, pauseCauseStaleTick, "No successful tick within the stale-tick threshold. Bot paused and open orders canceled.", "bot.stale", "risk.stale_bot", "warning")
 		}); err != nil {
 			r.logger.Error("stale-bot reconciliation failed", "bot_id", botID, "error_type", fmt.Sprintf("%T", err))
 		}
@@ -774,7 +825,7 @@ func (r *Runtime) reconcile(ctx context.Context) error {
 // auto-resumed. Pending cleanup and provenance are enforced by the UPDATE, and
 // the pass never resumes a live bot or a safety pause.
 func (r *Runtime) autoResumeStalePausedBots(ctx context.Context) error {
-	rows, err := r.pool.Query(ctx,
+	rows, err := r.db.Query(ctx,
 		`SELECT id, user_id FROM bots
 		  WHERE deleted_at IS NULL
 		    AND status = 'paused'
@@ -827,8 +878,8 @@ func (r *Runtime) autoResumeStalePausedBots(ctx context.Context) error {
 		if _, ok := r.autoResumeBots[candidate.id]; !ok {
 			continue
 		}
-		if err := withBotLock(ctx, candidate.id, func(ctx context.Context) error {
-			tag, err := r.pool.Exec(ctx,
+		if err := r.withBotLock(ctx, candidate.id, func(ctx context.Context) error {
+			tag, err := r.db.Exec(ctx,
 				`UPDATE bots
 				    SET status = 'running', pause_reason = NULL, pause_reason_recorded_at = NULL,
 				        last_error = NULL, updated_at = now()
@@ -872,12 +923,13 @@ func (r *Runtime) applyDesired(ctx context.Context, botID int64) error {
 	bot, err := r.loadBot(ctx, botID)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
+			r.forgetBotLock(botID)
 			return nil
 		}
 		return err
 	}
 	if bot.KillSwitchAt != nil {
-		if _, err := r.pool.Exec(ctx,
+		if _, err := r.db.Exec(ctx,
 			`UPDATE bots
 			    SET status = 'paused', pause_reason = $2, pause_reason_recorded_at = now(), updated_at = now()
 			  WHERE id = $1 AND deleted_at IS NULL`,
@@ -885,10 +937,10 @@ func (r *Runtime) applyDesired(ctx context.Context, botID int64) error {
 		); err != nil {
 			return err
 		}
-		if _, err := r.cancelOpenOrders(ctx, bot.UserID, bot.ID, "kill_switch"); err != nil {
+		if _, err := r.cancelOpenOrders(ctx, nil, bot.UserID, bot.ID, "kill_switch"); err != nil {
 			return err
 		}
-		if _, err := r.pool.Exec(ctx, `UPDATE bots SET kill_switch_requested_at = NULL WHERE id = $1 AND deleted_at IS NULL`, bot.ID); err != nil {
+		if _, err := r.db.Exec(ctx, `UPDATE bots SET kill_switch_requested_at = NULL WHERE id = $1 AND deleted_at IS NULL`, bot.ID); err != nil {
 			return err
 		}
 		return nil
@@ -914,10 +966,10 @@ func (r *Runtime) applyDesired(ctx context.Context, botID int64) error {
 	}
 
 	if bot.CancelRetry {
-		if _, err := r.cancelOpenOrders(ctx, bot.UserID, bot.ID, "cancel_retry"); err != nil {
+		if _, err := r.cancelOpenOrders(ctx, nil, bot.UserID, bot.ID, "cancel_retry"); err != nil {
 			return err
 		}
-		if _, err := r.pool.Exec(ctx, `UPDATE bots
+		if _, err := r.db.Exec(ctx, `UPDATE bots
 			SET cancel_retry_requested = false,
 			    pause_reason_recorded_at = CASE WHEN status = 'paused' AND pause_reason IS NOT NULL
 			                                    THEN now() ELSE pause_reason_recorded_at END,
@@ -928,7 +980,7 @@ func (r *Runtime) applyDesired(ctx context.Context, botID int64) error {
 	}
 
 	if bot.StrategyReset {
-		if _, err := r.pool.Exec(ctx,
+		if _, err := r.db.Exec(ctx,
 			`UPDATE strategy_configs SET state = NULL, updated_at = now()
 			 WHERE bot_id = $1
 			   AND EXISTS (SELECT 1 FROM bots WHERE id = $1 AND deleted_at IS NULL)`,
@@ -936,7 +988,7 @@ func (r *Runtime) applyDesired(ctx context.Context, botID int64) error {
 		); err != nil {
 			return err
 		}
-		if _, err := r.pool.Exec(ctx, `UPDATE bots
+		if _, err := r.db.Exec(ctx, `UPDATE bots
 			SET strategy_reset_pending = false,
 			    pause_reason_recorded_at = CASE WHEN status = 'paused' AND pause_reason IS NOT NULL
 			                                    THEN now() ELSE pause_reason_recorded_at END,
@@ -959,7 +1011,7 @@ func (r *Runtime) applyDesired(ctx context.Context, botID int64) error {
 		if !bot.live() && bot.ReconcilePending {
 			if err := r.reconcilePendingPaper(ctx, bot); err != nil {
 				message := "Start refused: pending reconcile failed: " + err.Error()
-				_, _ = r.pool.Exec(ctx, `UPDATE bots SET last_error = $2, desired_status = status,
+				_, _ = r.db.Exec(ctx, `UPDATE bots SET last_error = $2, desired_status = status,
 					pause_reason_recorded_at = CASE WHEN status = 'paused' AND pause_reason IS NOT NULL THEN now() ELSE pause_reason_recorded_at END,
 					updated_at = now() WHERE id = $1 AND deleted_at IS NULL`, bot.ID, message)
 
@@ -973,17 +1025,17 @@ func (r *Runtime) applyDesired(ctx context.Context, botID int64) error {
 			bot = refreshed
 		}
 		if bot.live() && !r.liveTrading {
-			return r.pause(ctx, bot, pauseCauseLiveGate, liveDisabledMessage, "bot.live_trading_disabled", "risk.live_trading_disabled", "critical")
+			return r.pause(ctx, nil, bot, pauseCauseLiveGate, liveDisabledMessage, "bot.live_trading_disabled", "risk.live_trading_disabled", "critical")
 		}
 		if bot.Exchange != "binance" && !bot.live() {
 			return r.markPaused(ctx, bot, pauseCauseUnsupportedExchange, fmt.Sprintf("Exchange %s is not supported by the Go runtime for paper bots yet. The bot was paused.", bot.Exchange))
 		}
 		if bot.live() {
 			if err := r.liveBalanceAllowsStart(ctx, bot); err != nil {
-				return r.pause(ctx, bot, pauseCauseLiveGate, "Live start refused: "+err.Error(), "bot.live_start_refused", "risk.live_start_refused", "critical")
+				return r.pause(ctx, nil, bot, pauseCauseLiveGate, "Live start refused: "+err.Error(), "bot.live_start_refused", "risk.live_start_refused", "critical")
 			}
 		}
-		_, err := r.pool.Exec(ctx,
+		_, err := r.db.Exec(ctx,
 			`UPDATE bots
 			    SET status = 'running', last_tick_at = NULL, last_successful_tick_at = now(),
 			        consecutive_failures = 0, last_error = NULL,
@@ -993,7 +1045,7 @@ func (r *Runtime) applyDesired(ctx context.Context, botID int64) error {
 		)
 		return err
 	case "paused":
-		_, err := r.pool.Exec(ctx,
+		_, err := r.db.Exec(ctx,
 			`UPDATE bots
 			    SET status = 'paused', pause_reason = $2, pause_reason_recorded_at = now(), updated_at = now()
 			  WHERE id = $1 AND deleted_at IS NULL`,
@@ -1004,7 +1056,7 @@ func (r *Runtime) applyDesired(ctx context.Context, botID int64) error {
 		}
 		return nil
 	case "stopped":
-		if _, err := r.pool.Exec(ctx,
+		if _, err := r.db.Exec(ctx,
 			`UPDATE bots
 			    SET status = 'stopped', pause_reason = NULL, pause_reason_recorded_at = NULL, updated_at = now()
 			  WHERE id = $1 AND deleted_at IS NULL`,
@@ -1012,7 +1064,7 @@ func (r *Runtime) applyDesired(ctx context.Context, botID int64) error {
 		); err != nil {
 			return err
 		}
-		_, err = r.cancelOpenOrders(ctx, bot.UserID, bot.ID, "bot.stop")
+		_, err = r.cancelOpenOrders(ctx, nil, bot.UserID, bot.ID, "bot.stop")
 		return err
 	}
 
@@ -1023,11 +1075,14 @@ func (r *Runtime) applyDesired(ctx context.Context, botID int64) error {
 // event type. It still cancels resting orders: every safety pause must leave no
 // working order behind and must never liquidate inventory.
 func (r *Runtime) markPaused(ctx context.Context, bot *Bot, cause pauseCause, message string) error {
-	return r.pause(ctx, bot, cause, message, "", "", "")
+	return r.pause(ctx, nil, bot, cause, message, "", "", "")
 }
 
 func (r *Runtime) dueBotIDs(ctx context.Context) ([]int64, error) {
-	rows, err := r.pool.Query(ctx,
+	if r.runtimeStore != nil {
+		return r.runtimeStore.DueBotIDs(ctx)
+	}
+	rows, err := r.db.Query(ctx,
 		`SELECT id FROM bots
 		 WHERE deleted_at IS NULL
 		   AND status = 'running'
@@ -1206,7 +1261,7 @@ func (r *Runtime) recordInvalidOrderSkips(ctx context.Context, bot *Bot, skips *
 // subscribe to for Binance bots that are running or starting. Other venues do
 // not have a WebSocket client in this build and use REST snapshots instead.
 func (r *Runtime) FeedSymbols(ctx context.Context) ([]string, error) {
-	rows, err := r.pool.Query(ctx,
+	rows, err := r.db.Query(ctx,
 		`SELECT DISTINCT symbol FROM bots
 		 WHERE deleted_at IS NULL AND exchange = 'binance' AND status IN ('starting','running')
 		   AND symbol IS NOT NULL AND symbol <> ''
@@ -1229,36 +1284,18 @@ func (r *Runtime) FeedSymbols(ctx context.Context) ([]string, error) {
 	return symbols, rows.Err()
 }
 
-// Source adapts the runtime to tick.Source for callers that want the pure
-// due-check helper.
-func (r *Runtime) Source(ctx context.Context) ([]tick.Bot, error) {
-	rows, err := r.pool.Query(ctx,
-		`SELECT id, status, tick_interval_seconds, last_tick_at FROM bots WHERE status = 'running' AND deleted_at IS NULL`,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var bots []tick.Bot
-	for rows.Next() {
-		var bot tick.Bot
-		if err := rows.Scan(&bot.ID, &bot.Status, &bot.TickIntervalSeconds, &bot.LastTickAt); err != nil {
-			return nil, err
-		}
-		bots = append(bots, bot)
-	}
-
-	return bots, rows.Err()
-}
-
 func (r *Runtime) activity(ctx context.Context, userID, botID int64, typ, severity, message string, context map[string]any) {
 	encoded, _ := json.Marshal(withTickCorrelation(ctx, context))
-	_, err := r.pool.Exec(ctx,
-		`INSERT INTO activity_logs (user_id, bot_id, type, severity, message, context, created_at)
-		 VALUES ($1, NULLIF($2, 0), $3, $4, $5, $6::jsonb, now())`,
-		userID, botID, typ, severity, message, string(encoded),
-	)
+	var err error
+	if r.commandStore != nil {
+		err = r.commandStore.RecordActivity(ctx, userID, botID, typ, severity, message, encoded)
+	} else {
+		_, err = r.db.Exec(ctx,
+			`INSERT INTO activity_logs (user_id, bot_id, type, severity, message, context, created_at)
+			 VALUES ($1, NULLIF($2, 0), $3, $4, $5, $6::jsonb, now())`,
+			userID, botID, typ, severity, message, string(encoded),
+		)
+	}
 	if err != nil {
 		r.logger.Error("record activity failed", "type", typ, "bot_id", botID, "error_type", fmt.Sprintf("%T", err))
 	}
@@ -1270,11 +1307,15 @@ func (r *Runtime) riskEvent(ctx context.Context, userID, botID int64, typ, sever
 		r.logger.Error("encode risk event context failed", "type", typ, "error_type", fmt.Sprintf("%T", err))
 		return err
 	}
-	_, err = r.pool.Exec(ctx,
-		`INSERT INTO risk_events (user_id, bot_id, type, severity, message, context, created_at)
-		 VALUES ($1, NULLIF($2, 0), $3, $4, $5, $6::jsonb, now())`,
-		userID, botID, typ, severity, message, string(encoded),
-	)
+	if r.commandStore != nil {
+		err = r.commandStore.RecordRiskEvent(ctx, userID, botID, typ, severity, message, encoded)
+	} else {
+		_, err = r.db.Exec(ctx,
+			`INSERT INTO risk_events (user_id, bot_id, type, severity, message, context, created_at)
+			 VALUES ($1, NULLIF($2, 0), $3, $4, $5, $6::jsonb, now())`,
+			userID, botID, typ, severity, message, string(encoded),
+		)
+	}
 	if err != nil {
 		r.logger.Error("record risk event failed", "type", typ, "error_type", fmt.Sprintf("%T", err))
 		return err
@@ -1283,19 +1324,12 @@ func (r *Runtime) riskEvent(ctx context.Context, userID, botID int64, typ, sever
 	return nil
 }
 
-func fixed(value decimal.Decimal) string {
-	return value.String()
+// WithTickStore injects the per-tick snapshot store.
+func WithTickStore(store TickStore) Option {
+	return func(r *Runtime) { r.tickStore = store }
 }
 
-func parseOptional(raw *string) *string {
-	if raw == nil {
-		return nil
-	}
-	trimmed := strings.TrimSpace(*raw)
-	if trimmed == "" {
-		return nil
-	}
-	return &trimmed
+// WithRuntimeStore injects the scheduler and reconciliation store.
+func WithRuntimeStore(store RuntimeStore) Option {
+	return func(r *Runtime) { r.runtimeStore = store }
 }
-
-func boolPointer(value bool) *bool { return &value }

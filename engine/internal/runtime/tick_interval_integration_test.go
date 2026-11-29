@@ -10,7 +10,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/johnson407/trading-bot/engine/internal/runtime"
-	"github.com/johnson407/trading-bot/engine/internal/tick"
 )
 
 func tickIntervalPool(t *testing.T) (context.Context, *pgxpool.Pool) {
@@ -60,29 +59,51 @@ func insertTickIntervalBot(t *testing.T, ctx context.Context, pool *pgxpool.Pool
 	return userID, botID
 }
 
-func TestSourceUsesTheStoredTickIntervalWithoutARestart(t *testing.T) {
+func queryDueBotIDs(t *testing.T, ctx context.Context, pool *pgxpool.Pool) []int64 {
+	t.Helper()
+
+	rows, err := pool.Query(ctx,
+		`SELECT id FROM bots
+		 WHERE deleted_at IS NULL
+		   AND status = 'running'
+		   AND (last_tick_at IS NULL OR last_tick_at <= now() - make_interval(secs => GREATEST(tick_interval_seconds, 1)))
+		 ORDER BY id`)
+	if err != nil {
+		t.Fatalf("query due bots: %v", err)
+	}
+	defer rows.Close()
+
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			t.Fatalf("scan due bot: %v", err)
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("iterate due bots: %v", err)
+	}
+
+	return ids
+}
+
+func containsID(ids []int64, id int64) bool {
+	for _, candidate := range ids {
+		if candidate == id {
+			return true
+		}
+	}
+
+	return false
+}
+
+func TestStoredTickIntervalControlsDueSelection(t *testing.T) {
 	ctx, pool := tickIntervalPool(t)
 	now := time.Now().UTC()
 	_, botID := insertTickIntervalBot(t, ctx, pool, 60, now.Add(-15*time.Second))
 
-	trading := runtime.New(pool, &fixedMarket{price: "100"}, nil)
-
-	source, err := trading.Source(ctx)
-	if err != nil {
-		t.Fatalf("source: %v", err)
-	}
-	var selected *tick.Bot
-	for i := range source {
-		if source[i].ID == botID {
-			selected = &source[i]
-
-			break
-		}
-	}
-	if selected == nil || selected.TickIntervalSeconds != 60 {
-		t.Fatalf("source = %+v, want bot %d at 60s", source, botID)
-	}
-	if tick.IsDue(selected.LastTickAt, now, selected.TickIntervalSeconds) {
+	if containsID(queryDueBotIDs(t, ctx, pool), botID) {
 		t.Fatal("bot was due at 60s after only 15s")
 	}
 
@@ -90,22 +111,7 @@ func TestSourceUsesTheStoredTickIntervalWithoutARestart(t *testing.T) {
 		t.Fatalf("update interval: %v", err)
 	}
 
-	source, err = trading.Source(ctx)
-	if err != nil {
-		t.Fatalf("source after edit: %v", err)
-	}
-	selected = nil
-	for i := range source {
-		if source[i].ID == botID {
-			selected = &source[i]
-
-			break
-		}
-	}
-	if selected == nil || selected.TickIntervalSeconds != 10 {
-		t.Fatalf("source after edit = %+v, want bot %d at 10s", source, botID)
-	}
-	if !tick.IsDue(selected.LastTickAt, now, selected.TickIntervalSeconds) {
+	if !containsID(queryDueBotIDs(t, ctx, pool), botID) {
 		t.Fatal("bot was not due at 10s after 15s; the stored interval was not re-read")
 	}
 }

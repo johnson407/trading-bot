@@ -67,10 +67,10 @@ quick to advanced preserves the derived values.
 | **mode** | `paper` (default) or `live` | Paper = simulated fills from public prices. Live = real orders, only if `TRADING_LIVE_ENABLED=true`. |
 | **live_confirmation** | must exactly equal `<name> on <exchange>` | Extra guard for live creation. Error text: "Type ... to confirm live trading." |
 | **capital_allocation** | decimal > 0, quote asset | Seeds `quote_inventory` at creation. Not a hard spending cap; the real exposure cap is the risk limit. For live starts it must be covered by the credential's free quote balance. |
-| **fee_rate** | 0-0.1 (0%-10%) | Fallback fee charged per fill when the exchange does not report one. Paper default is `0`; live fills use exchange-reported fees when available. |
+| **fee_rate** | 0-0.1 (0%-10%) | Paper fill fee; live fills use the exchange-reported fee and fall back to this rate when the venue reports none. Paper default is `0`. |
 
 Live mode additionally requires a saved credential for that exchange and passes
-`LiveModeGuard` / balance checks at start. There is no silent live-to-paper fallback.
+the runtime live gate and balance checks at start. There is no silent live-to-paper fallback.
 
 ---
 

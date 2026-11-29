@@ -24,8 +24,8 @@ func TestRESTClientFetchesPublicTickerArray(t *testing.T) {
 
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = fmt.Fprint(w, `[
-			{"symbol":"BTCUSDT","lastPrice":"100.50","bidPrice":"100.40","askPrice":"100.60"},
-			{"symbol":"ETHUSDT","lastPrice":"2000.10","bidPrice":"2000.00","askPrice":"2000.20"}
+			{"symbol":"BTCUSDT","price":"100.50"},
+			{"symbol":"ETHUSDT","price":"2000.10"}
 		]`)
 	}))
 	t.Cleanup(server.Close)
@@ -37,8 +37,8 @@ func TestRESTClientFetchesPublicTickerArray(t *testing.T) {
 		t.Fatalf("Fetch() error = %v", err)
 	}
 
-	if path != "/api/v3/ticker/24hr" {
-		t.Errorf("path = %q, want /api/v3/ticker/24hr", path)
+	if path != "/api/v3/ticker/price" {
+		t.Errorf("path = %q, want /api/v3/ticker/price", path)
 	}
 
 	if symbols != `["BTCUSDT","ETHUSDT"]` {
@@ -54,20 +54,20 @@ func TestRESTClientFetchesPublicTickerArray(t *testing.T) {
 	}
 
 	bitcoin := tickers["BTCUSDT"]
-	if bitcoin.Last != "100.50" || bitcoin.Bid != "100.40" || bitcoin.Ask != "100.60" {
-		t.Errorf("BTCUSDT ticker = %+v, want 100.50/100.40/100.60", bitcoin)
+	if bitcoin.Last != "100.50" {
+		t.Errorf("BTCUSDT ticker = %+v, want 100.50", bitcoin)
 	}
 
 	ethereum := tickers["ETHUSDT"]
-	if ethereum.Last != "2000.10" || ethereum.Bid != "2000.00" || ethereum.Ask != "2000.20" {
-		t.Errorf("ETHUSDT ticker = %+v, want 2000.10/2000.00/2000.20", ethereum)
+	if ethereum.Last != "2000.10" {
+		t.Errorf("ETHUSDT ticker = %+v, want 2000.10", ethereum)
 	}
 }
 
 func TestRESTClientAcceptsSingleSymbolObject(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = fmt.Fprint(w, `{"symbol":"BTCUSDT","lastPrice":"100.50","bidPrice":"100.40","askPrice":"100.60"}`)
+		_, _ = fmt.Fprint(w, `{"symbol":"BTCUSDT","price":"100.50"}`)
 	}))
 	t.Cleanup(server.Close)
 
@@ -85,9 +85,9 @@ func TestRESTClientAcceptsSingleSymbolObject(t *testing.T) {
 
 func TestRESTClientRejectsInvalidPrices(t *testing.T) {
 	cases := map[string]string{
-		"last": `{"symbol":"BTCUSDT","lastPrice":"not-a-number","bidPrice":"1.0","askPrice":"1.1"}`,
-		"bid":  `{"symbol":"BTCUSDT","lastPrice":"1.0","bidPrice":"NaN","askPrice":"1.1"}`,
-		"ask":  `{"symbol":"BTCUSDT","lastPrice":"1.0","bidPrice":"1.0","askPrice":"1e3"}`,
+		"text": `{"symbol":"BTCUSDT","price":"not-a-number"}`,
+		"nan":  `{"symbol":"BTCUSDT","price":"NaN"}`,
+		"exp":  `{"symbol":"BTCUSDT","price":"1e3"}`,
 	}
 
 	for name, body := range cases {

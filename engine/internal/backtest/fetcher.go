@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/johnson407/trading-bot/engine/internal/config"
 )
 
 // CandleFetcher supplies public historical candles for a configuration when
@@ -26,10 +28,10 @@ type BinanceCandleFetcher struct {
 // NewBinanceCandleFetcher builds a public kline client.
 func NewBinanceCandleFetcher(baseURL string, timeout time.Duration) *BinanceCandleFetcher {
 	if baseURL == "" {
-		baseURL = "https://api.binance.com"
+		baseURL = config.DefaultBinanceRESTURL
 	}
 	if timeout <= 0 {
-		timeout = 10 * time.Second
+		timeout = config.DefaultPublicRequestTimeout
 	}
 
 	return &BinanceCandleFetcher{

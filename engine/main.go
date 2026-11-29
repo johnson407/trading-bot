@@ -33,6 +33,7 @@ import (
 	"github.com/johnson407/trading-bot/engine/internal/plan"
 	"github.com/johnson407/trading-bot/engine/internal/protocol"
 	"github.com/johnson407/trading-bot/engine/internal/runtime"
+	"github.com/johnson407/trading-bot/engine/internal/store/postgres"
 )
 
 func main() {
@@ -159,18 +160,31 @@ func run() error {
 		Key:          cfg.AppKey,
 		PreviousKeys: cfg.AppPreviousKeys,
 	}
+	// One transport and connection pool serve every live venue client. The
+	// factory passes it to each adapter; per-bot clients differ only in
+	// credentials and venue, not in transport.
+	exchangeHTTPClient := &http.Client{
+		Timeout: 10 * time.Second,
+		Transport: &http.Transport{
+			Proxy:                 http.ProxyFromEnvironment,
+			MaxIdleConns:          100,
+			MaxIdleConnsPerHost:   20,
+			IdleConnTimeout:       90 * time.Second,
+			TLSHandshakeTimeout:   10 * time.Second,
+			ExpectContinueTimeout: time.Second,
+		},
+	}
 	exchangeFactory := exchange.Factory{
-		BaseURL: cfg.TradingExchangeBaseURL,
-		Sandbox: cfg.TradingExchangeSandbox,
+		BaseURL:    cfg.TradingExchangeBaseURL,
+		Sandbox:    cfg.TradingExchangeSandbox,
+		HTTPClient: exchangeHTTPClient,
 	}
 
-	tradingRuntime := runtime.New(
-		pool,
-		prices,
-		logger,
-		runtime.WithLiveTrading(cfg.LiveTrading),
-		runtime.WithOrderSyncInterval(cfg.TradingOrderSync),
-		runtime.WithLiveClients(func(ctx context.Context, bot *runtime.Bot) (exchange.Client, error) {
+	liveClients := runtime.NewClientCache(
+		func(ctx context.Context, bot *runtime.Bot) (string, error) {
+			return credentialLoader.Fingerprint(ctx, bot.ID)
+		},
+		func(ctx context.Context, bot *runtime.Bot) (exchange.Client, error) {
 			credential, err := credentialLoader.Load(ctx, bot.ID)
 			if err != nil {
 				return nil, err
@@ -181,9 +195,27 @@ func run() error {
 				return nil, err
 			}
 
-			return exchange.GuardedClient{Enabled: cfg.LiveTrading, Client: client}, nil
-		}),
+			return exchange.GuardedClient{
+				Enabled: cfg.LiveTrading,
+				Client:  runtime.NewRulesCacheClient(client, time.Hour),
+			}, nil
+		},
 	)
+
+	runtimeStore := postgres.New(pool)
+	tradingRuntime := runtime.New(
+		runtimeStore,
+		prices,
+		logger,
+		runtime.WithLiveTrading(cfg.LiveTrading),
+		runtime.WithOrderSyncInterval(cfg.TradingOrderSync),
+		runtime.WithLiveClients(liveClients.Client),
+		runtime.WithTickStore(runtimeStore),
+		runtime.WithRuntimeStore(runtimeStore),
+		runtime.WithCommandStore(runtimeStore),
+		runtime.WithLiveStore(runtimeStore),
+	)
+	defer tradingRuntime.Close()
 
 	heartbeatWriter := heartbeat.NewWriter(redisHeartbeatSetter{client: redisClient})
 	engineStartedAt := time.Now().UTC()
@@ -519,10 +551,10 @@ func (p commandProcessor) Process(ctx context.Context, command protocol.Envelope
 // venues without a WebSocket. It never uses credentials.
 func newPublicREST(baseURL string, timeout time.Duration) *marketdata.RESTClient {
 	if baseURL == "" {
-		baseURL = "https://api.binance.com"
+		baseURL = config.DefaultBinanceRESTURL
 	}
 	if timeout <= 0 {
-		timeout = 10 * time.Second
+		timeout = config.DefaultPublicRequestTimeout
 	}
 
 	return &marketdata.RESTClient{

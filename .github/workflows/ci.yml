@@ -110,6 +110,69 @@ jobs:
           RUNTIME_TEST_DSN: postgres://postgres:postgres@127.0.0.1:5432/trading_bot_test?sslmode=disable
         run: go test ./...
 
+  engine-parity:
+    name: Engine parity
+    runs-on: ubuntu-latest
+    env:
+      DB_CONNECTION: pgsql
+      DB_HOST: 127.0.0.1
+      DB_PORT: 5432
+      DB_DATABASE: trading_bot_test
+      DB_USERNAME: postgres
+      DB_PASSWORD: postgres
+      RUNTIME_TEST_DSN: postgres://postgres:postgres@127.0.0.1:5432/trading_bot_test?sslmode=disable
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: trading_bot_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d trading_bot_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: bcmath, gmp, intl, pcntl, pdo_pgsql, pgsql, zip, redis
+          coverage: none
+          tools: composer:v2
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+          cache-dependency-path: engine/go.sum
+
+      - name: Prepare writable directories
+        run: |
+          mkdir -p bootstrap/cache
+          mkdir -p storage/framework/cache/data storage/framework/sessions storage/framework/views storage/logs
+
+      - name: Install PHP dependencies
+        run: composer install --prefer-dist --no-interaction --no-progress
+
+      - name: Prepare environment
+        run: |
+          cp .env.example .env
+          php artisan key:generate
+
+      - name: Migrate parity database
+        run: php artisan migrate --force --no-interaction
+
+      - name: Run engine parity
+        working-directory: engine
+        run: go test ./... -run Parity -count=1
+
   build-validate:
     name: Build images without pushing
     needs: tests

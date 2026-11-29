@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/johnson407/trading-bot/engine/internal/decimal"
-	"github.com/johnson407/trading-bot/engine/internal/risk"
+	"github.com/johnson407/trading-bot/engine/internal/execution"
 )
 
 // Timeframe mirrors App\Domain\Backtest\Enums\Timeframe.
@@ -129,7 +129,7 @@ type Configuration struct {
 	FeeRate               decimal.Decimal
 	StrategyConfiguration map[string]any
 	RiskLimits            RiskLimits
-	ExitRules             risk.ExitRules
+	ExitRules             execution.ExitRules
 }
 
 // DecodeSnapshot parses config_snapshot with PHP-compatible defaults.
@@ -231,7 +231,7 @@ func configurationFromSnapshot(snapshot Snapshot) (Configuration, error) {
 			MaxOpenOrders:       maxOpenOrders,
 			DailyLossLimit:      dailyLoss,
 		},
-		ExitRules: risk.NewExitRules(
+		ExitRules: execution.NewExitRules(
 			snapshot.Exit.StopLossPercent,
 			snapshot.Exit.TakeProfitPercent,
 			snapshot.Exit.RangeLow,

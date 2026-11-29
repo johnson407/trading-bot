@@ -174,7 +174,7 @@ func CalculateMetrics(
 		EndReason:           endReason,
 		FinalEquity:         finalEquity,
 		NetPnL:              net,
-		RealizedPnL:         portfolio.Realized,
+		RealizedPnL:         portfolio.RealizedPnL,
 		UnrealizedPnL:       portfolio.Unrealized(lastPrice),
 		Fees:                portfolio.Fees,
 		ReturnPercent:       returnPercent,

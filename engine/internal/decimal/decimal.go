@@ -216,6 +216,16 @@ func (d Decimal) String() string {
 	return result
 }
 
+// Key returns the canonical coefficient and scale for equality maps. Two
+// Decimals compare equal exactly when their keys match.
+func (d Decimal) Key() (string, int) {
+	if d.coeff == nil {
+		return "0", 0
+	}
+
+	return d.coeff.String(), d.scale
+}
+
 // ToFixed returns the value with exactly scale decimal places, padding with
 // zeros. It never rounds, matching Decimal::toFixed.
 func (d Decimal) ToFixed(scale int) (string, error) {
@@ -474,7 +484,7 @@ func parseUnsigned(value uint64) (Decimal, error) {
 // zero when scale is smaller, matching bcmath.
 func (d Decimal) coeffAt(scale int) *big.Int {
 	if d.scale == scale {
-		return new(big.Int).Set(d.coeff)
+		return d.coeff
 	}
 
 	if d.scale < scale {
@@ -502,8 +512,12 @@ func normalize(coefficient *big.Int, scale int) Decimal {
 		return Zero()
 	}
 
-	trimmed := new(big.Int).Set(coefficient)
 	ten := big.NewInt(10)
+	if new(big.Int).Rem(coefficient, ten).Sign() != 0 {
+		return Decimal{coeff: coefficient, scale: scale}
+	}
+
+	trimmed := new(big.Int).Set(coefficient)
 	remainder := new(big.Int)
 
 	for scale > 0 {
@@ -519,9 +533,25 @@ func normalize(coefficient *big.Int, scale int) Decimal {
 	return Decimal{coeff: trimmed, scale: scale}
 }
 
+const pow10CacheSize = 64
+
+var pow10Cache = func() [pow10CacheSize]*big.Int {
+	var values [pow10CacheSize]*big.Int
+	ten := big.NewInt(10)
+	values[0] = big.NewInt(1)
+	for exponent := 1; exponent < pow10CacheSize; exponent++ {
+		values[exponent] = new(big.Int).Mul(values[exponent-1], ten)
+	}
+
+	return values
+}()
+
 func pow10(exponent int) *big.Int {
 	if exponent <= 0 {
-		return big.NewInt(1)
+		return pow10Cache[0]
+	}
+	if exponent < pow10CacheSize {
+		return pow10Cache[exponent]
 	}
 
 	return new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(exponent)), nil)

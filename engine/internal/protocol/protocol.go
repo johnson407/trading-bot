@@ -339,6 +339,12 @@ func Decode(data []byte) (Envelope, error) {
 		return Envelope{}, err
 	}
 
+	// Normalize once at the consumer edge: a producer may put the ids only in
+	// the payload, so later command handling must see the same effective ids
+	// that validation used.
+	envelope.BotID = envelope.Bot()
+	envelope.UserID = envelope.User()
+
 	return envelope, nil
 }
 

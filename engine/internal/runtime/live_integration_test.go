@@ -600,3 +600,76 @@ func TestLiveStartRefusedWhenGateClosed(t *testing.T) {
 		t.Errorf("placed = %d, want no placement while the gate is closed", len(fake.placed))
 	}
 }
+
+func TestLiveAdmissionReservesFeeOnRestingBuy(t *testing.T) {
+	pool := liveTestPool(t)
+	ctx := context.Background()
+	userID, botID := seedLiveBot(t, pool, "1")
+	fake := newFakeLive()
+	trading := liveRuntime(pool, fake, true)
+
+	if _, err := pool.Exec(ctx,
+		`UPDATE strategy_configs SET configuration = '{"center_price":"100","levels_per_side":2,"spacing_type":"arithmetic","spacing_value":"10","order_quantity":"1"}'::json WHERE bot_id = $1`,
+		botID,
+	); err != nil {
+		t.Fatalf("widen grid: %v", err)
+	}
+
+	startBot(t, ctx, trading, userID, botID)
+	if err := trading.TickBot(ctx, botID); err != nil {
+		t.Fatalf("initial tick: %v", err)
+	}
+
+	// Leave the 80.00 resting buy open and remove the 90.00 one so the next
+	// tick has a new 90.00 candidate. Its 90.09 fee plus the resting 80.08
+	// needs 170.17 quote.
+	if _, err := pool.Exec(ctx,
+		`UPDATE orders SET status = 'canceled' WHERE bot_id = $1 AND side = 'buy' AND price = '90' AND status = 'open'`,
+		botID,
+	); err != nil {
+		t.Fatalf("cancel 90 buy: %v", err)
+	}
+	if _, err := pool.Exec(ctx,
+		`UPDATE bots SET quote_inventory = '170.16', fee_rate = '0.001' WHERE id = $1`, botID,
+	); err != nil {
+		t.Fatalf("set tight quote: %v", err)
+	}
+
+	buysBefore := countLiveBuys(fake)
+	if err := trading.TickBot(ctx, botID); err != nil {
+		t.Fatalf("tight tick: %v", err)
+	}
+	if got := countLiveBuys(fake) - buysBefore; got != 0 {
+		t.Fatalf("buys = %d, want none when the resting fee does not fit", got)
+	}
+
+	if _, err := pool.Exec(ctx,
+		`UPDATE bots SET quote_inventory = '170.17' WHERE id = $1`, botID,
+	); err != nil {
+		t.Fatalf("raise quote: %v", err)
+	}
+	if err := trading.TickBot(ctx, botID); err != nil {
+		t.Fatalf("funded tick: %v", err)
+	}
+
+	var buys []exchange.PlaceRequest
+	for _, placed := range fake.placed {
+		if placed.Side == exchange.SideBuy && placed.Price.String() == "90" {
+			buys = append(buys, placed)
+		}
+	}
+	if len(buys) < 2 {
+		t.Fatalf("90 buys = %d, want the initial and the funded placement", len(buys))
+	}
+}
+
+func countLiveBuys(fake *fakeLive) int {
+	total := 0
+	for _, placed := range fake.placed {
+		if placed.Side == exchange.SideBuy {
+			total++
+		}
+	}
+
+	return total
+}

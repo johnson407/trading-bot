@@ -25,6 +25,9 @@ const (
 	maxResponseBytes     = 1 << 20
 )
 
+// ProductionURL is the public Binance production REST base.
+const ProductionURL = binanceProductionURL
+
 // Binance is the Binance spot REST adapter. Credentials stay in this struct's
 // unexported fields and are never logged or serialized.
 type Binance struct {

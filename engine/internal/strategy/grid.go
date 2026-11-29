@@ -31,42 +31,45 @@ func BuildLevels(
 
 	levels := make([]GridLevelPlan, 0, perSide*2)
 
-	for index := 1; index <= perSide; index++ {
-		var price decimal.Decimal
+	if spacingType == SpacingArithmetic {
+		for index := 1; index <= perSide; index++ {
+			price := center.Sub(spacing.Mul(decimal.FromInt(index)))
 
-		if spacingType == SpacingArithmetic {
-			price = center.Sub(spacing.Mul(decimal.FromInt(index)))
-		} else {
-			geometric, err := geometricPrice(center, spacing, index, false)
+			if !price.IsPositive() {
+				return nil, invalidConfig(strategyKey, "generated a non-positive level price; reduce spacing or level count")
+			}
+
+			levels = append(levels, GridLevelPlan{Price: price, Side: SideBuy})
+		}
+
+		for index := 1; index <= perSide; index++ {
+			price := center.Add(spacing.Mul(decimal.FromInt(index)))
+			levels = append(levels, GridLevelPlan{Price: price, Side: SideSell})
+		}
+	} else {
+		factor := decimal.FromInt(1).Add(spacing)
+		multiplier := decimal.FromInt(1)
+
+		for index := 1; index <= perSide; index++ {
+			multiplier = multiplier.Mul(factor)
+			price, err := center.Div(multiplier)
 			if err != nil {
 				return nil, err
 			}
 
-			price = geometric
-		}
-
-		if !price.IsPositive() {
-			return nil, invalidConfig(strategyKey, "generated a non-positive level price; reduce spacing or level count")
-		}
-
-		levels = append(levels, GridLevelPlan{Price: price, Side: SideBuy})
-	}
-
-	for index := 1; index <= perSide; index++ {
-		var price decimal.Decimal
-
-		if spacingType == SpacingArithmetic {
-			price = center.Add(spacing.Mul(decimal.FromInt(index)))
-		} else {
-			geometric, err := geometricPrice(center, spacing, index, true)
-			if err != nil {
-				return nil, err
+			if !price.IsPositive() {
+				return nil, invalidConfig(strategyKey, "generated a non-positive level price; reduce spacing or level count")
 			}
 
-			price = geometric
+			levels = append(levels, GridLevelPlan{Price: price, Side: SideBuy})
 		}
 
-		levels = append(levels, GridLevelPlan{Price: price, Side: SideSell})
+		multiplier = decimal.FromInt(1)
+
+		for index := 1; index <= perSide; index++ {
+			multiplier = multiplier.Mul(factor)
+			levels = append(levels, GridLevelPlan{Price: center.Mul(multiplier), Side: SideSell})
+		}
 	}
 
 	// PHP 8 usort is stable, so equal prices keep the below/above insertion
@@ -76,13 +79,14 @@ func BuildLevels(
 	})
 
 	assigned := make([]GridLevelPlan, 0, len(levels))
-	seen := make(map[string]struct{}, len(levels))
+	seen := make(map[levelKey]struct{}, len(levels))
 
 	for index, level := range levels {
-		key := level.Price.String()
+		coefficient, scale := level.Price.Key()
+		key := levelKey{coefficient: coefficient, scale: scale}
 
 		if _, duplicate := seen[key]; duplicate {
-			return nil, invalidConfig(strategyKey, fmt.Sprintf("duplicate grid level price [%s]", key))
+			return nil, invalidConfig(strategyKey, fmt.Sprintf("duplicate grid level price [%s]", level.Price.String()))
 		}
 
 		seen[key] = struct{}{}
@@ -225,22 +229,7 @@ func disarmedLevels(state State) map[string]any {
 	}
 }
 
-func geometricPrice(
-	center decimal.Decimal,
-	spacing decimal.Decimal,
-	step int,
-	above bool,
-) (decimal.Decimal, error) {
-	factor := decimal.FromInt(1).Add(spacing)
-	multiplier := decimal.FromInt(1)
-
-	for index := 0; index < step; index++ {
-		multiplier = multiplier.Mul(factor)
-	}
-
-	if above {
-		return center.Mul(multiplier), nil
-	}
-
-	return center.Div(multiplier)
+type levelKey struct {
+	coefficient string
+	scale       int
 }

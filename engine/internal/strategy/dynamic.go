@@ -96,7 +96,7 @@ func (d *DynamicGrid) OnTick(input Input) (Decision, error) {
 	}
 
 	if timestampOf(input.Market).Unix()-last.Unix() < int64(interval) {
-		levels, err := d.GetGridLevels(input)
+		levels, err := d.getGridLevels(input)
 		if err != nil {
 			return Decision{}, err
 		}
@@ -199,7 +199,7 @@ func (d *DynamicGrid) OnFill(input Input, fill FillEvent) (Decision, error) {
 		"fill_count":     asInt(input.State.Get("fill_count", 0)) + 1,
 	})
 
-	levels, err := d.GetGridLevels(input.WithState(base))
+	levels, err := d.getGridLevels(input.WithState(base))
 	if err != nil {
 		return Decision{}, err
 	}
@@ -233,8 +233,8 @@ func (d *DynamicGrid) ShouldStop(input Input) bool {
 	return false
 }
 
-// GetGridLevels mirrors DynamicGridStrategy::getGridLevels.
-func (d *DynamicGrid) GetGridLevels(input Input) ([]GridLevelPlan, error) {
+// getGridLevels mirrors DynamicGridStrategy::getGridLevels.
+func (d *DynamicGrid) getGridLevels(input Input) ([]GridLevelPlan, error) {
 	if input.State.IsNew() {
 		center, err := d.centerPrice(input)
 		if err != nil {

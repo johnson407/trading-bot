@@ -5,6 +5,7 @@ package config
 
 import (
 	"fmt"
+	"github.com/johnson407/trading-bot/engine/internal/exchange"
 	"net"
 	"net/url"
 	"strconv"
@@ -15,6 +16,14 @@ import (
 // DefaultListenAddr is the documented address the engine serves. Compose and
 // the in-container healthcheck both rely on it.
 const DefaultListenAddr = ":8080"
+
+// DefaultBinanceRESTURL is the public Binance REST base used when no market
+// data URL is configured.
+const DefaultBinanceRESTURL = exchange.ProductionURL
+
+// DefaultPublicRequestTimeout bounds public market-data requests when no
+// timeout is configured.
+const DefaultPublicRequestTimeout = 10 * time.Second
 
 // Database is the PostgreSQL connection configuration shared with Laravel.
 type Database struct {

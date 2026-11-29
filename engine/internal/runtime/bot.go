@@ -8,8 +8,6 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/johnson407/trading-bot/engine/internal/decimal"
-	"github.com/johnson407/trading-bot/engine/internal/grid"
-	"github.com/johnson407/trading-bot/engine/internal/risk"
 	"github.com/johnson407/trading-bot/engine/internal/strategy"
 )
 
@@ -48,12 +46,16 @@ type Bot struct {
 
 func (b *Bot) live() bool { return b.Mode == "live" }
 
+func resolveStrategy(key string) (strategy.Strategy, error) {
+	return strategy.NewStrategy(key)
+}
+
 func (r *Runtime) loadBot(ctx context.Context, id int64) (*Bot, error) {
 	var bot Bot
 	var settings []byte
 	var capital, base, quote, average, realized, fees, feeRate string
 
-	err := r.pool.QueryRow(ctx,
+	err := r.db.QueryRow(ctx,
 		`SELECT id, user_id, name, mode, status, desired_status, kill_switch_requested_at, strategy_reset_pending, cancel_retry_requested, reconcile_pending,
 		        exchange, symbol, strategy_key,
 		        capital_allocation::text, base_inventory::text, quote_inventory::text,
@@ -97,17 +99,6 @@ func mustDecimal(raw string) decimal.Decimal {
 	return value
 }
 
-func (b *Bot) riskBot() *risk.Bot {
-	return &risk.Bot{
-		ID: b.ID, UserID: b.UserID, Name: b.Name, Mode: b.Mode, Status: b.Status,
-		Exchange: b.Exchange, Symbol: b.Symbol, CapitalAllocation: b.Capital,
-		BaseInventory: b.Base, QuoteInventory: b.Quote, AverageEntryPrice: b.AverageEntry,
-		RealizedPnL: b.Realized, FeesPaid: b.Fees, Settings: b.Settings,
-		StopLossPercent: b.StopLossPercent, TakeProfitPercent: b.TakeProfitPercent,
-		RangeLow: b.RangeLow, RangeHigh: b.RangeHigh, LastError: b.LastError,
-	}
-}
-
 func (b *Bot) snapshot(open []openOrder) strategy.BotSnapshot {
 	orders := make([]strategy.OpenOrderSnapshot, 0, len(open))
 	for _, order := range open {
@@ -123,11 +114,7 @@ func (b *Bot) snapshot(open []openOrder) strategy.BotSnapshot {
 		})
 	}
 
-	return strategy.BotSnapshot{
-		BotID: int(b.ID), BaseInventory: b.Base, QuoteInventory: b.Quote,
-		AverageEntryPrice: b.AverageEntry, RealizedPnL: b.Realized,
-		CapitalAllocation: b.Capital, OpenOrders: orders,
-	}
+	return strategy.BotSnapshot{OpenOrders: orders}
 }
 
 type openOrder struct {
@@ -146,7 +133,7 @@ type openOrder struct {
 }
 
 func (r *Runtime) openOrders(ctx context.Context, botID int64) ([]openOrder, error) {
-	rows, err := r.pool.Query(ctx,
+	rows, err := r.db.Query(ctx,
 		`SELECT o.id, o.client_order_id, COALESCE(o.exchange_order_id, ''), o.side, o.price::text, o.quantity::text,
 		        o.filled_quantity::text, o.status, o.grid_id, o.grid_level_id, gl.sequence, o.opened_at
 		 FROM orders o
@@ -183,13 +170,33 @@ type gridState struct {
 	Spacing    string
 	SpacingVal decimal.Decimal
 	LevelCount int
-	Levels     []grid.GridLevel
+	Levels     []GridLevel
+}
+
+type Side string
+
+const (
+	SideBuy  Side = "buy"
+	SideSell Side = "sell"
+)
+
+type LevelState string
+
+const (
+	LevelIdle LevelState = "idle"
+)
+
+type GridLevel struct {
+	Sequence int
+	Price    decimal.Decimal
+	Side     Side
+	State    LevelState
 }
 
 func (r *Runtime) activeGrid(ctx context.Context, botID int64) (*gridState, error) {
 	var state gridState
 	var center, spacing string
-	err := r.pool.QueryRow(ctx,
+	err := r.db.QueryRow(ctx,
 		`SELECT id, center_price::text, spacing_type, spacing_value::text, level_count
 		 FROM grids WHERE bot_id = $1 AND status = 'active' ORDER BY id DESC LIMIT 1`,
 		botID,
@@ -203,7 +210,7 @@ func (r *Runtime) activeGrid(ctx context.Context, botID int64) (*gridState, erro
 	state.Center = mustDecimal(center)
 	state.SpacingVal = mustDecimal(spacing)
 
-	rows, err := r.pool.Query(ctx,
+	rows, err := r.db.Query(ctx,
 		`SELECT sequence, price::text, side, state FROM grid_levels WHERE grid_id = $1 ORDER BY sequence`,
 		state.ID,
 	)
@@ -213,7 +220,7 @@ func (r *Runtime) activeGrid(ctx context.Context, botID int64) (*gridState, erro
 	defer rows.Close()
 
 	for rows.Next() {
-		var level grid.GridLevel
+		var level GridLevel
 		var price string
 		if err := rows.Scan(&level.Sequence, &price, &level.Side, &level.State); err != nil {
 			return nil, err

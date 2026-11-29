@@ -63,6 +63,12 @@ Producers write the JSON to a stream field named `envelope`. The engine also
 accepts `data` or `payload` as a compatibility fallback, but new producers
 should use `envelope`.
 
+The consumer decodes and normalizes the envelope once. If `bot_id` or `user_id`
+is present only inside the payload, the decoded envelope copies it into the
+top-level field before validation and command handling, so a payload-only id
+validates and executes against the same bot. New producers should send both ids
+at the top level.
+
 ### Version handling and idempotency
 
 - A higher `v` is decoded but **not executed**. The engine logs it without
@@ -162,7 +168,7 @@ cancel open orders on the user's **live** bots via `CancelBotOrders` /
 succeeds. Laravel still does not write `status` or `last_error`. For paper bots,
 writing `desired_status` is enough while the engine is down. Stop of a live bot
 uses the same emergency cancel under the same conditions. `CancelBotOrders` is
-retained after the PHP engine is deleted.
+retained for that emergency path.
 
 The Laravel side of this wiring is implemented: start, pause, stop, single-order
 cancel, and the kill-switch write `desired_status` and publish their command.
@@ -240,6 +246,22 @@ This per-bot restart grace means engine downtime longer than the threshold does
 not pause a bot before its first post-restart tick. If ticks keep failing for
 the full grace, the usual `bot.stale` / `risk.stale_bot` pause-and-cancel runs.
 
+### Tick persistence lifecycle
+
+A tick begins with one `TickStore.LoadTick` call. The returned `TickSnapshot`
+contains the bot row, settings, strategy configuration and state, active grid
+and levels, open orders, risk limits, and account risk. The tick then performs
+its market, strategy, and risk work in memory.
+
+Paper fills and their order, inventory, ledger, grid-level, and activity
+changes are collected into one `TickChange`. `TickStore.CommitTick` applies
+that change in one transaction with a bot row lock. Exchange HTTP calls for live
+orders stay outside that transaction, and all paper fills for a tick are
+committed in the same change. Other tick persistence (strategy state, settings,
+grid replacement, bot timestamps, and risk-limit baselines) continues through
+the store methods that own those writes. The PostgreSQL implementation lives in
+`engine/internal/store/postgres`; `Runtime` holds only the store interfaces.
+
 ### Running paper configuration reconcile
 
 A confirmed structural or capital edit to a running paper bot sets
@@ -313,9 +335,9 @@ then; the engine never runs migrations.
 ## Market data (cached tick price source)
 
 `engine/internal/marketdata` implements the public Binance feed from design §5
-without credentials: `<symbol>@trade` plus `<symbol>@bookTicker` streams,
+without credentials: the `<symbol>@trade` stream,
 exponential reconnect backoff, trade-id gap and quiet-period detection, a
-public REST `24hr` ticker snapshot for recovery, and periodic REST tickers while
+public REST `/api/v3/ticker/price` snapshot for recovery, and periodic REST tickers while
 the socket cannot connect. A degraded feed emits `marketdata.degraded` (with a
 secret-free reason) and recovery emits `marketdata.recovered`.
 
@@ -383,49 +405,94 @@ and `engine` services, and rotate it by updating both services together.
 `plan-server` is a DB/Redis-free subcommand used by the Laravel contract tests:
 `/engine plan-server`.
 
-## PHP golden engine fixtures (phase 4 capture)
+## Golden engine fixtures
 
-Before any PHP engine code is removed, task 4.1 captures deterministic golden
-fixtures from the current PHP tick pipeline, grid sync, paper fills, and the
-four strategies. They live in `tests/golden/engine/` and are verified by
-`tests/Feature/GoldenEngineFixturesTest.php`. Later phase-4 tasks consume them
-for Go parity tests; the fixtures do not change runtime behaviour.
+The deterministic fixtures in `tests/golden/engine/` were captured from the
+former PHP engine before it was removed and are now immutable baselines for the
+Go tests. They cover the tick loop, grid generation and sync, paper fills, risk
+and exit rules, the four strategies, credential ciphertexts, and backtests. Go
+packages load them through `internal/goldenfixture`; they are not regenerated
+from the code under test.
 
 See [`../tests/golden/README.md`](../tests/golden/README.md) for the fixture
 layout, coverage mapping, determinism rules (fixed clock, fixed paper fee,
 `Decimal` scale 16), and the exact regeneration command.
 
-`internal/tick`, `internal/grid`, and `internal/paperfill` are pure libraries
-proven against `tick_loop.json`, `grid_generation.json`, `grid_sync.json`, and
-`paper_fills.json`. They are now used by the runtime: `main` starts the tick scheduler and grid sync,
-and paper fills are persisted by `internal/runtime`. `internal/decimal` matches PHP bcmath at scale 16 (truncating multiply/add,
+`internal/execution` owns order admission, matching, grid reconciliation, and
+portfolio accounting; `paper_fills.json` remains the matching fixture. The
+runtime's due-check is the SQL scheduler in `internal/runtime`, and grid levels
+are persisted directly by the runtime. `internal/decimal` matches PHP bcmath at scale 16 (truncating multiply/add,
 17-digit divide rounded half-up to 16) and rejects floats.
 
-## Risk gates and credential decryption (phase 5)
+## Shared execution semantics
 
-`internal/risk` provides the blocking guards used by the paper runtime:
+Paper ticks and deterministic replay call the same `internal/execution` kernel,
+so an order decision, fill, grid change, or inventory movement has one meaning
+in both modes. Live execution consumes venue-confirmed fills but uses the same
+admission, grid reconciliation, and portfolio accounting rules.
 
-- live gate and start checks (`TRADING_LIVE_ENABLED` defaults false, exact
-  confirmation, free quote balance, no live-to-paper fallback);
-- position notional, open-order, and sell-inventory reservation checks;
-- per-bot and account-wide daily loss pause/cancel with engine-owned baselines;
-  the runtime resolves limits bot override → account → default per column and
-  fails the tick closed and retries next tick when the account realized P&L,
-  an existing account day-start baseline, or the rollover write fails; archived
-  bots' realized P&L and inventory stay in the account total;
-- protective stop-loss, take-profit, and range exits (pause/cancel only, no
-  market flatten, no automatic resume);
-- consecutive exchange failure threshold pause/cancel;
-- `TRADING_EXCHANGES` creation validation plus Go start/placement blocks.
+- **Admission.** A candidate order is accepted only when it is positive; a buy
+  reserves its own notional and fee plus the notional and fee of every resting
+  buy against free quote; projected position notional
+  (`abs(base) * price + resting buy notional`) stays within the configured
+  maximum; and the open-order count stays within the configured cap. Rejections
+  use stable `risk.*` reasons. Capital reservation includes fees, so an order at
+  the exact notional boundary may be rejected where the old fee-exclusive rule
+  accepted it.
+- **Risk.** Protective exits are evaluated before daily loss. A breach pauses
+  the bot; a daily-loss or exit breach also cancels open orders. Risk checks
+  never reject an individual order. Live and paper persist the pause and a risk
+  event; replay ends in `risk_pause` or the existing terminal protective-exit
+  outcome and writes no bot, risk, or activity records.
+- **Fill matching.** A buy crosses when the observed price is at or below its
+  limit; a sell crosses when the observed price is at or above its limit. A
+  crossed order fills its full remaining quantity at the better of the limit and
+  the observed price, and the fee is `price * quantity * fee_rate`.
+- **Grid reconciliation.** An exact ladder match makes no change. Any other
+  ladder cancels every open order from the previous grid and places the full
+  desired ladder, including prices shared by both ladders.
+- **Portfolio accounting.** Buys update weighted average entry; sells realize
+  profit or loss against that average; quote-denominated fees reduce quote
+  inventory, realized profit or loss, and increase fees paid. Paper and replay
+  start flat with the allocated quote capital; live starts from the bot's loaded
+  inventory.
 
-These packages are proven against every case in `tests/golden/engine/risk.json`,
-including the fixture's `direct_insert_current_php` cases that document the
-PHP-only gap. `internal/credentials` implements the same AES-256-CBC payload as
-Eloquent `encrypted` / `Crypt::encryptString` (HMAC-SHA256 MAC, JSON
+The live-enabled gate, credential check, balance check, confirmation string,
+kill switch, and auto-resume rules stay outside the kernel.
+
+## Risk gates and credential decryption
+
+Risk checks live with the path that acts on them: the runtime's live path
+enforces `TRADING_LIVE_ENABLED`, the exact start confirmation, and the free
+quote balance; the tick path enforces position notional, open-order and
+sell-inventory limits, per-bot and account-wide daily loss, protective exits,
+and the consecutive-failure threshold; the exchange factory enforces
+`TRADING_EXCHANGES` at start and placement. Limits resolve bot override →
+account → default per column, and the tick fails closed when account realized
+P&L or a day-start baseline cannot be read.
+
+`internal/execution` contains the pure protective-exit rule evaluator
+(`ExitRules`) used by both the tick path and replay: stop-loss, take-profit, and
+range exits in that precedence, pause/cancel only, no market flatten, and no
+automatic resume. It is proven against the `exit_guard` cases in
+`tests/golden/engine/risk.json`. The former in-memory guard monitors were
+removed once the SQL runtime path became authoritative.
+
+`internal/credentials` implements the same AES-256-CBC payload as Eloquent
+`encrypted` / `Crypt::encryptString` (HMAC-SHA256 MAC, JSON
 `iv`/`value`/`mac`/`tag`, no PHP serialization, current then previous keys) and
 is proven against the committed stub ciphertexts in
 `tests/golden/engine/credentials_ciphertext.json`. It never reads `APP_KEY` or
 `.env`; callers supply the key, and `Redact` / `SafeError` keep it out of logs.
+
+Live clients are reused per bot. `main` creates one `*http.Client` with bounded
+transport limits and injects it through `exchange.Factory`, so every venue
+adapter shares the connection pool. `runtime.ClientCache` keeps a client per bot
+and checks a fingerprint of the venue, testnet flag, and encrypted credential
+columns on each call; rotating a credential rebuilds the client without a
+restart. The rules endpoint is cached per symbol for one hour with a
+single-flight miss, and the cache is scoped to the client so a replacement
+refetches.
 
 ## Local verification
 

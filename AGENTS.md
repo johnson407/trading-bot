@@ -58,7 +58,7 @@ docker compose exec -u www-data app npm run test:js
 Single Laravel application, no monorepo.
 
 - `app/Domain/` — Laravel-side trading domain: Bot, Order, Portfolio, Risk, Strategy preview, Exchange, Backtest value objects, Alerts, Analytics, Exit.
-- `app/Strategies/` — the four built-in strategies, retained only for the create/edit ladder preview. Runtime strategies live in `engine/internal/strategy`; changes must be mirrored.
+- `app/Domain/Strategy/StrategyRegistry.php` — the strategy-key catalog used for form validation and backtest prefill. There are no PHP strategy implementations; evaluation lives only in `engine/internal/strategy`.
 - `app/Services/Exchange/` — CCXT and paper exchange adapters used by previews and emergency cancellation.
 - `app/Jobs/` — `SendAlertEmail` only; the PHP tick/order/fill and backtest pipelines were removed in phase 8.
 - `app/Services/Engine/` — Redis command publisher and heartbeat reader.
@@ -67,7 +67,7 @@ Single Laravel application, no monorepo.
 
 Scheduling lives in `routes/console.php` (there is no `app/Console/Kernel.php`). After phase 7, Laravel schedules only `analytics:capture-equity`, `alerts:prune`, and `analytics:prune-equity`; `bots:dispatch` and the other PHP tick/backtest commands are no longer the runtime path. Run exactly one `schedule:work`; Horizon remains for alerts and other default-queue jobs.
 
-To add a strategy for preview, implement `App\Domain\Strategy\Contracts\StrategyInterface` and register it in `AppServiceProvider::boot()`. A runtime strategy must also be added to the Go strategy factory and fixture tests. The `key()` is persisted in `strategy_configs.strategy_key`, so renaming it requires a data migration.
+To add a strategy, implement `strategy.Strategy` in `engine/internal/strategy`, register it in `strategy.NewStrategy`, and add its key to `StrategyRegistry` plus the golden fixtures. There is no PHP strategy implementation to mirror. The key is persisted in `strategy_configs.strategy_key`, so renaming it requires a data migration.
 
 ## Money and precision
 

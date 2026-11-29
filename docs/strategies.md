@@ -44,15 +44,13 @@ type Strategy interface {
     OnFill(input Input, fill FillEvent) (Decision, error)
     OnCancel(input Input, cancel CancelEvent) (Decision, error)
     ShouldStop(input Input) bool
-    GetGridLevels(input Input) ([]GridLevelPlan, error)
 }
 ```
 
 `Input` is immutable and contains:
 
-- `Market` — symbol, current price, optional bid/ask, recent prices, timestamp.
-- `Bot` — bot id, base/quote inventory, average entry price, realized P&L,
-  capital, open orders.
+- `Market` — current price, recent prices, timestamp.
+- `Bot` — open orders at the current grid levels.
 - `Config` — the strategy configuration stored on the bot.
 - `State` — the versioned strategy state resumed from the database.
 

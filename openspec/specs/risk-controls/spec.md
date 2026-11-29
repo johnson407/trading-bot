@@ -175,11 +175,11 @@ Creating or starting a live bot SHALL require an explicit confirmation phrase co
 
 ### Requirement: Live fill fees
 
-Live fills SHALL record the fee reported by the exchange, prorated across partial fills without double-counting a cumulative fee. An unreported fee SHALL fall back to the bot's configured fee rate, an explicit zero fee SHALL remain zero, and a negative fee SHALL be credited as a rebate. Fees increase the bot's recorded fees paid and reduce realized profit and loss in quote-equivalent terms.
+Live fills SHALL record the fee reported by the exchange, prorated across partial fills without double-counting a cumulative fee. An unreported fee SHALL fall back to the bot's configured fee rate; an explicit zero SHALL remain zero; a negative fee SHALL be credited as a rebate. Only a fee denominated in the quote asset SHALL reduce realized profit and loss or increase fees paid.
 
 #### Scenario: Record an exchange fee
 
-- **WHEN** a live fill is synchronized and the exchange reports a fee
+- **WHEN** a live fill is synchronized and the exchange reports a fee in the quote asset
 - **THEN** the fill stores that fee and realized profit and loss reflects it
 
 #### Scenario: Fall back to the configured rate
@@ -200,12 +200,12 @@ Live fills SHALL record the fee reported by the exchange, prorated across partia
 #### Scenario: Fee denominated in the base asset
 
 - **WHEN** the exchange reports a fee in the base asset
-- **THEN** the received or delivered base quantity is adjusted by the fee and the quote-equivalent fee is recorded
+- **THEN** the fill records the fee and its currency, and base quantity, quote inventory, realized profit and loss, and fees paid are unchanged
 
 #### Scenario: Fee denominated in a third asset
 
 - **WHEN** the exchange reports a fee in an asset other than the base or quote asset
-- **THEN** the fee is valued at the fill price for quote accounting and fees paid
+- **THEN** the fill records the fee and its currency, and quote inventory, realized profit and loss, and fees paid are unchanged
 
 ### Requirement: Risk limit configuration
 

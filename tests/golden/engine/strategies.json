@@ -852,7 +852,7 @@
                 },
                 {
                     "label": "get_grid_levels_from_state",
-                    "operation": "getGridLevels",
+                    "operation": "gridLevels",
                     "input": {
                         "market": {
                             "symbol": "BTC/USDT",
@@ -1698,7 +1698,7 @@
                 },
                 {
                     "label": "get_grid_levels_from_state",
-                    "operation": "getGridLevels",
+                    "operation": "gridLevels",
                     "input": {
                         "market": {
                             "symbol": "BTC/USDT",
@@ -2934,7 +2934,7 @@
                 },
                 {
                     "label": "get_grid_levels_from_state",
-                    "operation": "getGridLevels",
+                    "operation": "gridLevels",
                     "input": {
                         "market": {
                             "symbol": "BTC/USDT",
@@ -3969,7 +3969,7 @@
                 },
                 {
                     "label": "get_grid_levels_from_state",
-                    "operation": "getGridLevels",
+                    "operation": "gridLevels",
                     "input": {
                         "market": {
                             "symbol": "BTC/USDT",

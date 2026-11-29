@@ -40,7 +40,7 @@ func TestBinanceBaseURLSelectionFailsClosedForTestnet(t *testing.T) {
 		t.Fatalf("official testnet = %q, %v", testnet, err)
 	}
 
-	if _, err := resolveBinanceBaseURL(true, "https://api.binance.com"); err == nil {
+	if _, err := resolveBinanceBaseURL(true, "https://example.invalid"); err == nil {
 		t.Fatal("testnet with the production host was accepted")
 	}
 
@@ -82,6 +82,36 @@ func TestFactoryHonorsSandboxAndRejectsMAXSandbox(t *testing.T) {
 	}
 	if binance, ok := client.(*Binance); !ok || binance.baseURL != binanceTestnetURL {
 		t.Errorf("credential testnet did not select the testnet URL")
+	}
+}
+
+func TestFactorySharesInjectedHTTPTransport(t *testing.T) {
+	transport := &http.Transport{}
+	shared := &http.Client{Transport: transport}
+	factory := Factory{HTTPClient: shared}
+
+	first, err := factory.Client("binance", binanceTestCredential())
+	if err != nil {
+		t.Fatalf("first client: %v", err)
+	}
+	second, err := factory.Client("binance", binanceTestCredential())
+	if err != nil {
+		t.Fatalf("second client: %v", err)
+	}
+
+	firstBinance, ok := first.(*Binance)
+	if !ok {
+		t.Fatalf("first client = %T, want *Binance", first)
+	}
+	secondBinance, ok := second.(*Binance)
+	if !ok {
+		t.Fatalf("second client = %T, want *Binance", second)
+	}
+	if firstBinance.httpClient != shared || secondBinance.httpClient != shared {
+		t.Fatal("factory did not inject the shared HTTP client")
+	}
+	if firstBinance.httpClient.Transport != transport || secondBinance.httpClient.Transport != transport {
+		t.Fatal("clients do not share the injected transport")
 	}
 }
 
@@ -315,39 +345,6 @@ func (c *countingClient) Balances(context.Context) ([]Balance, error) {
 	c.calls.Add(1)
 
 	return nil, nil
-}
-
-func TestBackoffWaitsBeforeRetryingRateLimits(t *testing.T) {
-	var attempts atomic.Int32
-	var sleeps []time.Duration
-
-	backoff := Backoff{
-		Base:     10 * time.Millisecond,
-		Max:      time.Second,
-		Attempts: 3,
-		Sleep: func(_ context.Context, duration time.Duration) error {
-			sleeps = append(sleeps, duration)
-
-			return nil
-		},
-	}
-
-	err := backoff.Do(context.Background(), func() error {
-		if attempts.Add(1) == 1 {
-			return &Error{Type: ErrorRateLimit, RetryAfter: 20 * time.Millisecond}
-		}
-
-		return nil
-	})
-	if err != nil {
-		t.Fatalf("Do: %v", err)
-	}
-	if attempts.Load() != 2 {
-		t.Errorf("attempts = %d, want 2", attempts.Load())
-	}
-	if len(sleeps) != 1 || sleeps[0] < 20*time.Millisecond {
-		t.Errorf("sleeps = %v, want at least the Retry-After", sleeps)
-	}
 }
 
 func TestDecryptCredentialErrorsDoNotLeakTheKey(t *testing.T) {

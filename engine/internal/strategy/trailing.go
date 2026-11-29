@@ -97,7 +97,7 @@ func (t *TrailingGrid) OnTick(input Input) (Decision, error) {
 	}
 
 	if input.Market.Price.Sub(center).Abs().LessThan(distance) {
-		levels, err := t.GetGridLevels(input)
+		levels, err := t.getGridLevels(input)
 		if err != nil {
 			return Decision{}, err
 		}
@@ -162,7 +162,7 @@ func (t *TrailingGrid) OnFill(input Input, fill FillEvent) (Decision, error) {
 		"fill_count":     asInt(input.State.Get("fill_count", 0)) + 1,
 	})
 
-	levels, err := t.GetGridLevels(input.WithState(base))
+	levels, err := t.getGridLevels(input.WithState(base))
 	if err != nil {
 		return Decision{}, err
 	}
@@ -196,8 +196,8 @@ func (t *TrailingGrid) ShouldStop(input Input) bool {
 	return false
 }
 
-// GetGridLevels mirrors TrailingGridStrategy::getGridLevels.
-func (t *TrailingGrid) GetGridLevels(input Input) ([]GridLevelPlan, error) {
+// getGridLevels mirrors TrailingGridStrategy::getGridLevels.
+func (t *TrailingGrid) getGridLevels(input Input) ([]GridLevelPlan, error) {
 	if input.State.IsNew() {
 		center, err := t.initialCenter(input)
 		if err != nil {

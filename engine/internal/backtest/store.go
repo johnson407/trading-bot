@@ -206,8 +206,9 @@ func (s *Store) FailStaleRuns(ctx context.Context, cutoff time.Time, message str
 
 // persistCandles upserts public candles into the shared cache.
 func (s *Store) persistCandles(ctx context.Context, configuration Configuration, candles []Candle) error {
+	batch := &pgx.Batch{}
 	for _, candle := range candles {
-		if _, err := s.pool.Exec(ctx,
+		batch.Queue(
 			`INSERT INTO market_candles
 			 (exchange, symbol, timeframe, open_time, open, high, low, close, volume, created_at, updated_at)
 			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now(), now())
@@ -217,9 +218,19 @@ func (s *Store) persistCandles(ctx context.Context, configuration Configuration,
 			configuration.Exchange, configuration.Symbol, string(configuration.Timeframe),
 			candle.OpenTime.UTC(), candle.Open.String(), candle.High.String(), candle.Low.String(),
 			candle.Close.String(), candle.Volume.String(),
-		); err != nil {
+		)
+	}
+
+	results := s.pool.SendBatch(ctx, batch)
+	for range candles {
+		if _, err := results.Exec(); err != nil {
+			_ = results.Close()
+
 			return fmt.Errorf("persist candle: %w", err)
 		}
+	}
+	if err := results.Close(); err != nil {
+		return fmt.Errorf("persist candle: %w", err)
 	}
 
 	return nil

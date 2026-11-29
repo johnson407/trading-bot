@@ -200,8 +200,8 @@ func runGoldenCase(t *testing.T, implementation strategy.Strategy, testCase fixt
 
 	input := buildInput(t, testCase)
 
-	if testCase.Operation == "getGridLevels" {
-		levels, err := implementation.GetGridLevels(input)
+	if testCase.Operation == "gridLevels" {
+		levels, err := strategy.GridLevelsForTest(implementation, input)
 		if testCase.Error != nil {
 			assertError(t, err, testCase.Error)
 			return
@@ -280,10 +280,7 @@ func buildInput(t *testing.T, testCase fixtureCase) strategy.Input {
 	t.Helper()
 
 	market := strategy.MarketSnapshot{
-		Symbol:    testCase.Input.Market.Symbol,
 		Price:     mustDecimal(t, testCase.Input.Market.Price),
-		Bid:       optionalDecimal(t, testCase.Input.Market.Bid),
-		Ask:       optionalDecimal(t, testCase.Input.Market.Ask),
 		Timestamp: testCase.Input.Market.Timestamp,
 	}
 
@@ -302,15 +299,7 @@ func buildInput(t *testing.T, testCase fixtureCase) strategy.Input {
 		})
 	}
 
-	bot := strategy.BotSnapshot{
-		BotID:             testCase.Input.Bot.BotID,
-		BaseInventory:     mustDecimal(t, testCase.Input.Bot.BaseInventory),
-		QuoteInventory:    mustDecimal(t, testCase.Input.Bot.QuoteInventory),
-		AverageEntryPrice: mustDecimal(t, testCase.Input.Bot.AverageEntryPrice),
-		RealizedPnL:       mustDecimal(t, testCase.Input.Bot.RealizedPnL),
-		CapitalAllocation: mustDecimal(t, testCase.Input.Bot.CapitalAllocation),
-		OpenOrders:        openOrders,
-	}
+	bot := strategy.BotSnapshot{OpenOrders: openOrders}
 
 	state := strategy.State{
 		Version: testCase.Input.State.Version,
@@ -341,13 +330,11 @@ func buildFill(t *testing.T, fill fixtureFill) strategy.FillEvent {
 	}
 
 	return strategy.FillEvent{
-		ExchangeFillID:    fill.ExchangeFillID,
 		Side:              strategy.Side(fill.Side),
 		Price:             mustDecimal(t, fill.Price),
 		OrderPrice:        mustDecimal(t, orderPrice),
 		Quantity:          mustDecimal(t, fill.Quantity),
 		Fee:               mustDecimal(t, fill.Fee),
-		ClientOrderID:     fill.ClientOrderID,
 		GridLevelSequence: fill.GridLevelSequence,
 	}
 }

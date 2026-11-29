@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -140,5 +141,75 @@ func TestPriceSourceWithoutRESTSourceFails(t *testing.T) {
 	_, err := prices.Last(context.Background(), "binance", "BTC/USDT")
 	if err == nil || !strings.Contains(err.Error(), "REST") {
 		t.Fatalf("Last() error = %v, want a missing-REST error", err)
+	}
+}
+
+type recordingSnapshots struct {
+	mu      sync.Mutex
+	tickers map[string]marketdata.Ticker
+	stores  int
+}
+
+func (r *recordingSnapshots) Snapshot(symbol string) (marketdata.Ticker, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	ticker, ok := r.tickers[symbol]
+
+	return ticker, ok
+}
+
+func (r *recordingSnapshots) Store(ticker marketdata.Ticker) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	if r.tickers == nil {
+		r.tickers = map[string]marketdata.Ticker{}
+	}
+	r.tickers[ticker.Symbol] = ticker
+	r.stores++
+}
+
+func TestPriceSourceCoalescesConcurrentMissesAndWritesBack(t *testing.T) {
+	var requests atomic.Int32
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		time.Sleep(20 * time.Millisecond)
+		writeRESTTicker(w, "BTCUSDT", "101.25")
+	}))
+	t.Cleanup(server.Close)
+
+	cache := &recordingSnapshots{}
+	prices := marketdata.NewPriceSource(cache, &marketdata.RESTClient{BaseURL: server.URL, HTTPClient: server.Client()}, "binance", 15*time.Second, nil)
+
+	var wait sync.WaitGroup
+	for range 10 {
+		wait.Add(1)
+		go func() {
+			defer wait.Done()
+			if _, err := prices.Last(context.Background(), "binance", "BTC/USDT"); err != nil {
+				t.Errorf("Last() error = %v", err)
+			}
+		}()
+	}
+	wait.Wait()
+
+	if got := requests.Load(); got != 1 {
+		t.Fatalf("REST requests = %d, want 1", got)
+	}
+	if cache.stores != 1 {
+		t.Fatalf("cache stores = %d, want 1", cache.stores)
+	}
+
+	price, err := prices.Last(context.Background(), "binance", "BTC/USDT")
+	if err != nil {
+		t.Fatalf("cached Last() error = %v", err)
+	}
+	if price.String() != "101.25" {
+		t.Errorf("cached price = %s, want 101.25", price.String())
+	}
+	if got := requests.Load(); got != 1 {
+		t.Fatalf("REST requests after cache write-back = %d, want 1", got)
 	}
 }

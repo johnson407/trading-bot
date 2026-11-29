@@ -20,8 +20,26 @@
 | Redis | `redis-server` | `engine.commands`/`engine.events` streams, heartbeat, cache, Horizon |
 
 Laravel is no longer the tick, order, or backtest worker. The PHP classes for
-those paths were removed in phase 8; only the preview-only PHP strategies remain
-for the create/edit ladder preview.
+those paths were removed in phase 8; only the strategy-key catalog in
+`App\Domain\Strategy\StrategyRegistry` remains for form validation and backtest
+prefill. There are no PHP strategy implementations.
+
+The Go runtime talks to PostgreSQL through injected stores rather than a raw
+pool. A tick starts with one `TickStore.LoadTick` call that returns the bot,
+settings, strategy configuration/state, active grid, open orders, risk limits,
+and account risk as a `TickSnapshot`. Paper fills and their related order,
+inventory, ledger, grid-level, and activity writes are collected into one
+`TickChange` and applied by `TickStore.CommitTick` in a single transaction with
+a bot-row lock; exchange HTTP calls stay outside that transaction. Strategy
+state is only written when it changed, and paper fills are committed as a
+batch. Grid replacement, settings, bot timestamps, and risk-limit baselines
+remain individual store writes. `RuntimeStore` owns scheduler/reconcile reads,
+`CommandStore` owns command, pause, risk-event, and activity writes, and
+`LiveStore` owns live placement and reconciliation writes. The concrete
+implementations live in `engine/internal/store/postgres`; `main.go` injects
+them. The consumer also normalizes payload-only `bot_id`/`user_id` fields into
+the envelope before validation, so validation and execution always use the same
+bot.
 
 ## First start
 

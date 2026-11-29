@@ -507,7 +507,7 @@ func TestSafetyPausesCancelWithoutLiquidating(t *testing.T) {
 				if err != nil {
 					t.Fatalf("load bot: %v", err)
 				}
-				if err := trading.pause(ctx, bot, pauseCauseReconciliation, "Local state disagreed with the exchange.", "", "", "critical"); err != nil {
+				if err := trading.pause(ctx, nil, bot, pauseCauseReconciliation, "Local state disagreed with the exchange.", "", "", "critical"); err != nil {
 					t.Fatalf("pause: %v", err)
 				}
 			},
@@ -523,7 +523,7 @@ func TestSafetyPausesCancelWithoutLiquidating(t *testing.T) {
 				if err != nil {
 					t.Fatalf("load bot: %v", err)
 				}
-				if err := trading.pause(ctx, bot, pauseCauseStrategyStop, "The strategy requested that the bot stop.", "", "", "warning"); err != nil {
+				if err := trading.pause(ctx, nil, bot, pauseCauseStrategyStop, "The strategy requested that the bot stop.", "", "", "warning"); err != nil {
 					t.Fatalf("pause: %v", err)
 				}
 			},

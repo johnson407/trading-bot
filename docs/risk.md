@@ -25,10 +25,10 @@ New bots do not receive a bot-scope row, so the account-wide limits apply immedi
 
 ## Daily loss
 
-`DailyLossMonitor` runs inside the Go engine for each running bot and the
-account as a whole (see [runtime.md](runtime.md)). A loss is the positive
-difference between the start-of-day realized P&L baseline and the current
-realized P&L, plus optional unrealized P&L at the current mark.
+The Go runtime's daily-loss check runs for each running bot and the account as a
+whole (see [runtime.md](runtime.md)). A loss is the positive difference between
+the start-of-day realized P&L baseline and the current realized P&L, plus
+optional unrealized P&L at the current mark.
 
 - The baseline resets at the first evaluation after UTC midnight: `day_start` becomes the new day and `day_start_realized_pnl` captures the bot's realized P&L at that moment.
 - A bot without a bot-scope override stores its own baseline in its settings instead of mutating the shared user row.
@@ -118,9 +118,9 @@ Invalid orders are aggregated per placement attempt: one `risk.invalid_order` ev
 
 ## Fees
 
-Every fill records a fee. For live fills, `FeeResolver` uses the cumulative fee reported by the exchange and subtracts fees already recorded on the order, so partial syncs never double-charge. When the exchange reports no fee, the bot's configured `fee_rate` is applied to the filled notional. An explicitly reported zero stays zero, and a negative fee is credited as a rebate.
+Every fill records a fee. For live fills, the runtime prorates the cumulative fee reported by the exchange across the fill delta, so partial syncs do not double-charge. When the exchange reports no fee, the bot's configured `fee_rate` is applied to the filled notional. An explicitly reported zero stays zero, and a negative fee is credited as a rebate.
 
-Fees may be charged in the quote asset, the base asset, or a third asset (for example BNB). `InventoryLedger` handles each: a base-asset fee reduces the received base quantity (buys) or increases the base disposed of (sells); a third-asset fee is valued at the fill price for P&L and `fees_paid`. Every fee reduces realized P&L and increments `fees_paid` in quote terms, so live results are not overstated.
+A fee charged in the quote asset reduces quote inventory, realized P&L, and increases `fees_paid`. A fee in the base asset or a third asset (for example BNB) is recorded with its currency on the fill, but the engine does not invent a quote conversion for it: it does not change quote inventory, realized P&L, or `fees_paid`. This keeps live accounting tied to balances the venue actually reports.
 
 ## Balance synchronization
 

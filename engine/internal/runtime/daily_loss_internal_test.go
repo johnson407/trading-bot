@@ -123,7 +123,7 @@ func TestRolloverGuardUsesUTCNotSessionTimezone(t *testing.T) {
 		Settings: map[string]any{"daily_loss_baseline": map[string]any{"day": today, "realized": "0"}},
 	}
 	trading := New(pool, nil, nil)
-	if _, _, accountHit, err := trading.dailyLoss(ctx, bot, decimal.MustParse("100")); err != nil {
+	if _, _, accountHit, err := trading.dailyLoss(ctx, bot, decimal.MustParse("100"), nil); err != nil {
 		t.Fatalf("first dailyLoss: %v", err)
 	} else if accountHit {
 		t.Fatal("first dailyLoss paused the account before any loss was realized")
@@ -144,7 +144,7 @@ func TestRolloverGuardUsesUTCNotSessionTimezone(t *testing.T) {
 		t.Fatalf("realize loss: %v", err)
 	}
 	bot.Realized = decimal.MustParse("-150")
-	if _, _, accountHit, err := trading.dailyLoss(ctx, bot, decimal.MustParse("100")); err != nil {
+	if _, _, accountHit, err := trading.dailyLoss(ctx, bot, decimal.MustParse("100"), nil); err != nil {
 		t.Fatalf("second dailyLoss: %v", err)
 	} else if !accountHit {
 		t.Fatal("account daily loss was not detected after the rollover persisted the baseline")
@@ -175,7 +175,7 @@ func TestDailyLossWithoutAccountRowUsesCurrentRealizedBaseline(t *testing.T) {
 		Settings: map[string]any{"daily_loss_baseline": map[string]any{"day": today, "realized": "0"}},
 	}
 	trading := New(pool, nil, nil)
-	_, _, accountHit, err := trading.dailyLoss(ctx, bot, decimal.MustParse("100"))
+	_, _, accountHit, err := trading.dailyLoss(ctx, bot, decimal.MustParse("100"), nil)
 	if err != nil {
 		t.Fatalf("dailyLoss: %v", err)
 	}
@@ -234,7 +234,7 @@ func TestDailyLossFailsClosedWhenAccountExposureCannotBeRead(t *testing.T) {
 		Settings: map[string]any{"daily_loss_baseline": map[string]any{"day": today, "realized": "0"}},
 	}
 	trading := New(pool, nil, nil)
-	if _, _, _, err := trading.dailyLoss(ctx, bot, decimal.MustParse("100")); err == nil {
+	if _, _, _, err := trading.dailyLoss(ctx, bot, decimal.MustParse("100"), nil); err == nil {
 		t.Fatal("dailyLoss with an unreadable account exposure returned nil, want an error")
 	}
 }
@@ -268,7 +268,7 @@ func TestDailyLossFailsClosedWhenAccountRealizedPNLCannotBeRead(t *testing.T) {
 		Settings: map[string]any{"daily_loss_baseline": map[string]any{"day": today, "realized": "0"}},
 	}
 	trading := New(pool, nil, nil)
-	if _, _, _, err := trading.dailyLoss(ctx, bot, decimal.MustParse("100")); err == nil {
+	if _, _, _, err := trading.dailyLoss(ctx, bot, decimal.MustParse("100"), nil); err == nil {
 		t.Fatal("dailyLoss with an unreadable account P&L returned nil, want an error")
 	}
 

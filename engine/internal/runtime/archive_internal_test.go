@@ -27,7 +27,7 @@ func TestArchivedBotIgnoresInFlightWrites(t *testing.T) {
 	if err != nil {
 		t.Fatalf("connect: %v", err)
 	}
-	defer pool.Close()
+	t.Cleanup(pool.Close)
 
 	email := "runtime-archive-" + time.Now().UTC().Format("20060102150405.000000000") + "@example.test"
 	var userID int64
@@ -75,7 +75,7 @@ func TestArchivedBotIgnoresInFlightWrites(t *testing.T) {
 		t.Fatal("rememberPrice changed an archived bot's settings")
 	}
 
-	if err := rt.tickFailure(ctx, bot, context.Canceled); err != nil {
+	if err := rt.tickFailure(ctx, nil, bot, context.Canceled); err != nil {
 		t.Fatalf("tickFailure: %v", err)
 	}
 	var failures int
@@ -117,7 +117,7 @@ func TestArchivedBotIgnoresInFlightWrites(t *testing.T) {
 		t.Fatalf("insert order: %v", err)
 	}
 
-	fills, err := rt.processPaperFills(ctx, bot, &gridState{ID: 1}, time.Now().Add(time.Minute))
+	fills, err := rt.processPaperFills(ctx, bot, &gridState{ID: 1}, time.Now().Add(time.Minute), nil)
 	if err != nil {
 		t.Fatalf("processPaperFills: %v", err)
 	}
@@ -135,7 +135,7 @@ func TestArchivedBotIgnoresInFlightWrites(t *testing.T) {
 		FilledQuantity:  decimal.MustParse("1"),
 		AveragePrice:    decimal.MustParse("100"),
 	}
-	if err := rt.applyLiveOrder(ctx, bot, orderID, decimal.Zero(), remote); err != nil {
+	if err := rt.applyLiveOrder(ctx, nil, bot, orderID, decimal.Zero(), remote); err != nil {
 		t.Fatalf("applyLiveOrder: %v", err)
 	}
 

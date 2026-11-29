@@ -308,7 +308,7 @@ func TestPauseWritesCauseAndRecordedTime(t *testing.T) {
 		pauseCauseUser,
 	}
 	for _, cause := range causes {
-		if err := trading.pause(ctx, bot, cause, "test pause", "", "", "warning"); err != nil {
+		if err := trading.pause(ctx, nil, bot, cause, "test pause", "", "", "warning"); err != nil {
 			t.Fatalf("pause %s: %v", cause, err)
 		}
 
@@ -330,12 +330,12 @@ func TestPauseWritesCauseAndRecordedTime(t *testing.T) {
 				t.Fatal("pause with an invalid cause did not panic")
 			}
 		}()
-		_ = trading.pause(ctx, bot, pauseCause("bogus"), "test", "", "", "warning")
+		_ = trading.pause(ctx, nil, bot, pauseCause("bogus"), "test", "", "", "warning")
 	}()
 
 	canceled, cancel := context.WithCancel(ctx)
 	cancel()
-	if err := trading.pause(canceled, bot, pauseCauseStaleTick, "test", "", "", "warning"); err == nil {
+	if err := trading.pause(canceled, nil, bot, pauseCauseStaleTick, "test", "", "", "warning"); err == nil {
 		t.Fatal("pause with a canceled context returned nil, want visible write failure")
 	}
 }
@@ -376,7 +376,7 @@ func TestPauseCancelFailureKeepsCauseEligible(t *testing.T) {
 	})
 
 	trading := autoResumeTestRuntime(pool, nil)
-	if err := trading.pause(ctx, &Bot{ID: botID, UserID: userID}, pauseCauseStaleTick, "test pause", "", "", "warning"); err != nil {
+	if err := trading.pause(ctx, nil, &Bot{ID: botID, UserID: userID}, pauseCauseStaleTick, "test pause", "", "", "warning"); err != nil {
 		t.Fatalf("pause: %v", err)
 	}
 

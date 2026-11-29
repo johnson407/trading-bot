@@ -1,10 +1,10 @@
 package backtest
 
 import (
-	"sort"
 	"time"
 
 	"github.com/johnson407/trading-bot/engine/internal/decimal"
+	"github.com/johnson407/trading-bot/engine/internal/execution"
 	"github.com/johnson407/trading-bot/engine/internal/strategy"
 )
 
@@ -46,6 +46,8 @@ func (o *SimulatedOrder) IsEligible(candleIndex int) bool {
 type SimulatedOrderBook struct {
 	orders           []*SimulatedOrder
 	byID             map[string]*SimulatedOrder
+	open             []*SimulatedOrder
+	openByID         map[string]*SimulatedOrder
 	nextOrderID      int
 	nextFillSequence int
 	quoteCurrency    string
@@ -55,6 +57,7 @@ type SimulatedOrderBook struct {
 func NewSimulatedOrderBook(quoteCurrency string) *SimulatedOrderBook {
 	return &SimulatedOrderBook{
 		byID:             map[string]*SimulatedOrder{},
+		openByID:         map[string]*SimulatedOrder{},
 		nextOrderID:      1,
 		nextFillSequence: 1,
 		quoteCurrency:    quoteCurrency,
@@ -76,26 +79,21 @@ func (b *SimulatedOrderBook) Place(side strategy.Side, price, quantity decimal.D
 	b.nextOrderID++
 	b.orders = append(b.orders, order)
 	b.byID[order.ClientOrderID] = order
+	b.open = append(b.open, order)
+	b.openByID[order.ClientOrderID] = order
 
 	return order
 }
 
 // OpenOrders returns open orders in insertion order.
 func (b *SimulatedOrderBook) OpenOrders() []*SimulatedOrder {
-	open := make([]*SimulatedOrder, 0, len(b.orders))
-	for _, order := range b.orders {
-		if order.IsOpen() {
-			open = append(open, order)
-		}
-	}
-
-	return open
+	return append([]*SimulatedOrder(nil), b.open...)
 }
 
 // OpenOrdersBefore returns open orders placed on an earlier candle.
 func (b *SimulatedOrderBook) OpenOrdersBefore(candleIndex int) []*SimulatedOrder {
-	eligible := make([]*SimulatedOrder, 0, len(b.orders))
-	for _, order := range b.orders {
+	eligible := make([]*SimulatedOrder, 0, len(b.open))
+	for _, order := range b.open {
 		if order.IsEligible(candleIndex) {
 			eligible = append(eligible, order)
 		}
@@ -104,54 +102,37 @@ func (b *SimulatedOrderBook) OpenOrdersBefore(candleIndex int) []*SimulatedOrder
 	return eligible
 }
 
-// QualifyingOrders returns crossed orders nearest to the close first.
-func (b *SimulatedOrderBook) QualifyingOrders(close decimal.Decimal, candleIndex int) []*SimulatedOrder {
-	qualifying := make([]*SimulatedOrder, 0, len(b.orders))
-	for _, order := range b.OpenOrdersBefore(candleIndex) {
-		if order.Side == strategy.SideBuy && close.LessThanOrEqual(order.Price) {
-			qualifying = append(qualifying, order)
-		}
-		if order.Side == strategy.SideSell && close.GreaterThanOrEqual(order.Price) {
-			qualifying = append(qualifying, order)
-		}
+// Matches returns the crossed orders nearest to the close first, using the
+// shared matcher. The returned fills are not yet applied to the book.
+func (b *SimulatedOrderBook) Matches(close decimal.Decimal, candleIndex int, feeRate decimal.Decimal) []execution.Fill {
+	eligible := b.OpenOrdersBefore(candleIndex)
+	orders := make([]execution.Order, 0, len(eligible))
+	for _, order := range eligible {
+		orders = append(orders, execution.Order{
+			ClientOrderID:  order.ClientOrderID,
+			Side:           execution.Side(order.Side),
+			Price:          order.Price,
+			Quantity:       order.Quantity,
+			FilledQuantity: order.FilledQuantity,
+			LevelSequence:  order.GridLevelSequence,
+		})
 	}
 
-	sort.SliceStable(qualifying, func(left, right int) bool {
-		leftDistance := qualifying[left].Price.Sub(close).Abs()
-		rightDistance := qualifying[right].Price.Sub(close).Abs()
-		if comparison := leftDistance.Compare(rightDistance); comparison != 0 {
-			return comparison < 0
-		}
-
-		return qualifying[left].Price.Compare(qualifying[right].Price) < 0
-	})
-
-	return qualifying
+	return execution.Match(orders, execution.PricePath{Last: close}, feeRate)
 }
 
-// Fill fills the order's remaining quantity and returns the fill. The fill
-// price is the better of the order's limit and the candle close, so a market
-// that gaps through a limit does not fill at a stale price.
-func (b *SimulatedOrderBook) Fill(order *SimulatedOrder, filledAt time.Time, market, feeRate decimal.Decimal) Fill {
-	quantity := order.Remaining()
-	fillPrice := order.Price
-	if order.Side == strategy.SideBuy && market.LessThan(fillPrice) {
-		fillPrice = market
-	}
-	if order.Side == strategy.SideSell && market.GreaterThan(fillPrice) {
-		fillPrice = market
-	}
-
-	fee := fillPrice.Mul(quantity).Mul(feeRate)
+// ApplyMatch marks an order filled from a shared-matcher result.
+func (b *SimulatedOrderBook) ApplyMatch(order *SimulatedOrder, match execution.Fill, filledAt time.Time) Fill {
 	order.FilledQuantity = order.Quantity
 	order.Status = OrderFilled
+	b.removeOpen(order.ClientOrderID)
 
-	fill := Fill{
+	result := Fill{
 		Sequence:          b.nextFillSequence,
-		Side:              order.Side,
-		Price:             fillPrice,
-		Quantity:          quantity,
-		Fee:               fee,
+		Side:              strategy.Side(match.Side),
+		Price:             match.Price,
+		Quantity:          match.Quantity,
+		Fee:               match.Fee,
 		FeeCurrency:       b.quoteCurrency,
 		FilledAt:          filledAt,
 		ClientOrderID:     order.ClientOrderID,
@@ -159,7 +140,30 @@ func (b *SimulatedOrderBook) Fill(order *SimulatedOrder, filledAt time.Time, mar
 	}
 	b.nextFillSequence++
 
-	return fill
+	return result
+}
+
+// Fill fills the order's remaining quantity using the shared matcher. The
+// fill price is the better of the order's limit and the candle close, so a
+// market that gaps through a limit does not fill at a stale price.
+func (b *SimulatedOrderBook) Fill(order *SimulatedOrder, filledAt time.Time, market, feeRate decimal.Decimal) Fill {
+	matched := execution.Match(
+		[]execution.Order{{
+			ClientOrderID:  order.ClientOrderID,
+			Side:           execution.Side(order.Side),
+			Price:          order.Price,
+			Quantity:       order.Quantity,
+			FilledQuantity: order.FilledQuantity,
+			LevelSequence:  order.GridLevelSequence,
+		}},
+		execution.PricePath{Last: market},
+		feeRate,
+	)
+	if len(matched) == 0 {
+		return Fill{}
+	}
+
+	return b.ApplyMatch(order, matched[0], filledAt)
 }
 
 // Cancel cancels an open order by client order id.
@@ -169,6 +173,7 @@ func (b *SimulatedOrderBook) Cancel(clientOrderID string) *SimulatedOrder {
 		return nil
 	}
 	order.Status = OrderCanceled
+	b.removeOpen(order.ClientOrderID)
 
 	return order
 }
@@ -178,9 +183,23 @@ func (b *SimulatedOrderBook) CancelAll() []*SimulatedOrder {
 	canceled := b.OpenOrders()
 	for _, order := range canceled {
 		order.Status = OrderCanceled
+		b.removeOpen(order.ClientOrderID)
 	}
 
 	return canceled
+}
+
+func (b *SimulatedOrderBook) removeOpen(clientOrderID string) {
+	if _, ok := b.openByID[clientOrderID]; !ok {
+		return
+	}
+	delete(b.openByID, clientOrderID)
+	for index, order := range b.open {
+		if order.ClientOrderID == clientOrderID {
+			b.open = append(b.open[:index], b.open[index+1:]...)
+			return
+		}
+	}
 }
 
 // HasOpenAtPrice reports an open order at the price.

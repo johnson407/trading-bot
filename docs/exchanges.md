@@ -123,7 +123,8 @@ Paper is the default mode for every bot.
   through `PaperExchangeClient` throw a normalized `unsupported` error.
 - Paper orders are simulated by the engine: a buy fills when the market price is
   at or below its limit, a sell fills when the market price is at or above its
-  limit. Fills happen at the limit price and fees use `trading.paper.fee_rate`.
+  limit. A fill uses the better of the limit and the observed market price and
+  fills the order's full remaining quantity; fees use `trading.paper.fee_rate`.
   Fills are evaluated at engine tick time, so a price that crosses and recrosses
   a limit between ticks is not guaranteed to fill.
 - Live mode uses the bot's encrypted credential and places real limit orders
