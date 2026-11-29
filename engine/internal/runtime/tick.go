@@ -314,6 +314,7 @@ func (r *Runtime) tickBot(ctx context.Context, botID int64) (retErr error) {
 	if err != nil {
 		return r.tickFailure(ctx, bot, err)
 	}
+	stateBefore := state
 
 	impl, err := resolveStrategy(bot.StrategyKey)
 	if err != nil {
@@ -461,8 +462,10 @@ func (r *Runtime) tickBot(ctx context.Context, botID int64) (retErr error) {
 		return r.pause(ctx, bot, pauseCauseStrategyStop, "The strategy requested that the bot stop.", "bot.strategy_stop", "", "warning")
 	}
 
-	if err := r.persistStrategy(ctx, bot.ID, decision.State, liveApplied); err != nil {
-		return r.tickFailure(ctx, bot, err)
+	if len(liveApplied) > 0 || !sameStrategyState(stateBefore, decision.State) {
+		if err := r.persistStrategy(ctx, bot.ID, decision.State, liveApplied); err != nil {
+			return r.tickFailure(ctx, bot, err)
+		}
 	}
 
 	tag, err = r.pool.Exec(ctx,
@@ -1029,6 +1032,15 @@ func (r *Runtime) applyLiveFills(ctx context.Context, bot *Bot, impl strategy.St
 	return state, ids, stop, nil
 }
 
+func sameStrategyState(left, right strategy.State) bool {
+	leftJSON, leftErr := json.Marshal(left)
+	rightJSON, rightErr := json.Marshal(right)
+	if leftErr != nil || rightErr != nil {
+		return false
+	}
+	return bytes.Equal(leftJSON, rightJSON)
+}
+
 func (r *Runtime) persistStrategy(ctx context.Context, botID int64, state strategy.State, appliedFillIDs []int64) error {
 	encoded, err := json.Marshal(state)
 	if err != nil {
@@ -1486,6 +1498,102 @@ type appliedFill struct {
 	Sequence       *int
 }
 
+type matchedPaperFill struct {
+	fill  execution.Fill
+	order openOrder
+}
+
+func (r *Runtime) recordPaperFillsBatch(ctx context.Context, bot *Bot, fills []execution.Fill, byClient map[string]openOrder) ([]appliedFill, error) {
+	portfolio := execution.Portfolio{
+		Base:         bot.Base,
+		Quote:        bot.Quote,
+		AverageEntry: bot.AverageEntry,
+		RealizedPnL:  bot.Realized,
+		Fees:         bot.Fees,
+	}
+
+	var applied []appliedFill
+	var admitted []execution.Fill
+	var orders []OrderChange
+	var ledger []LedgerEntry
+	var levels []GridLevelChange
+	var activity []ActivityEvent
+	at := r.now()
+
+	for _, fill := range fills {
+		order := byClient[fill.ClientOrderID]
+		remaining := order.Quantity.Sub(order.FilledQuantity)
+		if !fill.Quantity.Equals(remaining) || !fill.Quantity.IsPositive() || !paperFillAllowed(bot, fill) {
+			continue
+		}
+
+		baseBefore, quoteBefore := portfolio.Base, portfolio.Quote
+		if err := portfolio.Apply(fill); err != nil {
+			return nil, err
+		}
+
+		admitted = append(admitted, fill)
+		orders = append(orders, OrderChange{
+			ClientOrderID:  fill.ClientOrderID,
+			Status:         "filled",
+			FilledQuantity: order.Quantity,
+			ClosedAt:       &at,
+		})
+		ledger = append(ledger, LedgerEntry{
+			FillClientOrderID: fill.ClientOrderID,
+			Side:              string(fill.Side),
+			Quantity:          fill.Quantity,
+			Price:             fill.Price,
+			BaseDelta:         portfolio.Base.Sub(baseBefore),
+			QuoteDelta:        portfolio.Quote.Sub(quoteBefore),
+			BaseBalance:       portfolio.Base,
+			QuoteBalance:      portfolio.Quote,
+			AverageEntry:      portfolio.AverageEntry,
+			RealizedPnL:       portfolio.RealizedPnL,
+		})
+		if order.Sequence != nil {
+			levels = append(levels, GridLevelChange{Sequence: *order.Sequence, State: "filled"})
+		}
+		activity = append(activity, ActivityEvent{
+			Type:    "order.filled",
+			Message: "Paper order filled.",
+			Metadata: map[string]any{
+				"client_order_id": fill.ClientOrderID,
+				"price":           fill.Price.String(),
+				"quantity":        fill.Quantity.String(),
+			},
+			CreatedAt: at,
+		})
+		applied = append(applied, appliedFill{
+			ClientOrderID: fill.ClientOrderID, ExchangeFillID: fill.ClientOrderID, Side: string(fill.Side),
+			Price: fill.Price, OrderPrice: order.Price, Quantity: fill.Quantity, Fee: fill.Fee, Sequence: order.Sequence,
+		})
+	}
+
+	if len(applied) == 0 {
+		return nil, nil
+	}
+
+	change := TickChange{
+		Fills:     admitted,
+		Orders:    orders,
+		Inventory: &InventoryChange{Base: portfolio.Base, Quote: portfolio.Quote, AverageEntry: portfolio.AverageEntry, RealizedPnL: portfolio.RealizedPnL, Fees: portfolio.Fees},
+		Ledger:    ledger,
+		Activity:  activity,
+	}
+	if len(levels) > 0 {
+		change.Grid = &GridChange{LevelStates: levels}
+	}
+	if err := r.tickStore.CommitTick(ctx, bot.ID, change); err != nil {
+		return nil, err
+	}
+
+	bot.Base, bot.Quote, bot.AverageEntry, bot.Realized, bot.Fees =
+		portfolio.Base, portfolio.Quote, portfolio.AverageEntry, portfolio.RealizedPnL, portfolio.Fees
+
+	return applied, nil
+}
+
 func (r *Runtime) processPaperFills(ctx context.Context, bot *Bot, active *gridState, before time.Time) ([]appliedFill, error) {
 	if active == nil {
 		return nil, nil
@@ -1514,6 +1622,9 @@ func (r *Runtime) processPaperFills(ctx context.Context, bot *Bot, active *gridS
 
 	price := mustDecimal(fmt.Sprint(bot.Settings["mark_price"]))
 	fills := execution.Match(eligible, execution.PricePath{Last: price}, bot.FeeRate)
+	if r.tickStore != nil {
+		return r.recordPaperFillsBatch(ctx, bot, fills, byClient)
+	}
 
 	var applied []appliedFill
 	for _, fill := range fills {

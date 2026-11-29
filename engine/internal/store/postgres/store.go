@@ -405,7 +405,7 @@ func (s *Store) CommitTick(ctx context.Context, botID int64, change runtime.Tick
 			return err
 		}
 
-		exchangeFillID := "paper-" + fill.ClientOrderID
+		exchangeFillID := fill.ClientOrderID
 		var fillID int64
 		err := tx.QueryRow(ctx,
 			`INSERT INTO fills (bot_id, order_id, exchange, exchange_fill_id, side, price, quantity, fee, fee_currency, filled_at, created_at, updated_at)

@@ -13,6 +13,7 @@ import (
 
 	"github.com/johnson407/trading-bot/engine/internal/decimal"
 	"github.com/johnson407/trading-bot/engine/internal/runtime"
+	"github.com/johnson407/trading-bot/engine/internal/store/postgres"
 )
 
 func TestPaperTickParityWithSharedKernel(t *testing.T) {
@@ -60,7 +61,7 @@ func TestPaperTickParityWithSharedKernel(t *testing.T) {
 	}
 
 	market := &fixedMarket{price: "100"}
-	trading := runtime.New(pool, market, slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)))
+	trading := runtime.New(pool, market, slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)), runtime.WithTickStore(postgres.New(pool)))
 
 	if err := trading.TickBot(ctx, botID); err != nil {
 		t.Fatalf("setup tick: %v", err)
