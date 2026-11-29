@@ -4,8 +4,6 @@ import (
 	"context"
 	"strings"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"github.com/johnson407/trading-bot/engine/internal/decimal"
 	"github.com/johnson407/trading-bot/engine/internal/exchange"
 	"github.com/johnson407/trading-bot/engine/internal/execution"
@@ -47,7 +45,7 @@ type LiveFill struct {
 // liveStoreFactoryForPool is installed by the test export so pool-only
 // construction can still exercise live paths without an import cycle between
 // this package and the postgres store. Production always injects WithLiveStore.
-var liveStoreFactoryForPool func(*pgxpool.Pool) LiveStore
+var liveStoreFactoryForPool func(Database) LiveStore
 
 // LiveStore owns the SQL used by live placement, cancellation, order sync, and
 // live reconciliation. The runtime keeps the exchange calls; every row read or

@@ -214,7 +214,7 @@ func (r *Runtime) tickBot(ctx context.Context, botID int64) (retErr error) {
 	}
 
 	tickStart := r.now()
-	tag, err := r.pool.Exec(ctx,
+	tag, err := r.db.Exec(ctx,
 		`UPDATE bots SET last_tick_at = $2, updated_at = now() WHERE id = $1 AND deleted_at IS NULL`,
 		bot.ID, tickStart,
 	)
@@ -469,7 +469,7 @@ func (r *Runtime) tickBot(ctx context.Context, botID int64) (retErr error) {
 		}
 	}
 
-	tag, err = r.pool.Exec(ctx,
+	tag, err = r.db.Exec(ctx,
 		`UPDATE bots SET last_successful_tick_at = now(), last_error = NULL, consecutive_failures = 0, updated_at = now()
 		 WHERE id = $1 AND deleted_at IS NULL`,
 		bot.ID,
@@ -499,7 +499,7 @@ func (r *Runtime) tickFailure(ctx context.Context, stats *tickStats, bot *Bot, c
 		message = string(runes[:497]) + "..."
 	}
 	var failures int
-	err := r.pool.QueryRow(ctx,
+	err := r.db.QueryRow(ctx,
 		`UPDATE bots SET last_error = $2, consecutive_failures = consecutive_failures + 1, updated_at = now()
 		 WHERE id = $1 AND deleted_at IS NULL RETURNING consecutive_failures`,
 		bot.ID, message,
@@ -531,7 +531,7 @@ func (r *Runtime) rememberPrice(ctx context.Context, bot *Bot, price decimal.Dec
 	bot.Settings["recent_prices"] = raw
 
 	encoded, _ := json.Marshal(bot.Settings)
-	tag, err := r.pool.Exec(ctx,
+	tag, err := r.db.Exec(ctx,
 		`UPDATE bots SET settings = $2::jsonb, updated_at = now() WHERE id = $1 AND deleted_at IS NULL`,
 		bot.ID, string(encoded),
 	)
@@ -591,7 +591,7 @@ func (r *Runtime) dailyLoss(ctx context.Context, bot *Bot, mark decimal.Decimal,
 	var dayStart *time.Time
 	var err error
 	if snapshot == nil {
-		err = r.pool.QueryRow(ctx,
+		err = r.db.QueryRow(ctx,
 			`SELECT COALESCE(
 			(SELECT daily_loss_limit::text FROM risk_limits
 			 WHERE bot_id = $1 AND daily_loss_limit IS NOT NULL
@@ -647,7 +647,7 @@ func (r *Runtime) dailyLoss(ctx context.Context, bot *Bot, mark decimal.Decimal,
 	// account's exposure even though their own risk rules no longer run.
 	if snapshot == nil {
 		accountRow = true
-		err = r.pool.QueryRow(ctx,
+		err = r.db.QueryRow(ctx,
 			`SELECT COALESCE(daily_loss_limit::text, $2), day_start, COALESCE(day_start_realized_pnl::text, '0')
 			 FROM risk_limits WHERE user_id = $1 AND scope = 'user' AND bot_id IS NULL
 			 ORDER BY id DESC LIMIT 1`,
@@ -666,7 +666,7 @@ func (r *Runtime) dailyLoss(ctx context.Context, bot *Bot, mark decimal.Decimal,
 			return decimal.Zero(), decimal.Zero(), false, err
 		}
 		userBaselineRaw = realized.String()
-		if _, err := r.pool.Exec(ctx,
+		if _, err := r.db.Exec(ctx,
 			`UPDATE risk_limits SET day_start = $3, day_start_realized_pnl = $2, updated_at = now()
 			 WHERE user_id = $1 AND scope = 'user' AND bot_id IS NULL
 			   AND (day_start IS NULL OR day_start::date <> $4::date)`,
@@ -685,7 +685,7 @@ func (r *Runtime) dailyLoss(ctx context.Context, bot *Bot, mark decimal.Decimal,
 		userBaselineRaw = realized.String()
 	}
 
-	rows, err := r.pool.Query(ctx,
+	rows, err := r.db.Query(ctx,
 		`SELECT realized_pnl::text, base_inventory::text, average_entry_price::text, settings
 		 FROM bots WHERE user_id = $1`, bot.UserID,
 	)
@@ -757,7 +757,7 @@ func recentMark(settings map[string]any) *decimal.Decimal {
 // intentionally included: their realized P&L remains part of the account's
 // exposure even though their own risk rules no longer run.
 func (r *Runtime) accountRealizedPNL(ctx context.Context, userID int64) (decimal.Decimal, error) {
-	rows, err := r.pool.Query(ctx, `SELECT realized_pnl::text FROM bots WHERE user_id = $1`, userID)
+	rows, err := r.db.Query(ctx, `SELECT realized_pnl::text FROM bots WHERE user_id = $1`, userID)
 	if err != nil {
 		return decimal.Zero(), fmt.Errorf("load account realized pnl: %w", err)
 	}
@@ -783,7 +783,7 @@ func (r *Runtime) persistSettings(ctx context.Context, bot *Bot) error {
 	if err != nil {
 		return fmt.Errorf("encode bot settings: %w", err)
 	}
-	if _, err := r.pool.Exec(ctx, `UPDATE bots SET settings = $2::jsonb, updated_at = now() WHERE id = $1 AND deleted_at IS NULL`, bot.ID, string(encoded)); err != nil {
+	if _, err := r.db.Exec(ctx, `UPDATE bots SET settings = $2::jsonb, updated_at = now() WHERE id = $1 AND deleted_at IS NULL`, bot.ID, string(encoded)); err != nil {
 		return fmt.Errorf("persist bot settings: %w", err)
 	}
 
@@ -791,7 +791,7 @@ func (r *Runtime) persistSettings(ctx context.Context, bot *Bot) error {
 }
 
 func (r *Runtime) pauseOtherBots(ctx context.Context, userID, currentBotID int64, message string) {
-	rows, err := r.pool.Query(ctx,
+	rows, err := r.db.Query(ctx,
 		`SELECT id FROM bots WHERE user_id = $1 AND id <> $2 AND status = 'running' AND deleted_at IS NULL ORDER BY id`,
 		userID, currentBotID,
 	)
@@ -827,7 +827,7 @@ func (r *Runtime) pause(ctx context.Context, stats *tickStats, bot *Bot, cause p
 
 			return fmt.Errorf("pause bot %d: %w", bot.ID, err)
 		}
-	} else if _, err := r.pool.Exec(ctx,
+	} else if _, err := r.db.Exec(ctx,
 		`UPDATE bots
 		    SET status = 'paused', last_error = $2, pause_reason = $3,
 		        pause_reason_recorded_at = now(), updated_at = now()
@@ -842,7 +842,7 @@ func (r *Runtime) pause(ctx context.Context, stats *tickStats, bot *Bot, cause p
 		stats.markPaused()
 	}
 	if _, err := r.cancelOpenOrders(ctx, stats, bot.UserID, bot.ID, activityType); err != nil {
-		_, _ = r.pool.Exec(ctx, `UPDATE bots
+		_, _ = r.db.Exec(ctx, `UPDATE bots
 			SET cancel_retry_requested = true,
 			    pause_reason_recorded_at = CASE WHEN status = 'paused' AND pause_reason IS NOT NULL
 			                                    THEN now() ELSE pause_reason_recorded_at END,
@@ -889,7 +889,7 @@ func (r *Runtime) cancelOpenOrders(ctx context.Context, stats *tickStats, userID
 			}
 		}
 
-		tag, err := r.pool.Exec(ctx,
+		tag, err := r.db.Exec(ctx,
 			`UPDATE orders SET status = 'canceled', closed_at = now(), updated_at = now()
 			 WHERE id = $1 AND status IN ('pending','open','partially_filled')`,
 			order.ID,
@@ -906,7 +906,7 @@ func (r *Runtime) cancelOpenOrders(ctx context.Context, stats *tickStats, userID
 			stats.ordersCanceled += canceledCount
 		}
 		if order.GridLevelID != nil {
-			_, _ = r.pool.Exec(ctx, `UPDATE grid_levels SET state = 'canceled', updated_at = now() WHERE id = $1 AND state IN ('idle','open')`, *order.GridLevelID)
+			_, _ = r.db.Exec(ctx, `UPDATE grid_levels SET state = 'canceled', updated_at = now() WHERE id = $1 AND state IN ('idle','open')`, *order.GridLevelID)
 		}
 	}
 
@@ -920,7 +920,7 @@ func (r *Runtime) loadStrategy(ctx context.Context, bot *Bot) (strategy.State, s
 	var rawState []byte
 	var version int
 
-	err := r.pool.QueryRow(ctx,
+	err := r.db.QueryRow(ctx,
 		`SELECT configuration, state, state_version FROM strategy_configs WHERE bot_id = $1`,
 		bot.ID,
 	).Scan(&configuration, &rawState, &version)
@@ -984,7 +984,7 @@ type liveFill struct {
 // inventory but have not yet been seen by the strategy. Paper fills are
 // processed inline and are never part of this queue.
 func (r *Runtime) unappliedLiveFills(ctx context.Context, botID int64) ([]liveFill, error) {
-	rows, err := r.pool.Query(ctx,
+	rows, err := r.db.Query(ctx,
 		`SELECT f.id, f.exchange_fill_id, COALESCE(o.client_order_id, ''), f.side,
 		        f.price::text, o.price::text, f.quantity::text, COALESCE(f.fee::text, '0'), gl.sequence
 		 FROM fills f
@@ -1076,7 +1076,7 @@ func (r *Runtime) persistStrategy(ctx context.Context, botID int64, state strate
 		return fmt.Errorf("encode strategy state: %w", err)
 	}
 
-	tx, err := r.pool.Begin(ctx)
+	tx, err := r.db.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("persist strategy state: %w", err)
 	}
@@ -1158,7 +1158,7 @@ func (r *Runtime) syncGrid(ctx context.Context, bot *Bot, levels []strategy.Grid
 		}
 	}
 
-	tx, err := r.pool.Begin(ctx)
+	tx, err := r.db.Begin(ctx)
 	if err != nil {
 		return nil, false, err
 	}
@@ -1254,7 +1254,7 @@ func (r *Runtime) applyCancels(ctx context.Context, bot *Bot, impl strategy.Stra
 		var orderID, levelID int64
 		var levelSequence *int
 		var exchangeOrderID, filled string
-		err := r.pool.QueryRow(ctx,
+		err := r.db.QueryRow(ctx,
 			`SELECT o.id, COALESCE(o.grid_level_id, 0), gl.sequence, COALESCE(o.exchange_order_id, ''), o.filled_quantity::text
 			 FROM orders o LEFT JOIN grid_levels gl ON gl.id = o.grid_level_id
 			 WHERE o.bot_id = $1 AND o.client_order_id = $2 AND o.status IN ('pending','open','partially_filled')`,
@@ -1274,7 +1274,7 @@ func (r *Runtime) applyCancels(ctx context.Context, bot *Bot, impl strategy.Stra
 				canceledCount = 1
 			}
 		}
-		tag, _ := r.pool.Exec(ctx, `UPDATE orders SET status = 'canceled', closed_at = now(), updated_at = now() WHERE id = $1 AND status IN ('pending','open','partially_filled')`, orderID)
+		tag, _ := r.db.Exec(ctx, `UPDATE orders SET status = 'canceled', closed_at = now(), updated_at = now() WHERE id = $1 AND status IN ('pending','open','partially_filled')`, orderID)
 		if tag.RowsAffected() > 0 {
 			canceledCount = 1
 		}
@@ -1286,7 +1286,7 @@ func (r *Runtime) applyCancels(ctx context.Context, bot *Bot, impl strategy.Stra
 			})
 		}
 		if levelID > 0 {
-			_, _ = r.pool.Exec(ctx, `UPDATE grid_levels SET state = 'canceled', updated_at = now() WHERE id = $1 AND state IN ('idle','open')`, levelID)
+			_, _ = r.db.Exec(ctx, `UPDATE grid_levels SET state = 'canceled', updated_at = now() WHERE id = $1 AND state IN ('idle','open')`, levelID)
 		}
 		decision, err := impl.OnCancel(r.strategyInput(ctx, bot, *state), strategy.CancelEvent{ClientOrderID: clientID, GridLevelSequence: levelSequence, Reason: "strategy"})
 		if err != nil {
@@ -1359,7 +1359,7 @@ func (r *Runtime) placeOrders(ctx context.Context, bot *Bot, active *gridState, 
 		}
 	}
 
-	tx, err := r.pool.Begin(ctx)
+	tx, err := r.db.Begin(ctx)
 	if err != nil {
 		return 0, err
 	}
@@ -1670,7 +1670,7 @@ func (r *Runtime) processPaperFills(ctx context.Context, bot *Bot, active *gridS
 			continue
 		}
 
-		tx, err := r.pool.Begin(ctx)
+		tx, err := r.db.Begin(ctx)
 		if err != nil {
 			return nil, err
 		}

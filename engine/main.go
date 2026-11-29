@@ -204,7 +204,7 @@ func run() error {
 
 	runtimeStore := postgres.New(pool)
 	tradingRuntime := runtime.New(
-		pool,
+		runtimeStore,
 		prices,
 		logger,
 		runtime.WithLiveTrading(cfg.LiveTrading),

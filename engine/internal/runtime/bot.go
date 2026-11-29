@@ -55,7 +55,7 @@ func (r *Runtime) loadBot(ctx context.Context, id int64) (*Bot, error) {
 	var settings []byte
 	var capital, base, quote, average, realized, fees, feeRate string
 
-	err := r.pool.QueryRow(ctx,
+	err := r.db.QueryRow(ctx,
 		`SELECT id, user_id, name, mode, status, desired_status, kill_switch_requested_at, strategy_reset_pending, cancel_retry_requested, reconcile_pending,
 		        exchange, symbol, strategy_key,
 		        capital_allocation::text, base_inventory::text, quote_inventory::text,
@@ -137,7 +137,7 @@ type openOrder struct {
 }
 
 func (r *Runtime) openOrders(ctx context.Context, botID int64) ([]openOrder, error) {
-	rows, err := r.pool.Query(ctx,
+	rows, err := r.db.Query(ctx,
 		`SELECT o.id, o.client_order_id, COALESCE(o.exchange_order_id, ''), o.side, o.price::text, o.quantity::text,
 		        o.filled_quantity::text, o.status, o.grid_id, o.grid_level_id, gl.sequence, o.opened_at
 		 FROM orders o
@@ -200,7 +200,7 @@ type GridLevel struct {
 func (r *Runtime) activeGrid(ctx context.Context, botID int64) (*gridState, error) {
 	var state gridState
 	var center, spacing string
-	err := r.pool.QueryRow(ctx,
+	err := r.db.QueryRow(ctx,
 		`SELECT id, center_price::text, spacing_type, spacing_value::text, level_count
 		 FROM grids WHERE bot_id = $1 AND status = 'active' ORDER BY id DESC LIMIT 1`,
 		botID,
@@ -214,7 +214,7 @@ func (r *Runtime) activeGrid(ctx context.Context, botID int64) (*gridState, erro
 	state.Center = mustDecimal(center)
 	state.SpacingVal = mustDecimal(spacing)
 
-	rows, err := r.pool.Query(ctx,
+	rows, err := r.db.Query(ctx,
 		`SELECT sequence, price::text, side, state FROM grid_levels WHERE grid_id = $1 ORDER BY sequence`,
 		state.ID,
 	)

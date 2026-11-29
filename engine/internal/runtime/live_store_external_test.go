@@ -11,7 +11,7 @@ import (
 // postgres store (it imports runtime), so the external test package installs it
 // here. This keeps those tests exercising the production live SQL.
 func init() {
-	runtime.SetLiveStoreFactoryForTest(func(pool *pgxpool.Pool) runtime.LiveStore {
-		return postgres.New(pool)
+	runtime.SetLiveStoreFactoryForTest(func(db runtime.Database) runtime.LiveStore {
+		return postgres.New(db.(*pgxpool.Pool))
 	})
 }

@@ -59,7 +59,7 @@
 - [x] 4.9 Make bot locks a `Runtime` field and remove entries on archive and shutdown; verify the archive test and a lock-map size assertion.
 - [x] 4.10 Decode and normalize a protocol envelope once at the consumer edge, including top-level versus payload `bot_id`; verify a command with only the payload ID validates and executes against the same bot.
 - [x] 4.11 Update `docs/engine.md` and `docs/runtime.md` with the snapshot/commit lifecycle, the store boundary (`TickStore`, `RuntimeStore`, `CommandStore`, `LiveStore`), and the normalized command path; verify the docs name the same interfaces as the code.
-- [ ] 4.12 Phase 4 gate: run the fake-store tick test without PostgreSQL, the full engine suite, and the statement-count benchmark; confirm `grep -rn pgxpool engine/internal/execution engine/internal/runtime` returns nothing (`main` and the backtest store may keep their pools) and tick execution no longer holds a pool.
+- [x] 4.12 Phase 4 gate: run the fake-store tick test without PostgreSQL, the full engine suite, and the statement-count benchmark; confirm `grep -rn pgxpool engine/internal/execution engine/internal/runtime` returns nothing (`main` and the backtest store may keep their pools) and tick execution no longer holds a pool.
 
 ## Phase 5 — Remaining efficiency and config
 
