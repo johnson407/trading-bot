@@ -39,6 +39,15 @@ it('allows the owner of a completed usable run to create a bot', function () {
         ->and(backtestResourceData($run, $user, BacktestSweepRunResource::class)['can_create_bot'])->toBeTrue();
 });
 
+it('rejects a run whose strategy_key column is not registered', function () {
+    $user = User::factory()->create();
+    $run = completedSourceRun($user);
+    $run->forceFill(['strategy_key' => 'unknown-grid'])->save();
+
+    expect(backtestResourceData($run, $user)['can_create_bot'])->toBeFalse()
+        ->and(backtestResourceData($run, $user, BacktestSweepRunResource::class)['can_create_bot'])->toBeFalse();
+});
+
 it('rejects pending, failed, and another user runs', function () {
     $user = User::factory()->create();
     $pending = BacktestRun::factory()->for($user)->create();

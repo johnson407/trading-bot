@@ -2,10 +2,9 @@
 
 namespace App\Http\Requests\Concerns;
 
-use App\Models\BacktestRun;
-use App\Services\Backtest\BacktestBotPrefill;
+use App\Services\Backtest\BacktestBotSource;
+use App\Services\Backtest\BacktestBotSourceReason;
 use Illuminate\Validation\ValidationException;
-use InvalidArgumentException;
 
 trait PreparesSourceBacktestBot
 {
@@ -19,9 +18,11 @@ trait PreparesSourceBacktestBot
             return false;
         }
 
-        $run = BacktestRun::query()
-            ->where('user_id', $this->user()?->id)
-            ->findOrFail((int) $this->input('source_backtest_run_id'));
+        $user = $this->user();
+        abort_unless($user !== null, 403);
+
+        $source = app(BacktestBotSource::class);
+        $run = $source->find($user, (int) $this->input('source_backtest_run_id'));
 
         if ($this->input('mode') === 'live') {
             throw ValidationException::withMessages([
@@ -29,13 +30,20 @@ trait PreparesSourceBacktestBot
             ]);
         }
 
-        try {
-            $values = app(BacktestBotPrefill::class)->fromRun($run);
-        } catch (InvalidArgumentException $exception) {
+        $result = $source->evaluate($run, $user);
+
+        if (! $result->usable) {
+            $message = match ($result->reason) {
+                BacktestBotSourceReason::NotCompleted => 'Only completed backtests can create a bot.',
+                default => 'The backtest snapshot cannot be used to create a bot.',
+            };
+
             throw ValidationException::withMessages([
-                'source_backtest_run_id' => $exception->getMessage(),
+                'source_backtest_run_id' => $message,
             ]);
         }
+
+        $values = $result->values ?? [];
 
         $name = trim((string) $this->input('name'));
 

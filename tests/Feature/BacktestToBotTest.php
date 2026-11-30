@@ -68,6 +68,26 @@ it('previews source-derived values and ignores tampered source fields', function
         ->assertJsonPath('values.order_quantity', '1');
 });
 
+it('ignores an owned bot_id when previewing from a source run', function () {
+    $user = User::factory()->create();
+    $bot = Bot::factory()->for($user)->create([
+        'name' => 'Existing bot',
+        'capital_allocation' => '5000',
+    ]);
+    $run = BacktestRun::factory()->for($user)->completedSource()->create(['name' => 'Momentum']);
+    sourceBotMarket();
+
+    $payload = tamperedSourcePayload($run);
+    $payload['bot_id'] = $bot->id;
+
+    $this->actingAs($user)
+        ->postJson(route('bots.preview'), $payload)
+        ->assertOk()
+        ->assertJsonPath('values.strategy_key', 'simple-grid')
+        ->assertJsonPath('values.level_count', 2)
+        ->assertJsonPath('diff', []);
+});
+
 it('stores a paper bot with an editable name and source-derived settings', function () {
     $user = User::factory()->create();
     $run = BacktestRun::factory()->for($user)->completedSource()->create(['name' => 'Momentum']);
@@ -124,12 +144,68 @@ it('returns not found for another user source run', function () {
 it('rejects an incomplete source run', function () {
     $user = User::factory()->create();
     $run = BacktestRun::factory()->for($user)->create();
+    $message = 'Only completed backtests can create a bot.';
     sourceBotMarket();
 
     $this->actingAs($user)
         ->postJson(route('bots.preview'), ['source_backtest_run_id' => $run->id])
         ->assertUnprocessable()
-        ->assertJsonValidationErrors('source_backtest_run_id');
+        ->assertJsonValidationErrors(['source_backtest_run_id' => $message]);
+
+    $this->actingAs($user)
+        ->post(route('bots.store'), ['source_backtest_run_id' => $run->id])
+        ->assertSessionHasErrors(['source_backtest_run_id' => $message]);
+
+    expect(Bot::where('user_id', $user->id)->count())->toBe(0);
+});
+
+it('rejects an unsupported snapshot on both preview and store', function () {
+    $user = User::factory()->create();
+    $base = BacktestRun::factory()->for($user)->completedSource()->create();
+    $snapshot = $base->config_snapshot;
+    unset($snapshot['strategy']['configuration']);
+
+    $run = BacktestRun::factory()->for($user)->completedSource()->create([
+        'config_snapshot' => $snapshot,
+    ]);
+    $message = 'The backtest snapshot cannot be used to create a bot.';
+    sourceBotMarket();
+
+    $this->actingAs($user)
+        ->postJson(route('bots.preview'), ['source_backtest_run_id' => $run->id])
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors(['source_backtest_run_id' => $message]);
+
+    $this->actingAs($user)
+        ->post(route('bots.store'), ['source_backtest_run_id' => $run->id])
+        ->assertSessionHasErrors(['source_backtest_run_id' => $message]);
+
+    expect(Bot::where('user_id', $user->id)->count())->toBe(0);
+});
+
+it('reports the exchange field when the source snapshot exchange is no longer allowed', function () {
+    $user = User::factory()->create();
+    $base = BacktestRun::factory()->for($user)->completedSource()->create();
+    $snapshot = $base->config_snapshot;
+    $snapshot['bot']['exchange'] = 'kraken';
+
+    $run = BacktestRun::factory()->for($user)->completedSource()->create([
+        'config_snapshot' => $snapshot,
+    ]);
+    sourceBotMarket();
+
+    $this->actingAs($user)
+        ->postJson(route('bots.preview'), ['source_backtest_run_id' => $run->id])
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors('exchange')
+        ->assertJsonMissingValidationErrors('source_backtest_run_id');
+
+    $this->actingAs($user)
+        ->post(route('bots.store'), ['source_backtest_run_id' => $run->id])
+        ->assertSessionHasErrors('exchange')
+        ->assertSessionDoesntHaveErrors('source_backtest_run_id');
+
+    expect(Bot::where('user_id', $user->id)->count())->toBe(0);
 });
 
 it('rejects a source run deleted while the form is open', function () {
@@ -253,6 +329,23 @@ it('rejects live mode for source-backed creation', function () {
             'live_confirmation' => 'whatever',
         ])
         ->assertSessionHasErrors('mode');
+
+    expect(Bot::where('user_id', $user->id)->count())->toBe(0);
+});
+
+it('rejects live mode before source eligibility checks', function () {
+    $user = User::factory()->create();
+    $run = BacktestRun::factory()->for($user)->create();
+    sourceBotMarket();
+
+    $this->actingAs($user)
+        ->post(route('bots.store'), [
+            'source_backtest_run_id' => $run->id,
+            'mode' => 'live',
+            'live_confirmation' => 'whatever',
+        ])
+        ->assertSessionHasErrors('mode')
+        ->assertSessionDoesntHaveErrors('source_backtest_run_id');
 
     expect(Bot::where('user_id', $user->id)->count())->toBe(0);
 });

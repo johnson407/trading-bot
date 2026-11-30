@@ -38,6 +38,36 @@ it('returns not found for another user source run', function () {
         ->assertNotFound();
 });
 
+it('returns not found for a missing or deleted source run', function () {
+    $user = User::factory()->create();
+    $run = BacktestRun::factory()->for($user)->completedSource()->create();
+    $runId = $run->id;
+    $run->delete();
+
+    $this->actingAs($user)
+        ->get(route('bots.create', ['source_backtest_run_id' => 999999]))
+        ->assertNotFound();
+
+    $this->actingAs($user)
+        ->get(route('bots.create', ['source_backtest_run_id' => $runId]))
+        ->assertNotFound();
+});
+
+it('returns not found when the source symbol is invalid', function () {
+    $user = User::factory()->create();
+    $run = BacktestRun::factory()->for($user)->completedSource()->create();
+    $snapshot = $run->config_snapshot;
+    $snapshot['bot']['symbol'] = 'BTCUSDT';
+
+    $run = BacktestRun::factory()->for($user)->completedSource()->create([
+        'config_snapshot' => $snapshot,
+    ]);
+
+    $this->actingAs($user)
+        ->get(route('bots.create', ['source_backtest_run_id' => $run->id]))
+        ->assertNotFound();
+});
+
 it('returns not found for a pending source run', function () {
     $user = User::factory()->create();
     $run = BacktestRun::factory()->for($user)->create();
