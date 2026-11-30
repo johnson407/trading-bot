@@ -2,11 +2,14 @@
 
 namespace App\Http\Controllers;
 
+use App\Actions\BotUpdateInput;
+use App\Actions\BotUpdateOutcome;
 use App\Actions\CancelBotOrder;
 use App\Actions\CreateBot;
 use App\Actions\PauseBot;
 use App\Actions\StartBot;
 use App\Actions\StopBot;
+use App\Actions\UpdateBot;
 use App\Domain\Activity\ActivityRecorder;
 use App\Domain\Backtest\BacktestComparison;
 use App\Domain\Backtest\Enums\BacktestStatus;
@@ -34,8 +37,8 @@ use App\Models\BacktestRun;
 use App\Models\Bot;
 use App\Models\Order;
 use App\Models\RiskEvent;
+use App\Models\User;
 use App\Services\Backtest\BacktestBotPrefill;
-use App\Services\Engine\CommandPublisher;
 use App\Services\Engine\EngineHeartbeat;
 use App\Services\Engine\GridPlanClient;
 use App\Services\Exchange\ExchangeAccountSnapshotService;
@@ -47,7 +50,6 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -491,172 +493,46 @@ class BotController extends Controller
     public function update(
         UpdateBotRequest $request,
         Bot $bot,
-        ActivityRecorder $activity,
-        CommandPublisher $commands,
+        UpdateBot $updateBot,
     ): RedirectResponse {
         $this->authorize('update', $bot);
 
-        $noop = false;
-        $reconcile = false;
-        $strategyReset = false;
-        $diff = [];
+        $actor = $request->user();
+        abort_unless($actor instanceof User, 403);
 
-        DB::transaction(function () use ($request, $bot, $activity, &$noop, &$reconcile, &$strategyReset, &$diff) {
-            /** @var Bot $locked */
-            $locked = Bot::query()->lockForUpdate()->findOrFail($bot->id);
+        $feeRate = $request->validated('fee_rate');
+        $feeRate = $feeRate === null ? null : (string) $feeRate;
 
-            abort_unless($request->user()->can('update', $locked), 403);
+        $input = new BotUpdateInput(
+            name: (string) $request->validated('name'),
+            capitalAllocation: (string) $request->validated('capital_allocation'),
+            configuration: $request->strategyConfiguration($bot),
+            confirmRunningEdit: $request->boolean('confirm_running_edit'),
+            feeRate: $feeRate,
+            feeRateProvided: $request->has('fee_rate'),
+            tickIntervalSeconds: $request->has('tick_interval_seconds')
+                ? (int) $request->validated('tick_interval_seconds')
+                : null,
+            tickIntervalProvided: $request->has('tick_interval_seconds'),
+        );
 
-            $runningPaper = $locked->status === BotStatus::Running && ! $locked->isLive();
+        $outcome = $updateBot->handle($bot, $actor, $input);
 
-            if ($runningPaper && ! $request->boolean('confirm_running_edit')) {
-                throw ValidationException::withMessages([
-                    'confirm_running_edit' => 'Confirm the effect of saving changes to a running paper bot: structural or capital changes cancel open orders and rebuild the ladder.',
-                ]);
-            }
-
-            $feeRate = $request->has('fee_rate')
-                ? (string) ($request->validated('fee_rate') ?? '0')
-                : (string) $locked->fee_rate;
-
-            $proposed = [
-                'name' => trim((string) $request->validated('name')),
-                'capital_allocation' => (string) $request->validated('capital_allocation'),
-                'fee_rate' => $feeRate,
-                'tick_interval_seconds' => $request->has('tick_interval_seconds')
-                    ? (int) $request->validated('tick_interval_seconds')
-                    : (int) $locked->tick_interval_seconds,
-                'configuration' => $request->strategyConfiguration($locked),
-            ];
-
-            $config = $locked->strategyConfig()->first();
-            $locked->setRelation('strategyConfig', $config);
-
-            $currentConfiguration = data_get($config, 'configuration', []);
-            if (! is_array($currentConfiguration)) {
-                $currentConfiguration = [];
-            }
-
-            $configurationChanged = BotEditDiff::configurationsDiffer($currentConfiguration, $proposed['configuration']);
-
-            $diff = BotEditDiff::between($locked, $proposed);
-
-            $strategyStructural = $configurationChanged;
-            $capitalChange = false;
-
-            foreach ($diff as $change) {
-                if ($change['key'] === 'capital_allocation') {
-                    $capitalChange = true;
-                }
-
-                if (str_starts_with($change['key'], 'strategy.')) {
-                    $strategyStructural = true;
-                }
-            }
-
-            if ($diff === [] && ! $locked->reconcile_pending && ! $locked->strategy_reset_pending) {
-                $noop = true;
-
-                return;
-            }
-
-            if ($diff !== []) {
-                $attributes = [
-                    'name' => $proposed['name'],
-                    'capital_allocation' => $proposed['capital_allocation'],
-                ];
-
-                if ($request->has('fee_rate')) {
-                    $attributes['fee_rate'] = $feeRate;
-                }
-
-                if ($request->has('tick_interval_seconds')) {
-                    $attributes['tick_interval_seconds'] = $proposed['tick_interval_seconds'];
-                }
-
-                $locked->update($attributes);
-            }
-
-            if ($strategyStructural) {
-                $config ??= $locked->strategyConfig()->firstOrCreate(
-                    ['bot_id' => $locked->id],
-                    ['strategy_key' => $locked->strategy_key, 'configuration' => [], 'state_version' => 1],
-                );
-
-                $config->configuration = $proposed['configuration'];
-                $config->save();
-            }
-
-            if ($runningPaper) {
-                if ($strategyStructural || $capitalChange || $locked->reconcile_pending) {
-                    $locked->forceFill(['reconcile_pending' => true])->save();
-                    $reconcile = true;
-                }
-            } else {
-                if ($strategyStructural) {
-                    $locked->forceFill(['strategy_reset_pending' => true])->save();
-                }
-
-                $strategyReset = $strategyStructural || (bool) $locked->strategy_reset_pending;
-            }
-
-            if ($diff !== [] || $reconcile || $strategyReset) {
-                $activity->recordUser('bot.updated', "Bot {$locked->name} updated", $locked, $request->user(), [
-                    'strategy' => $locked->strategy_key,
-                    'symbol' => $locked->symbol,
-                    'diff' => $diff,
-                    'strategy_reset' => $strategyReset || $reconcile,
-                    'reconcile' => $reconcile,
-                ]);
-            }
-        });
-
-        if ($noop) {
-            return redirect()->route('bots.show', $bot)->with('status', 'No changes.');
-        }
-
-        if ($reconcile) {
-            try {
-                $commands->publish('bot.config', $request->user()->id, $bot->id, [
-                    'strategy_reset' => true,
-                    'reconcile' => true,
-                ]);
-            } catch (Throwable $exception) {
-                Log::warning('bot.config reconcile publish failed', [
-                    'bot_id' => $bot->id,
-                    'error_type' => $exception::class,
-                ]);
-
-                return redirect()
-                    ->route('bots.show', $bot)
-                    ->withErrors(['engine' => 'The bot was saved, but the engine could not be notified. The engine will retry the reconcile.']);
-            }
-
-            return redirect()
+        return match ($outcome) {
+            BotUpdateOutcome::Noop => redirect()->route('bots.show', $bot)->with('status', 'No changes.'),
+            BotUpdateOutcome::Reconcile => redirect()
                 ->route('bots.show', $bot)
-                ->with('status', 'Bot updated. Open orders will be cancelled and the ladder rebuilt.');
-        }
-
-        if ($strategyReset) {
-            try {
-                $commands->publish('bot.config', $request->user()->id, $bot->id, ['strategy_reset' => true]);
-            } catch (Throwable $exception) {
-                Bot::query()
-                    ->whereKey($bot->id)
-                    ->update(['strategy_reset_pending' => true]);
-
-                Log::warning('bot.config command publish failed', [
-                    'bot_id' => $bot->id,
-                    'error_type' => $exception::class,
-                ]);
-
-                return redirect()
-                    ->route('bots.show', $bot)
-                    ->withErrors(['engine' => 'The bot was saved, but the engine could not be notified. Retry the update to reset the runtime strategy state.']);
-            }
-        }
-
-        return redirect()->route('bots.show', $bot)->with('status', 'Bot updated.');
+                ->with('status', 'Bot updated. Open orders will be cancelled and the ladder rebuilt.'),
+            BotUpdateOutcome::ReconcilePublishFailed => redirect()
+                ->route('bots.show', $bot)
+                ->withErrors(['engine' => 'The bot was saved, but the engine could not be notified. The engine will retry the reconcile.']),
+            BotUpdateOutcome::StrategyResetPublishFailed => redirect()
+                ->route('bots.show', $bot)
+                ->withErrors(['engine' => 'The bot was saved, but the engine could not be notified. Retry the update to reset the runtime strategy state.']),
+            BotUpdateOutcome::Updated, BotUpdateOutcome::StrategyReset => redirect()
+                ->route('bots.show', $bot)
+                ->with('status', 'Bot updated.'),
+        };
     }
 
     public function start(Request $request, Bot $bot, StartBot $startBot): RedirectResponse
