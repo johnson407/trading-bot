@@ -12,7 +12,6 @@ use App\Actions\StopBot;
 use App\Actions\UpdateBot;
 use App\Domain\Activity\ActivityRecorder;
 use App\Domain\Backtest\BacktestComparison;
-use App\Domain\Backtest\Enums\BacktestStatus;
 use App\Domain\Bot\BotEditDiff;
 use App\Domain\Bot\Enums\BotStatus;
 use App\Domain\Exchange\ValueObjects\MarketData;
@@ -38,7 +37,7 @@ use App\Models\Bot;
 use App\Models\Order;
 use App\Models\RiskEvent;
 use App\Models\User;
-use App\Services\Backtest\BacktestBotPrefill;
+use App\Services\Backtest\BacktestBotSource;
 use App\Services\Engine\EngineHeartbeat;
 use App\Services\Engine\GridPlanClient;
 use App\Services\Exchange\ExchangeAccountSnapshotService;
@@ -91,36 +90,20 @@ class BotController extends Controller
         Request $request,
         StrategyRegistry $strategies,
         PresetResolver $presets,
-        BacktestBotPrefill $prefill,
+        BacktestBotSource $source,
         ExchangeAccountSnapshotService $snapshots,
     ): Response {
+        $user = $request->user();
+        abort_if($user === null, 403);
+
         $sourceRun = null;
         $initial = null;
 
         if ($request->filled('source_backtest_run_id')) {
-            $run = BacktestRun::query()
-                ->where('user_id', $request->user()?->id)
-                ->findOrFail((int) $request->query('source_backtest_run_id'));
+            $run = $source->find($user, (int) $request->query('source_backtest_run_id'));
+            $result = $source->evaluate($run, $user);
 
-            abort_unless($run->status === BacktestStatus::Completed, 404);
-            abort_unless($prefill->supports($run->config_snapshot), 404);
-
-            $snapshotBot = $run->config_snapshot['bot'] ?? null;
-            abort_unless(is_array($snapshotBot), 404);
-
-            $exchange = $snapshotBot['exchange'] ?? null;
-            abort_unless(
-                is_string($exchange)
-                    && in_array($exchange, (array) config('trading.exchanges', []), true),
-                404,
-            );
-
-            $symbol = $snapshotBot['symbol'] ?? null;
-            abort_unless(
-                is_string($symbol)
-                    && preg_match('/^[A-Z0-9]{2,12}\/[A-Z0-9]{2,12}$/', $symbol) === 1,
-                404,
-            );
+            abort_unless($result->usable && $result->exchangeAllowed, 404);
 
             $sourceRun = [
                 'id' => $run->id,
@@ -133,10 +116,10 @@ class BotController extends Controller
                 'end_at' => $run->end_at?->toIso8601String(),
             ];
 
-            $initial = $prefill->fromRun($run);
+            $initial = $result->values;
         }
 
-        $credentials = $request->user()->exchangeCredentials()
+        $credentials = $user->exchangeCredentials()
             ->orderBy('id')
             ->get(['id', 'exchange', 'testnet'])
             ->map(fn ($credential) => [
@@ -147,7 +130,7 @@ class BotController extends Controller
             ->values();
 
         $defaultExchange = (string) config('trading.default_exchange', 'binance');
-        $defaultCredential = $request->user()->exchangeCredentials()
+        $defaultCredential = $user->exchangeCredentials()
             ->where('exchange', $defaultExchange)
             ->first();
 
@@ -243,22 +226,13 @@ class BotController extends Controller
     public function store(
         StoreBotRequest $request,
         CreateBot $createBot,
-        BacktestBotPrefill $prefill,
     ): RedirectResponse {
         $data = $request->validated();
 
         if (($data['source_backtest_run_id'] ?? null) !== null) {
-            $run = BacktestRun::query()
+            BacktestRun::query()
                 ->where('user_id', $request->user()->id)
                 ->findOrFail((int) $data['source_backtest_run_id']);
-
-            $derived = $prefill->fromRun($run);
-            unset($derived['name']);
-
-            $data = array_merge($data, $derived, [
-                'preset_key' => null,
-                'live_confirmation' => null,
-            ]);
         }
 
         try {
