@@ -273,6 +273,7 @@ it('does not reconcile a running paper bot for name or fee changes', function ()
             'confirm_running_edit' => '1',
         ]))
         ->assertRedirect(route('bots.show', $bot))
+        ->assertSessionHas('status', 'Bot updated.')
         ->assertSessionHasNoErrors();
 
     $bot->refresh();
@@ -426,7 +427,8 @@ it('publishes a config command without writing engine-owned strategy or grid sta
 
     $this->actingAs($user)
         ->patch(route('bots.update', $bot), updatePayload())
-        ->assertRedirect(route('bots.show', $bot));
+        ->assertRedirect(route('bots.show', $bot))
+        ->assertSessionHas('status', 'Bot updated.');
 
     expect($config->fresh()->state['data']['fill_count'])->toBe(3)
         ->and($grid->fresh()->status->value)->toBe('active')
@@ -872,4 +874,81 @@ it('still publishes a pending reconcile when only the interval changes', functio
 
     expect($publisher->ofType('bot.config'))->toHaveCount(1)
         ->and($publisher->ofType('bot.config')[0]['payload'])->toBe(['strategy_reset' => true, 'reconcile' => true]);
+});
+
+it('stores an explicit null fee as zero and keeps the stored tick interval when omitted', function () {
+    $user = User::factory()->create();
+    $bot = updatableBot($user);
+    $bot->forceFill(['tick_interval_seconds' => 45])->save();
+
+    $this->actingAs($user)
+        ->patch(route('bots.update', $bot), [
+            'name' => 'Old name',
+            'capital_allocation' => '1000',
+            'fee_rate' => null,
+            'center_price' => '50000',
+            'level_count' => 6,
+            'spacing_type' => 'arithmetic',
+            'spacing_value' => '100',
+            'order_quantity' => '0.001',
+        ])
+        ->assertRedirect(route('bots.show', $bot))
+        ->assertSessionHasNoErrors();
+
+    $bot->refresh();
+    $activity = ActivityLog::query()
+        ->where('bot_id', $bot->id)
+        ->where('type', 'bot.updated')
+        ->latest('id')
+        ->firstOrFail();
+
+    expect($bot->fee_rate)->toBe('0.00000000')
+        ->and($bot->tick_interval_seconds)->toBe(45)
+        ->and(collect($activity->context['diff'])->pluck('key')->all())->toBe(['fee_rate']);
+});
+
+it('returns updated without publishing for a running paper bot with only a strategy reset pending and an unchanged edit', function () {
+    $user = User::factory()->create();
+    $bot = updatableBot($user);
+    $bot->forceFill([
+        'status' => 'running',
+        'mode' => 'paper',
+        'strategy_reset_pending' => true,
+    ])->save();
+    $publisher = app(CommandPublisher::class);
+
+    $this->actingAs($user)
+        ->patch(route('bots.update', $bot), [
+            'name' => 'Old name',
+            'capital_allocation' => '1000',
+            'fee_rate' => '0.002',
+            'center_price' => '50000',
+            'level_count' => 6,
+            'spacing_type' => 'arithmetic',
+            'spacing_value' => '100',
+            'order_quantity' => '0.001',
+            'confirm_running_edit' => '1',
+        ])
+        ->assertRedirect(route('bots.show', $bot))
+        ->assertSessionHas('status', 'Bot updated.')
+        ->assertSessionHasNoErrors();
+
+    expect($bot->fresh()->strategy_reset_pending)->toBeTrue()
+        ->and(ActivityLog::query()->where('bot_id', $bot->id)->where('type', 'bot.updated')->count())->toBe(0)
+        ->and($publisher->ofType('bot.config'))->toHaveCount(0);
+});
+
+it('rechecks authorization under the lock when a stale model is no longer editable', function () {
+    $user = User::factory()->create();
+    $bot = updatableBot($user);
+    $stale = $bot->fresh();
+
+    $bot->forceFill(['status' => 'running', 'mode' => 'live'])->save();
+    Route::bind('bot', fn ($value) => $stale);
+
+    $this->actingAs($user)
+        ->patch(route('bots.update', $bot), updatePayload())
+        ->assertForbidden();
+
+    expect($bot->fresh()->name)->toBe('Old name');
 });

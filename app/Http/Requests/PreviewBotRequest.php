@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests;
 
+use App\Domain\Bot\BotUpdateProposal;
 use App\Domain\Grid\PresetResolver;
 use App\Domain\Grid\ValueObjects\GridPlanRequest;
 use App\Domain\Risk\RiskLimitService;
@@ -135,15 +136,15 @@ class PreviewBotRequest extends FormRequest
 
         $strategyKey = (string) ($this->input('strategy_key') ?: $bot->strategy_key);
 
-        return [
-            'name' => $this->filled('name') ? trim((string) $this->input('name')) : $bot->name,
-            'capital_allocation' => (string) $this->input('capital_allocation'),
-            'fee_rate' => $this->filled('fee_rate') ? (string) $this->input('fee_rate') : (string) $bot->fee_rate,
-            'tick_interval_seconds' => $this->has('tick_interval_seconds')
+        return BotUpdateProposal::build(
+            name: $this->filled('name') ? (string) $this->input('name') : $bot->name,
+            capitalAllocation: (string) $this->input('capital_allocation'),
+            feeRate: $this->filled('fee_rate') ? (string) $this->input('fee_rate') : (string) $bot->fee_rate,
+            tickIntervalSeconds: $this->has('tick_interval_seconds')
                 ? (int) $this->input('tick_interval_seconds')
                 : (int) $bot->tick_interval_seconds,
-            'configuration' => $this->buildStrategyConfiguration($strategyKey),
-        ];
+            configuration: $this->buildStrategyConfiguration($strategyKey),
+        );
     }
 
     /** @return array<string, mixed> */
