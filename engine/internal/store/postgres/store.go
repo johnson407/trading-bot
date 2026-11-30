@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -681,6 +682,135 @@ func (s *Store) RunningBots(ctx context.Context) ([]runtime.RunningBot, error) {
 	}
 
 	return bots, rows.Err()
+}
+
+// ReconcileSnapshot returns the pre-reconcile scheduler input in one statement.
+func (s *Store) ReconcileSnapshot(ctx context.Context) (runtime.ReconcileSnapshot, error) {
+	var encoded []byte
+	err := s.pool.QueryRow(ctx,
+		`SELECT COALESCE(jsonb_agg(id ORDER BY id), '[]'::jsonb) FROM bots
+		 WHERE deleted_at IS NULL
+		   AND ((status = 'running' AND desired_status IN ('paused','stopped'))
+		    OR (status = 'paused' AND desired_status = 'stopped')
+		    OR (status = 'stopped' AND desired_status = 'running')
+		    OR (status = 'idle' AND desired_status = 'running')
+		    OR kill_switch_requested_at IS NOT NULL
+		    OR cancel_retry_requested = true
+		    OR strategy_reset_pending = true
+		    OR reconcile_pending = true)`,
+	).Scan(&encoded)
+	if err != nil {
+		return runtime.ReconcileSnapshot{}, fmt.Errorf("load reconcile snapshot: %w", err)
+	}
+
+	var ids []int64
+	if err := json.Unmarshal(encoded, &ids); err != nil {
+		return runtime.ReconcileSnapshot{}, fmt.Errorf("decode reconcile snapshot ids: %w", err)
+	}
+	candidates := make([]runtime.ReconcileCandidate, len(ids))
+	for index, id := range ids {
+		candidates[index] = runtime.ReconcileCandidate{ID: id}
+	}
+
+	return runtime.ReconcileSnapshot{Candidates: candidates}, nil
+}
+
+// DispatchSnapshot returns the post-reconcile scheduler input in one statement:
+// cancellation retries, stale inputs, due bots, live discovery, and feed
+// symbols.
+func (s *Store) DispatchSnapshot(ctx context.Context) (runtime.DispatchSnapshot, error) {
+	type stoppedBot struct {
+		ID     int64 `json:"id"`
+		UserID int64 `json:"user_id"`
+	}
+	type runningBot struct {
+		ID                 int64 `json:"id"`
+		LastSuccessfulUnix int64 `json:"last_successful_unix"`
+		Interval           int   `json:"interval"`
+	}
+
+	var stoppedJSON, runningJSON, dueJSON, liveJSON, symbolsJSON []byte
+	err := s.pool.QueryRow(ctx,
+		`WITH stopped AS (
+		   SELECT DISTINCT b.id, b.user_id FROM bots b JOIN orders o ON o.bot_id = b.id
+		   WHERE b.deleted_at IS NULL AND b.status = 'stopped'
+		     AND o.status IN ('pending','open','partially_filled')
+		 ), running AS (
+		   SELECT id, COALESCE(last_successful_tick_at, last_tick_at, created_at) AS last_successful,
+		          tick_interval_seconds
+		   FROM bots WHERE deleted_at IS NULL AND status = 'running'
+		 ), live AS (
+		   SELECT b.id FROM bots b
+		   WHERE b.deleted_at IS NULL AND b.mode = 'live' AND (
+		     b.status IN ('starting','running','paused')
+		     OR EXISTS (SELECT 1 FROM orders o WHERE o.bot_id = b.id AND o.status IN ('pending','open','partially_filled'))
+		   )
+		 ), symbols AS (
+		   SELECT DISTINCT symbol FROM bots
+		   WHERE deleted_at IS NULL AND exchange = 'binance' AND status IN ('starting','running')
+		     AND symbol IS NOT NULL AND symbol <> ''
+		 )
+		 SELECT
+		   (SELECT COALESCE(jsonb_agg(jsonb_build_object('id', id, 'user_id', user_id) ORDER BY id), '[]'::jsonb) FROM stopped),
+		   (SELECT COALESCE(jsonb_agg(jsonb_build_object('id', id, 'last_successful_unix', EXTRACT(EPOCH FROM (last_successful AT TIME ZONE 'UTC'))::bigint, 'interval', tick_interval_seconds) ORDER BY id), '[]'::jsonb) FROM running),
+		   (SELECT COALESCE(jsonb_agg(id ORDER BY id), '[]'::jsonb) FROM bots
+		     WHERE deleted_at IS NULL AND status = 'running'
+		       AND (last_tick_at IS NULL OR last_tick_at <= now() - make_interval(secs => GREATEST(tick_interval_seconds, 1)))),
+		   (SELECT COALESCE(jsonb_agg(id ORDER BY id), '[]'::jsonb) FROM live),
+		   (SELECT COALESCE(jsonb_agg(symbol ORDER BY symbol), '[]'::jsonb) FROM symbols)`,
+	).Scan(&stoppedJSON, &runningJSON, &dueJSON, &liveJSON, &symbolsJSON)
+	if err != nil {
+		return runtime.DispatchSnapshot{}, fmt.Errorf("load dispatch snapshot: %w", err)
+	}
+
+	decode := func(name string, encoded []byte, target any) error {
+		if err := json.Unmarshal(encoded, target); err != nil {
+			return fmt.Errorf("decode dispatch snapshot %s: %w", name, err)
+		}
+
+		return nil
+	}
+
+	var stopped []stoppedBot
+	if err := decode("stopped bots", stoppedJSON, &stopped); err != nil {
+		return runtime.DispatchSnapshot{}, err
+	}
+	var running []runningBot
+	if err := decode("running bots", runningJSON, &running); err != nil {
+		return runtime.DispatchSnapshot{}, err
+	}
+	var due []int64
+	if err := decode("due bots", dueJSON, &due); err != nil {
+		return runtime.DispatchSnapshot{}, err
+	}
+	var live []int64
+	if err := decode("live bots", liveJSON, &live); err != nil {
+		return runtime.DispatchSnapshot{}, err
+	}
+	var symbols []string
+	if err := decode("feed symbols", symbolsJSON, &symbols); err != nil {
+		return runtime.DispatchSnapshot{}, err
+	}
+
+	snapshot := runtime.DispatchSnapshot{
+		StoppedBots: make([]runtime.StoppedBotWithOrders, len(stopped)),
+		RunningBots: make([]runtime.RunningBot, len(running)),
+		DueBotIDs:   due,
+		LiveBotIDs:  live,
+		FeedSymbols: symbols,
+	}
+	for index, bot := range stopped {
+		snapshot.StoppedBots[index] = runtime.StoppedBotWithOrders{ID: bot.ID, UserID: bot.UserID}
+	}
+	for index, bot := range running {
+		snapshot.RunningBots[index] = runtime.RunningBot{
+			ID:             bot.ID,
+			LastSuccessful: time.Unix(bot.LastSuccessfulUnix, 0).UTC(),
+			Interval:       bot.Interval,
+		}
+	}
+
+	return snapshot, nil
 }
 
 // BotActive reports whether a bot exists and is not archived.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"strconv"
 	"testing"
 	"time"
 
@@ -64,6 +65,53 @@ func BenchmarkRunOneCandle(b *testing.B) {
 			b.Fatal(err)
 		}
 	}
+}
+
+// BenchmarkLongReplayGridReplacements replays a long triangular price path so
+// the grid fills and re-places opposite orders throughout the run. It exercises
+// the order book, snapshot, and fill paths with a growing order history.
+func BenchmarkLongReplayGridReplacements(b *testing.B) {
+	configuration := benchmarkConfiguration()
+	configuration.StrategyConfiguration["levels_per_side"] = json.Number("10")
+	const candleCount = 16000
+	configuration.EndAt = configuration.StartAt.Add(time.Duration(candleCount) * 15 * time.Minute)
+	candles := benchmarkLongCandles(configuration, candleCount)
+	engine := NewEngine(WithMaxFills(100000))
+
+	b.ReportAllocs()
+	b.ReportMetric(float64(candleCount), "candles/op")
+	b.ResetTimer()
+	for index := 0; index < b.N; index++ {
+		result, err := engine.Run(configuration, candles, nil)
+		if err != nil {
+			b.Fatal(err)
+		}
+		if len(result.Fills) == 0 {
+			b.Fatal("benchmark replay produced no fills")
+		}
+		b.ReportMetric(float64(len(result.Fills)), "fills/op")
+	}
+}
+
+func benchmarkLongCandles(configuration Configuration, count int) []Candle {
+	candles := make([]Candle, 0, count)
+	price := 100
+	direction := -1
+	for index := 0; index < count; index++ {
+		if price == 90 {
+			direction = 1
+		}
+		if price == 110 {
+			direction = -1
+		}
+		candles = append(candles, benchmarkCandle(
+			configuration.StartAt.Add(time.Duration(index)*15*time.Minute),
+			strconv.Itoa(price),
+		))
+		price += direction
+	}
+
+	return candles
 }
 
 func BenchmarkPersistCandles(b *testing.B) {

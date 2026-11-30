@@ -137,10 +137,12 @@ func (r Result) ToArray() map[string]any {
 	}
 }
 
-// CalculateMetrics mirrors MetricsCalculator::calculate.
+// CalculateMetrics mirrors MetricsCalculator::calculate. Drawdown is supplied by
+// the replay's incremental tracker so the full equity series is not scanned again.
 func CalculateMetrics(
 	portfolio *InMemoryPortfolio,
 	equity []EquityPoint,
+	drawdown drawdownSummary,
 	fills []Fill,
 	capital decimal.Decimal,
 	lastPrice decimal.Decimal,
@@ -161,8 +163,6 @@ func CalculateMetrics(
 		}
 	}
 
-	drawdown, drawdownPercent := drawdown(equity)
-
 	buyCount := 0
 	for _, fill := range fills {
 		if fill.Side == strategy.SideBuy {
@@ -178,8 +178,8 @@ func CalculateMetrics(
 		UnrealizedPnL:       portfolio.Unrealized(lastPrice),
 		Fees:                portfolio.Fees,
 		ReturnPercent:       returnPercent,
-		MaxDrawdown:         drawdown,
-		MaxDrawdownPercent:  drawdownPercent,
+		MaxDrawdown:         drawdown.amount,
+		MaxDrawdownPercent:  drawdown.percent,
 		FinalBaseInventory:  portfolio.Base,
 		FinalQuoteInventory: portfolio.Quote,
 		FinalPrice:          lastPrice,
@@ -191,35 +191,54 @@ func CalculateMetrics(
 	}
 }
 
-func drawdown(equity []EquityPoint) (decimal.Decimal, decimal.Decimal) {
-	if len(equity) == 0 {
-		return decimal.Zero(), decimal.Zero()
+// drawdownSummary is the worst peak-to-trough move over the processed equity.
+type drawdownSummary struct {
+	amount  decimal.Decimal
+	percent decimal.Decimal
+}
+
+// drawdownTracker mirrors drawdown() incrementally so a replay never rescans
+// the equity series after the loop.
+type drawdownTracker struct {
+	peak     decimal.Decimal
+	worst    decimal.Decimal
+	worstPct decimal.Decimal
+	started  bool
+}
+
+func newDrawdownTracker() drawdownTracker {
+	return drawdownTracker{
+		peak:     decimal.Zero(),
+		worst:    decimal.Zero(),
+		worstPct: decimal.Zero(),
 	}
+}
 
-	peak := equity[0].Equity
-	worst := decimal.Zero()
-	worstPercent := decimal.Zero()
-
-	for _, point := range equity {
-		if point.Equity.GreaterThan(peak) {
-			peak = point.Equity
-		}
-		current := peak.Sub(point.Equity)
-		if current.GreaterThan(worst) {
-			worst = current
-			if peak.IsPositive() {
-				if ratio, err := current.Div(peak); err == nil {
-					worstPercent = ratio.Mul(decimal.FromInt(100))
-				} else {
-					worstPercent = decimal.Zero()
-				}
+func (d *drawdownTracker) Observe(equity decimal.Decimal) {
+	if !d.started {
+		d.peak = equity
+		d.started = true
+	}
+	if equity.GreaterThan(d.peak) {
+		d.peak = equity
+	}
+	current := d.peak.Sub(equity)
+	if current.GreaterThan(d.worst) {
+		d.worst = current
+		if d.peak.IsPositive() {
+			if ratio, err := current.Div(d.peak); err == nil {
+				d.worstPct = ratio.Mul(decimal.FromInt(100))
 			} else {
-				worstPercent = decimal.Zero()
+				d.worstPct = decimal.Zero()
 			}
+		} else {
+			d.worstPct = decimal.Zero()
 		}
 	}
+}
 
-	return worst, worstPercent
+func (d *drawdownTracker) Summary() drawdownSummary {
+	return drawdownSummary{amount: d.worst, percent: d.worstPct}
 }
 
 // Downsample mirrors MetricsCalculator::downsample.

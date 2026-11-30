@@ -301,3 +301,100 @@ func BenchmarkTenOrderCancel(b *testing.B) {
 	b.ReportMetric(float64(clientConstructions)/float64(b.N), "client-constructions/op")
 	b.ReportMetric(float64(statements)/float64(b.N), "statements/op")
 }
+
+func benchSchedulerRuntime(b *testing.B, pool *pgxpool.Pool) *Runtime {
+	b.Helper()
+
+	logger := slog.New(slog.NewTextHandler(discardWriter{}, nil))
+	options := []Option{}
+	if testRuntimeStoreFactory != nil {
+		options = append(options, WithRuntimeStore(testRuntimeStoreFactory(pool)))
+	}
+	rt := New(pool, benchMarket{price: decimal.MustParse("100")}, logger, options...)
+	rt.autoResumePending = false
+
+	return rt
+}
+
+func benchStableRunningBots(b *testing.B, pool *pgxpool.Pool, count int) {
+	b.Helper()
+
+	userID := benchUser(b, pool)
+	b.Cleanup(func() {
+		if _, err := pool.Exec(context.Background(), `DELETE FROM bots WHERE user_id = $1`, userID); err != nil {
+			b.Logf("cleanup bots: %v", err)
+		}
+	})
+	for index := 0; index < count; index++ {
+		botID := benchPaperBot(b, pool, userID)
+		if _, err := pool.Exec(b.Context(),
+			`UPDATE bots SET name = $2, tick_interval_seconds = 3600,
+			        last_tick_at = now(), last_successful_tick_at = now()
+			 WHERE id = $1`, botID, fmt.Sprintf("Scheduler benchmark %d", index),
+		); err != nil {
+			b.Fatalf("stabilize bot: %v", err)
+		}
+	}
+}
+
+func benchmarkSchedulerPass(b *testing.B, bots int) {
+	pool, tracer := benchPool(b)
+	rt := benchSchedulerRuntime(b, pool)
+	if bots > 0 {
+		benchStableRunningBots(b, pool, bots)
+	}
+	ctx := b.Context()
+
+	// Warm the snapshot path and any first-pass state before counting.
+	rt.SchedulerPassForTest(ctx)
+
+	statements := 0
+	b.ReportAllocs()
+	for index := 0; index < b.N; index++ {
+		before := tracer.statements
+		rt.SchedulerPassForTest(ctx)
+		statements += tracer.statements - before
+	}
+	perPass := float64(statements) / float64(b.N)
+	b.ReportMetric(perPass, "statements/op")
+	b.ReportMetric(perPass*60, "statements/min")
+}
+
+func BenchmarkSchedulerPassIdle(b *testing.B) {
+	benchmarkSchedulerPass(b, 0)
+}
+
+func BenchmarkSchedulerPassTenRunning(b *testing.B) {
+	benchmarkSchedulerPass(b, 10)
+}
+
+// runtimeStoreWithoutSnapshots hides the SchedulerSnapshotStore capability so
+// the benchmark measures the pre-change per-concern scheduler reads.
+type runtimeStoreWithoutSnapshots struct {
+	RuntimeStore
+}
+
+func BenchmarkSchedulerPassFallbackIdle(b *testing.B) {
+	pool, tracer := benchPool(b)
+	if testRuntimeStoreFactory == nil {
+		b.Skip("runtime store factory not installed")
+	}
+
+	logger := slog.New(slog.NewTextHandler(discardWriter{}, nil))
+	rt := New(pool, benchMarket{price: decimal.MustParse("100")}, logger,
+		WithRuntimeStore(runtimeStoreWithoutSnapshots{testRuntimeStoreFactory(pool)}))
+	rt.autoResumePending = false
+	ctx := b.Context()
+	rt.SchedulerPassForTest(ctx)
+
+	statements := 0
+	b.ReportAllocs()
+	for index := 0; index < b.N; index++ {
+		before := tracer.statements
+		rt.SchedulerPassForTest(ctx)
+		statements += tracer.statements - before
+	}
+	perPass := float64(statements) / float64(b.N)
+	b.ReportMetric(perPass, "statements/op")
+	b.ReportMetric(perPass*60, "statements/min")
+}

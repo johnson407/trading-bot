@@ -239,7 +239,21 @@ Laravel exposes the same freshness check at `GET /health/engine`, returning
 
 ## Runtime scheduling and shutdown
 
-The tick scheduler reconciles once per second. A running bot is stale only
+The tick scheduler reconciles once per second. With a `SchedulerSnapshotStore`
+(the PostgreSQL store in production) a pass makes two bounded scheduler-input
+reads: reconcile candidates before applying them, then one dispatch snapshot
+with stopped bots that still need cancellation, running bots for the stale check,
+due bots, live bots to sync, and feed symbols. That keeps the pass at two reads
+regardless of bot count; per-bot live reconciliation, cancellation, and tick work
+issue their own statements. A bot moved or stopped by reconciliation is visible
+to live sync and dispatch in the same pass, and a bot paused by the stale check
+is removed from that pass's dispatch lists. Stores without the snapshot
+capability keep the per-concern reads. `RunScheduler` performs the startup live
+discovery itself; `Reconcile` is the explicit single-pass entry point used by
+tests and recovery callers. The market-data feed reuses the dispatch snapshot's
+symbols instead of issuing its own periodic query.
+
+A running bot is stale only
 when both its own last successful tick and the time this engine process first
 observed it running are older than `max(180s, tick_interval_seconds + 30s)`.
 This per-bot restart grace means engine downtime longer than the threshold does
@@ -423,6 +437,19 @@ portfolio accounting; `paper_fills.json` remains the matching fixture. The
 runtime's due-check is the SQL scheduler in `internal/runtime`, and grid levels
 are persisted directly by the runtime. `internal/decimal` matches PHP bcmath at scale 16 (truncating multiply/add,
 17-digit divide rounded half-up to 16) and rejects floats.
+
+## Backtest replay memory
+
+Backtest runs replay at most the configured 200,000-candle window and build one
+`EquityPoint` per processed candle; the saved curve is downsampled to 1,000 points.
+Maximum drawdown is tracked incrementally during replay, so the engine does not
+rescan the equity slice afterwards. On a cache miss the fetched window is
+persisted in 5,000-row batches and released before the replay reloads, which keeps
+the cold-cache peak near the warm-cache peak. Measured peaks are about 358 MB warm
+and 355 MB cold against the engine container's 512 MB limit. The gated
+`TestNearCapProfile` harness (`BACKTEST_PROFILE=1`, modes `engine`, `warm`, `cold`,
+`helper`, `concurrent`) records the numbers; `helper` drives the fetch-persist-reload
+path, and `concurrent` samples the scheduler due read while a replay is active.
 
 ## Shared execution semantics
 

@@ -183,6 +183,17 @@ func (r *Runtime) syncAllLiveOrders(ctx context.Context, force bool) {
 		return
 	}
 
+	r.syncLiveOrdersByID(ctx, force, ids)
+}
+
+// syncLiveOrdersByID reconciles a preloaded set of live bots. The scheduler
+// passes the dispatch snapshot's ids so live sync and due dispatch observe the
+// same pass without an extra query.
+func (r *Runtime) syncLiveOrdersByID(ctx context.Context, force bool, ids []int64) {
+	if r.liveStore == nil {
+		return
+	}
+
 	for _, id := range ids {
 		bot, err := r.loadBot(ctx, id)
 		if err != nil {

@@ -39,6 +39,8 @@ func (g *BacktestRiskGuard) CheckOrder(
 		}
 	}
 
+	openBuyNotional := book.OpenBuyNotional()
+
 	verdict := execution.Admit(
 		execution.Candidate{
 			Side:     execution.Side(side),
@@ -48,8 +50,8 @@ func (g *BacktestRiskGuard) CheckOrder(
 		execution.AdmissionState{
 			FreeQuote:       portfolio.Quote,
 			BaseInventory:   portfolio.Base,
-			OpenBuyNotional: book.OpenBuyNotional(),
-			OpenBuyFee:      book.OpenBuyNotional().Mul(g.feeRate),
+			OpenBuyNotional: openBuyNotional,
+			OpenBuyFee:      openBuyNotional.Mul(g.feeRate),
 			OpenOrderCount:  book.OpenCount(),
 		},
 		execution.AdmissionLimits{

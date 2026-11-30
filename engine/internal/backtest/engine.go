@@ -106,6 +106,11 @@ func (e *Engine) RunContext(ctx context.Context, configuration Configuration, ca
 	var activeLevels []strategy.GridLevelPlan
 	activeSet := false
 	equity := make([]EquityPoint, 0, len(candles))
+	drawdown := newDrawdownTracker()
+	appendEquity := func(at time.Time, value decimal.Decimal) {
+		equity = append(equity, EquityPoint{At: at, Equity: value})
+		drawdown.Observe(value)
+	}
 	fills := make([]Fill, 0)
 	processed := 0
 	lastPrice := decimal.Zero()
@@ -161,7 +166,7 @@ func (e *Engine) RunContext(ctx context.Context, configuration Configuration, ca
 			if err != nil {
 				return Result{}, err
 			}
-			equity = append(equity, EquityPoint{At: at, Equity: portfolio.Equity(closePrice)})
+			appendEquity(at, portfolio.Equity(closePrice))
 			processed++
 			endReason = "risk_pause"
 			if risk.Signal != nil {
@@ -229,7 +234,7 @@ func (e *Engine) RunContext(ctx context.Context, configuration Configuration, ca
 		}
 
 		for _, match := range book.Matches(closePrice, index, configuration.FeeRate) {
-			order := book.byID[match.ClientOrderID]
+			order := book.openByID[match.ClientOrderID]
 			if order == nil || !order.IsOpen() {
 				continue
 			}
@@ -304,7 +309,7 @@ func (e *Engine) RunContext(ctx context.Context, configuration Configuration, ca
 			if err != nil {
 				return Result{}, err
 			}
-			equity = append(equity, EquityPoint{At: at, Equity: portfolio.Equity(closePrice)})
+			appendEquity(at, portfolio.Equity(closePrice))
 			processed++
 			endReason = "risk_pause"
 			break
@@ -316,13 +321,13 @@ func (e *Engine) RunContext(ctx context.Context, configuration Configuration, ca
 			if err != nil {
 				return Result{}, err
 			}
-			equity = append(equity, EquityPoint{At: at, Equity: portfolio.Equity(closePrice)})
+			appendEquity(at, portfolio.Equity(closePrice))
 			processed++
 			endReason = "strategy_stop"
 			break
 		}
 
-		equity = append(equity, EquityPoint{At: at, Equity: portfolio.Equity(closePrice)})
+		appendEquity(at, portfolio.Equity(closePrice))
 		processed++
 
 		if onProgress != nil && processed%e.progressInterval == 0 {
@@ -338,6 +343,7 @@ func (e *Engine) RunContext(ctx context.Context, configuration Configuration, ca
 	metrics := CalculateMetrics(
 		portfolio,
 		equity,
+		drawdown.Summary(),
 		fills,
 		configuration.CapitalAllocation,
 		lastPrice,
@@ -367,7 +373,7 @@ func (e *Engine) syncGrid(
 	change := execution.Reconcile(
 		execution.GridState{
 			Levels:     executionLevels(active),
-			OpenOrders: executionOpenOrders(book.OpenOrders()),
+			OpenOrders: book.executionOpenOrders(),
 		},
 		executionLevels(levels),
 	)
@@ -398,9 +404,9 @@ func executionLevels(levels []strategy.GridLevelPlan) []execution.Level {
 	return result
 }
 
-func executionOpenOrders(orders []*SimulatedOrder) []execution.Order {
-	result := make([]execution.Order, 0, len(orders))
-	for _, order := range orders {
+func (b *SimulatedOrderBook) executionOpenOrders() []execution.Order {
+	result := make([]execution.Order, 0, len(b.open))
+	for _, order := range b.open {
 		result = append(result, execution.Order{
 			ClientOrderID:  order.ClientOrderID,
 			Side:           execution.Side(order.Side),
@@ -501,8 +507,8 @@ func (e *Engine) inputFor(
 	state strategy.State,
 	market strategy.MarketSnapshot,
 ) strategy.Input {
-	openOrders := make([]strategy.OpenOrderSnapshot, 0, len(book.orders))
-	for _, order := range book.OpenOrders() {
+	openOrders := make([]strategy.OpenOrderSnapshot, 0, len(book.open))
+	for _, order := range book.open {
 		openOrders = append(openOrders, strategy.OpenOrderSnapshot{
 			ClientOrderID:     order.ClientOrderID,
 			Side:              order.Side,

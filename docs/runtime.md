@@ -34,10 +34,12 @@ a bot-row lock; exchange HTTP calls stay outside that transaction. Strategy
 state is only written when it changed, and paper fills are committed as a
 batch. Grid replacement, settings, bot timestamps, and risk-limit baselines
 remain individual store writes. `RuntimeStore` owns scheduler/reconcile reads,
-`CommandStore` owns command, pause, risk-event, and activity writes, and
-`LiveStore` owns live placement and reconciliation writes. The concrete
-implementations live in `engine/internal/store/postgres`; `main.go` injects
-them. The consumer also normalizes payload-only `bot_id`/`user_id` fields into
+and its optional `SchedulerSnapshotStore` capability folds the per-second
+reconcile and dispatch inputs into two bounded reads. The market feed reuses the
+dispatch snapshot's symbols. `CommandStore` owns command, pause, risk-event, and
+activity writes, and `LiveStore` owns live placement and reconciliation writes.
+The concrete implementations live in `engine/internal/store/postgres`; `main.go`
+injects them. The consumer also normalizes payload-only `bot_id`/`user_id` fields into
 the envelope before validation, so validation and execution always use the same
 bot.
 
