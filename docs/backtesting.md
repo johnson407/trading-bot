@@ -59,8 +59,17 @@ still forming at the end of the range is trimmed.
 The engine fetches missing candles from the public Binance kline endpoint,
 stores them in `market_candles`, and retries the read. Only public data is used;
 no credentials or private endpoints are involved. Cached rows are safe to reuse
-across bots and runs. There is no retention
+across bots and runs. Fetched rows are written in batches of 5,000 so a cold-cache
+backfill does not hold the whole window in one insert batch, and the fetched slice
+is released before the replay reloads. There is no retention
 policy yet; delete old `market_candles` rows if cache size becomes a concern.
+
+A replay retains the full candle window plus a downsampled equity curve (at most
+1,000 points); maximum drawdown is tracked while replaying rather than by a second
+scan. With the 200,000-candle maximum, measured peak memory is about 355 MB on a
+cold cache and 358 MB on a warm cache, within the engine container's 512 MB limit.
+The measurement harness is `TestNearCapProfile` in the engine's backtest package,
+gated by `BACKTEST_PROFILE=1`.
 
 ## What the replay does
 

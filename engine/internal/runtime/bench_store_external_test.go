@@ -11,4 +11,7 @@ func init() {
 	runtime.SetTickStoreFactoryForTest(func(pool *pgxpool.Pool) runtime.TickStore {
 		return postgres.New(pool)
 	})
+	runtime.SetRuntimeStoreFactoryForTest(func(pool *pgxpool.Pool) runtime.RuntimeStore {
+		return postgres.New(pool)
+	})
 }

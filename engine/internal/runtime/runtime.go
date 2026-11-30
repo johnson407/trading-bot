@@ -128,6 +128,9 @@ type Runtime struct {
 	autoResumeCaptured bool
 	autoResumeBots     map[int64]struct{}
 	cancelOrders       OrderCanceler
+	feedSymbols        []string
+	feedSymbolsReady   bool
+	feedSymbolsMu      sync.Mutex
 }
 
 // New builds a runtime. A nil logger discards logs.
@@ -614,21 +617,86 @@ func (r *Runtime) RunScheduler(ctx context.Context) {
 			r.ticks.Wait()
 			return
 		case <-ticker.C:
-			if err := r.reconcile(ctx); err != nil {
-				r.logger.Error("runtime reconciliation failed", "error_type", fmt.Sprintf("%T", err))
-			}
-			r.syncAllLiveOrders(ctx, false)
-			if err := r.runDue(ctx); err != nil {
-				r.logger.Error("tick scheduler failed", "error_type", fmt.Sprintf("%T", err))
-			}
+			r.schedulerPass(ctx)
 		}
 	}
 }
 
-// reconcile applies desired_status that a lost command or restart left behind,
-// cancels orders for stopped bots, and fails bots that stopped ticking.
+// schedulerPass reconciles, syncs live orders, and dispatches due bots. With a
+// SchedulerSnapshotStore the pass reads reconcile candidates before applying
+// them and every dispatch input afterwards, so a bot changed by reconciliation
+// is visible to sync and dispatch in the same pass. Without it the pass keeps
+// the per-concern reads.
+func (r *Runtime) schedulerPass(ctx context.Context) {
+	snapshots, ok := r.runtimeStore.(SchedulerSnapshotStore)
+	if !ok {
+		if err := r.reconcile(ctx); err != nil {
+			r.logger.Error("runtime reconciliation failed", "error_type", fmt.Sprintf("%T", err))
+		}
+		r.syncAllLiveOrders(ctx, false)
+		if err := r.runDue(ctx); err != nil {
+			r.logger.Error("tick scheduler failed", "error_type", fmt.Sprintf("%T", err))
+		}
+
+		return
+	}
+
+	pre, err := snapshots.ReconcileSnapshot(ctx)
+	if err != nil {
+		r.logger.Error("runtime reconciliation failed", "error_type", fmt.Sprintf("%T", err))
+	} else {
+		r.reconcileCandidates(ctx, pre.Candidates)
+	}
+
+	dispatch, err := snapshots.DispatchSnapshot(ctx)
+	if err != nil {
+		r.logger.Error("load dispatch snapshot failed", "error_type", fmt.Sprintf("%T", err))
+		r.syncAllLiveOrders(ctx, false)
+		if dueErr := r.runDue(ctx); dueErr != nil {
+			r.logger.Error("tick scheduler failed", "error_type", fmt.Sprintf("%T", dueErr))
+		}
+
+		return
+	}
+
+	resolvedStopped := r.retryStoppedBots(ctx, dispatch.StoppedBots)
+	paused := r.pauseStaleBots(ctx, dispatch.RunningBots)
+	r.cacheFeedSymbols(dispatch.FeedSymbols)
+
+	// The dispatch inputs were read before this pass's stop retries and stale
+	// pauses. Drop the bots those writes resolved so the pass matches the old
+	// read-after-write order instead of dispatching a bot it just paused.
+	excluded := make(map[int64]struct{}, len(resolvedStopped)+len(paused))
+	for _, id := range resolvedStopped {
+		excluded[id] = struct{}{}
+	}
+	for _, id := range paused {
+		excluded[id] = struct{}{}
+	}
+	r.syncLiveOrdersByID(ctx, false, withoutIDs(dispatch.LiveBotIDs, excluded))
+	if err := r.runDueIDs(ctx, withoutIDs(dispatch.DueBotIDs, excluded)); err != nil {
+		r.logger.Error("tick scheduler failed", "error_type", fmt.Sprintf("%T", err))
+	}
+}
+
+// withoutIDs returns ids with every excluded id removed, preserving order.
+func withoutIDs(ids []int64, excluded map[int64]struct{}) []int64 {
+	if len(excluded) == 0 || len(ids) == 0 {
+		return ids
+	}
+	filtered := ids[:0]
+	for _, id := range ids {
+		if _, skip := excluded[id]; !skip {
+			filtered = append(filtered, id)
+		}
+	}
+
+	return filtered
+}
+
 // Reconcile applies desired-status drift, cancellation retries, and stale-tick
-// pauses once. The scheduler calls it every second; tests use it directly.
+// pauses once. The scheduler runs those steps through schedulerPass; tests and
+// explicit recovery callers use Reconcile directly.
 func (r *Runtime) Reconcile(ctx context.Context) error {
 	r.syncAllLiveOrders(ctx, true)
 
@@ -636,49 +704,81 @@ func (r *Runtime) Reconcile(ctx context.Context) error {
 }
 
 func (r *Runtime) reconcile(ctx context.Context) error {
-	var ids []int64
-	var err error
-	if r.runtimeStore != nil {
-		candidates, err := r.runtimeStore.ReconcileCandidates(ctx)
+	if snapshots, ok := r.runtimeStore.(SchedulerSnapshotStore); ok {
+		pre, err := snapshots.ReconcileSnapshot(ctx)
 		if err != nil {
 			return fmt.Errorf("load desired-status drift: %w", err)
 		}
-		for _, candidate := range candidates {
-			ids = append(ids, candidate.ID)
-		}
-	} else {
-		rows, err := r.db.Query(ctx,
-			`SELECT id FROM bots
-			 WHERE deleted_at IS NULL
-			   AND ((status = 'running' AND desired_status IN ('paused','stopped'))
-			    OR (status = 'paused' AND desired_status = 'stopped')
-			    OR (status = 'stopped' AND desired_status = 'running')
-			    OR (status = 'idle' AND desired_status = 'running')
-			    OR kill_switch_requested_at IS NOT NULL
-			    OR cancel_retry_requested = true
-			    OR strategy_reset_pending = true
-			    OR reconcile_pending = true)`,
-		)
-		if err != nil {
-			return fmt.Errorf("load desired-status drift: %w", err)
-		}
-		defer rows.Close()
+		r.reconcileCandidates(ctx, pre.Candidates)
 
-		for rows.Next() {
-			var id int64
-			if err := rows.Scan(&id); err != nil {
-				return err
-			}
-			ids = append(ids, id)
+		dispatch, err := snapshots.DispatchSnapshot(ctx)
+		if err != nil {
+			return fmt.Errorf("load scheduler dispatch snapshot: %w", err)
 		}
-		if err := rows.Err(); err != nil {
-			return err
-		}
+		r.retryStoppedBots(ctx, dispatch.StoppedBots)
+		r.pauseStaleBots(ctx, dispatch.RunningBots)
+
+		return nil
 	}
 
+	candidates, err := r.loadReconcileCandidates(ctx)
+	if err != nil {
+		return fmt.Errorf("load desired-status drift: %w", err)
+	}
+	r.reconcileCandidates(ctx, candidates)
+
+	stoppedBots, err := r.loadStoppedBots(ctx)
+	if err != nil {
+		return fmt.Errorf("load stopped bots with open orders: %w", err)
+	}
+	r.retryStoppedBots(ctx, stoppedBots)
+
+	running, err := r.loadRunningBots(ctx)
+	if err != nil {
+		return fmt.Errorf("load running bots for stale check: %w", err)
+	}
+	r.pauseStaleBots(ctx, running)
+
+	return nil
+}
+
+func (r *Runtime) loadReconcileCandidates(ctx context.Context) ([]ReconcileCandidate, error) {
+	if r.runtimeStore != nil {
+		return r.runtimeStore.ReconcileCandidates(ctx)
+	}
+	rows, err := r.db.Query(ctx,
+		`SELECT id FROM bots
+		 WHERE deleted_at IS NULL
+		   AND ((status = 'running' AND desired_status IN ('paused','stopped'))
+		    OR (status = 'paused' AND desired_status = 'stopped')
+		    OR (status = 'stopped' AND desired_status = 'running')
+		    OR (status = 'idle' AND desired_status = 'running')
+		    OR kill_switch_requested_at IS NOT NULL
+		    OR cancel_retry_requested = true
+		    OR strategy_reset_pending = true
+		    OR reconcile_pending = true)`,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var candidates []ReconcileCandidate
+	for rows.Next() {
+		var candidate ReconcileCandidate
+		if err := rows.Scan(&candidate.ID); err != nil {
+			return nil, err
+		}
+		candidates = append(candidates, candidate)
+	}
+
+	return candidates, rows.Err()
+}
+
+func (r *Runtime) reconcileCandidates(ctx context.Context, candidates []ReconcileCandidate) {
 	cleanupFailed := false
-	for _, id := range ids {
-		botID := id
+	for _, candidate := range candidates {
+		botID := candidate.ID
 		if err := r.withBotLock(ctx, botID, func(ctx context.Context) error {
 			return r.applyDesired(ctx, botID)
 		}); err != nil {
@@ -701,37 +801,38 @@ func (r *Runtime) reconcile(ctx context.Context) error {
 			r.autoResumePending = true
 		}
 	}
+}
 
-	// Retry cancellation for stopped bots whose previous stop attempt failed
-	// after the status update committed.
-	var stoppedBots []StoppedBotWithOrders
+func (r *Runtime) loadStoppedBots(ctx context.Context) ([]StoppedBotWithOrders, error) {
 	if r.runtimeStore != nil {
-		stoppedBots, err = r.runtimeStore.StoppedBotsWithOpenOrders(ctx)
-		if err != nil {
-			return fmt.Errorf("load stopped bots with open orders: %w", err)
-		}
-	} else {
-		stopped, err := r.db.Query(ctx,
-			`SELECT DISTINCT b.id, b.user_id FROM bots b JOIN orders o ON o.bot_id = b.id
-			 WHERE b.deleted_at IS NULL AND b.status = 'stopped' AND o.status IN ('pending','open','partially_filled')`,
-		)
-		if err != nil {
-			return fmt.Errorf("load stopped bots with open orders: %w", err)
-		}
-		defer stopped.Close()
+		return r.runtimeStore.StoppedBotsWithOpenOrders(ctx)
+	}
+	rows, err := r.db.Query(ctx,
+		`SELECT DISTINCT b.id, b.user_id FROM bots b JOIN orders o ON o.bot_id = b.id
+		 WHERE b.deleted_at IS NULL AND b.status = 'stopped' AND o.status IN ('pending','open','partially_filled')`,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
 
-		for stopped.Next() {
-			var bot StoppedBotWithOrders
-			if err := stopped.Scan(&bot.ID, &bot.UserID); err != nil {
-				return err
-			}
-			stoppedBots = append(stoppedBots, bot)
+	var stoppedBots []StoppedBotWithOrders
+	for rows.Next() {
+		var bot StoppedBotWithOrders
+		if err := rows.Scan(&bot.ID, &bot.UserID); err != nil {
+			return nil, err
 		}
-		if err := stopped.Err(); err != nil {
-			return err
-		}
+		stoppedBots = append(stoppedBots, bot)
 	}
 
+	return stoppedBots, rows.Err()
+}
+
+// retryStoppedBots retries cancellation for stopped bots whose previous stop
+// attempt failed after the status update committed, and returns the bots whose
+// cancellation succeeded.
+func (r *Runtime) retryStoppedBots(ctx context.Context, stoppedBots []StoppedBotWithOrders) []int64 {
+	resolved := make([]int64, 0, len(stoppedBots))
 	for _, entry := range stoppedBots {
 		botID, userID := entry.ID, entry.UserID
 		if err := r.withBotLock(ctx, botID, func(ctx context.Context) error {
@@ -739,46 +840,53 @@ func (r *Runtime) reconcile(ctx context.Context) error {
 			return err
 		}); err != nil {
 			r.logger.Error("stopped-bot cancellation reconciliation failed", "bot_id", botID, "error_type", fmt.Sprintf("%T", err))
+			continue
 		}
+		resolved = append(resolved, botID)
 	}
 
+	return resolved
+}
+
+func (r *Runtime) loadRunningBots(ctx context.Context) ([]RunningBot, error) {
+	if r.runtimeStore != nil {
+		return r.runtimeStore.RunningBots(ctx)
+	}
+	rows, err := r.db.Query(ctx,
+		`SELECT id,
+		        COALESCE(last_successful_tick_at, last_tick_at, created_at),
+		        tick_interval_seconds
+		 FROM bots
+		 WHERE deleted_at IS NULL
+		   AND status = 'running'
+		 ORDER BY id`,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var running []RunningBot
+	for rows.Next() {
+		var bot RunningBot
+		if err := rows.Scan(&bot.ID, &bot.LastSuccessful, &bot.Interval); err != nil {
+			return nil, err
+		}
+		running = append(running, bot)
+	}
+
+	return running, rows.Err()
+}
+
+// pauseStaleBots pauses running bots that missed both their own threshold and
+// this process's restart grace.
+// pauseStaleBots pauses running bots that missed the stale threshold and
+// returns the ids it paused.
+func (r *Runtime) pauseStaleBots(ctx context.Context, running []RunningBot) []int64 {
 	// A bot is stale only when both its own last successful tick and this
 	// process's first scheduling attempt for the bot are older than the
 	// effective threshold. The latter grants a restart grace so downtime does
 	// not pause every running bot before its first post-restart tick.
-	var running []RunningBot
-	if r.runtimeStore != nil {
-		running, err = r.runtimeStore.RunningBots(ctx)
-		if err != nil {
-			return fmt.Errorf("load running bots for stale check: %w", err)
-		}
-	} else {
-		stale, err := r.db.Query(ctx,
-			`SELECT id,
-			        COALESCE(last_successful_tick_at, last_tick_at, created_at),
-			        tick_interval_seconds
-			 FROM bots
-			 WHERE deleted_at IS NULL
-			   AND status = 'running'
-			 ORDER BY id`,
-		)
-		if err != nil {
-			return fmt.Errorf("load running bots for stale check: %w", err)
-		}
-		defer stale.Close()
-
-		for stale.Next() {
-			var bot RunningBot
-			if err := stale.Scan(&bot.ID, &bot.LastSuccessful, &bot.Interval); err != nil {
-				return err
-			}
-			running = append(running, bot)
-		}
-		if err := stale.Err(); err != nil {
-			return err
-		}
-	}
-
 	now := r.now()
 	runningIDs := make(map[int64]struct{}, len(running))
 	var staleIDs []int64
@@ -797,8 +905,10 @@ func (r *Runtime) reconcile(ctx context.Context) error {
 	r.pruneFirstScheduled(runningIDs)
 	r.pruneRiskEventCooldowns(runningIDs)
 
+	paused := make([]int64, 0, len(staleIDs))
 	for _, id := range staleIDs {
 		botID := id
+		didPause := false
 		if err := r.withBotLock(ctx, botID, func(ctx context.Context) error {
 			bot, err := r.loadBot(ctx, botID)
 			if err != nil {
@@ -810,13 +920,22 @@ func (r *Runtime) reconcile(ctx context.Context) error {
 			if bot.Status != "running" {
 				return nil
 			}
-			return r.pause(ctx, nil, bot, pauseCauseStaleTick, "No successful tick within the stale-tick threshold. Bot paused and open orders canceled.", "bot.stale", "risk.stale_bot", "warning")
+			if err := r.pause(ctx, nil, bot, pauseCauseStaleTick, "No successful tick within the stale-tick threshold. Bot paused and open orders canceled.", "bot.stale", "risk.stale_bot", "warning"); err != nil {
+				return err
+			}
+			didPause = true
+
+			return nil
 		}); err != nil {
 			r.logger.Error("stale-bot reconciliation failed", "bot_id", botID, "error_type", fmt.Sprintf("%T", err))
+			continue
+		}
+		if didPause {
+			paused = append(paused, botID)
 		}
 	}
 
-	return nil
+	return paused
 }
 
 // autoResumeStalePausedBots recovers paper bots that were stale-paused before
@@ -1112,6 +1231,10 @@ func (r *Runtime) runDue(ctx context.Context) error {
 		return err
 	}
 
+	return r.runDueIDs(ctx, ids)
+}
+
+func (r *Runtime) runDueIDs(ctx context.Context, ids []int64) error {
 	for _, id := range ids {
 		if _, loaded := r.started.LoadOrStore(id, struct{}{}); loaded {
 			continue
@@ -1257,10 +1380,27 @@ func (r *Runtime) recordInvalidOrderSkips(ctx context.Context, bot *Bot, skips *
 	}
 }
 
+// cacheFeedSymbols stores the dispatch snapshot's symbol set for FeedSymbols.
+func (r *Runtime) cacheFeedSymbols(symbols []string) {
+	r.feedSymbolsMu.Lock()
+	r.feedSymbols = append(r.feedSymbols[:0], symbols...)
+	r.feedSymbolsReady = true
+	r.feedSymbolsMu.Unlock()
+}
+
 // FeedSymbols returns the distinct public symbols the market-data feed must
 // subscribe to for Binance bots that are running or starting. Other venues do
 // not have a WebSocket client in this build and use REST snapshots instead.
 func (r *Runtime) FeedSymbols(ctx context.Context) ([]string, error) {
+	r.feedSymbolsMu.Lock()
+	if r.feedSymbolsReady {
+		symbols := append([]string(nil), r.feedSymbols...)
+		r.feedSymbolsMu.Unlock()
+
+		return symbols, nil
+	}
+	r.feedSymbolsMu.Unlock()
+
 	rows, err := r.db.Query(ctx,
 		`SELECT DISTINCT symbol FROM bots
 		 WHERE deleted_at IS NULL AND exchange = 'binance' AND status IN ('starting','running')

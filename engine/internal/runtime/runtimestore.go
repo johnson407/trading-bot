@@ -24,6 +24,30 @@ type RunningBot struct {
 	Interval       int
 }
 
+// ReconcileSnapshot is one scheduler pass's pre-reconcile input.
+type ReconcileSnapshot struct {
+	Candidates []ReconcileCandidate
+}
+
+// DispatchSnapshot is one scheduler pass's post-reconcile input: stopped bots
+// that still need cancellation, running bots for the stale check, due bots,
+// live bots with work to sync, and the market-feed symbol set.
+type DispatchSnapshot struct {
+	StoppedBots []StoppedBotWithOrders
+	RunningBots []RunningBot
+	DueBotIDs   []int64
+	LiveBotIDs  []int64
+	FeedSymbols []string
+}
+
+// SchedulerSnapshotStore is the optional consolidated scheduler read path. The
+// runtime uses it when its RuntimeStore implements it and otherwise falls back
+// to the per-concern RuntimeStore and LiveStore reads.
+type SchedulerSnapshotStore interface {
+	ReconcileSnapshot(ctx context.Context) (ReconcileSnapshot, error)
+	DispatchSnapshot(ctx context.Context) (DispatchSnapshot, error)
+}
+
 // RuntimeStore owns the scheduler and reconciliation reads that are not part of
 // a single bot tick.
 type RuntimeStore interface {

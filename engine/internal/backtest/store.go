@@ -93,18 +93,7 @@ func (s *Store) ExecuteRun(ctx context.Context, runID int64) (err error) {
 		return s.failRun(ctx, runID, err)
 	}
 
-	candles, err := s.LoadCandles(runCtx, configuration)
-	if (err != nil || len(candles) == 0) && s.fetcher != nil {
-		fetched, fetchErr := s.fetcher.Fetch(runCtx, configuration)
-		if fetchErr == nil && len(fetched) > 0 {
-			if persistErr := s.persistCandles(runCtx, configuration, fetched); persistErr != nil {
-				return s.failRun(ctx, runID, persistErr)
-			}
-			candles, err = s.LoadCandles(runCtx, configuration)
-		} else if fetchErr != nil {
-			err = fetchErr
-		}
-	}
+	candles, err := s.loadOrFetchCandles(runCtx, configuration)
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
 			err = errors.New(StaleRunMessage)
@@ -204,8 +193,57 @@ func (s *Store) FailStaleRuns(ctx context.Context, cutoff time.Time, message str
 	return tag.RowsAffected(), nil
 }
 
-// persistCandles upserts public candles into the shared cache.
+// loadOrFetchCandles returns the contiguous window, backfilling the cache once
+// through the public fetcher when the range is missing. The fetch-and-persist
+// step lives in its own function so the fetched slice is unreachable before the
+// reload allocates the next full slice.
+func (s *Store) loadOrFetchCandles(ctx context.Context, configuration Configuration) ([]Candle, error) {
+	candles, err := s.LoadCandles(ctx, configuration)
+	if err != nil || len(candles) == 0 {
+		if s.fetcher == nil {
+			return candles, err
+		}
+		return s.fetchPersistReload(ctx, configuration, err)
+	}
+	return candles, nil
+}
+
+func (s *Store) fetchPersistReload(ctx context.Context, configuration Configuration, loadErr error) ([]Candle, error) {
+	fetched, fetchErr := s.fetcher.Fetch(ctx, configuration)
+	if fetchErr != nil {
+		return nil, fetchErr
+	}
+	if len(fetched) == 0 {
+		return nil, loadErr
+	}
+	if err := s.persistCandles(ctx, configuration, fetched); err != nil {
+		return nil, err
+	}
+	return s.LoadCandles(ctx, configuration)
+}
+
+// candlePersistChunk bounds one pgx batch so a cold-cache backfill of the full
+// candle window does not queue every insert at once.
+const candlePersistChunk = 5000
+
+// persistCandles upserts public candles into the shared cache in bounded
+// chunks. Each chunk commits separately, so a failure can leave an earlier
+// chunk persisted; the upserts are idempotent and the gap check re-detects an
+// incomplete window, so a retry completes the remainder.
 func (s *Store) persistCandles(ctx context.Context, configuration Configuration, candles []Candle) error {
+	for start := 0; start < len(candles); start += candlePersistChunk {
+		end := start + candlePersistChunk
+		if end > len(candles) {
+			end = len(candles)
+		}
+		if err := s.persistCandleChunk(ctx, configuration, candles[start:end]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Store) persistCandleChunk(ctx context.Context, configuration Configuration, candles []Candle) error {
 	batch := &pgx.Batch{}
 	for _, candle := range candles {
 		batch.Queue(
