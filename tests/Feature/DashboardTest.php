@@ -65,6 +65,41 @@ it('exposes bot counts, aggregate profit and loss, and recent activity on the da
             ->etc());
 });
 
+it('groups dashboard profit and loss by quote asset without a combined total', function () {
+    $user = User::factory()->create();
+
+    Bot::factory()->for($user)->running()->create([
+        'symbol' => 'BTC/USDT',
+        'realized_pnl' => '10',
+        'base_inventory' => '1',
+        'average_entry_price' => '100',
+        'settings' => ['mark_price' => '120'],
+    ]);
+
+    Bot::factory()->for($user)->running()->create([
+        'symbol' => 'BNB/BTC',
+        'realized_pnl' => '0.000042',
+        'base_inventory' => '2',
+        'average_entry_price' => '0.008',
+        'settings' => ['mark_price' => '0.01'],
+    ]);
+
+    $this->actingAs($user)
+        ->get(route('dashboard'))
+        ->assertInertia(fn (Assert $page) => $page
+            ->component('Dashboard')
+            ->where('summary.realized_pnl', null)
+            ->where('summary.unrealized_pnl', null)
+            ->has('pnl_by_quote', 2)
+            ->where('pnl_by_quote.0.quote_asset', 'BTC')
+            ->where('pnl_by_quote.0.realized_pnl', '0.000042')
+            ->where('pnl_by_quote.0.unrealized_pnl', '0.004')
+            ->where('pnl_by_quote.1.quote_asset', 'USDT')
+            ->where('pnl_by_quote.1.realized_pnl', '10')
+            ->where('pnl_by_quote.1.unrealized_pnl', '20')
+            ->etc());
+});
+
 it('shows an empty dashboard for a user without bots', function () {
     $user = User::factory()->create();
 

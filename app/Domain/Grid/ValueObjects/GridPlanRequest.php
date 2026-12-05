@@ -14,7 +14,7 @@ final readonly class GridPlanRequest
     public function __construct(
         public string $strategyKey,
         public array $configuration,
-        public string $symbol = 'PREVIEW/USDT',
+        public string $symbol,
         public Decimal|string $capitalAllocation = '0',
         public Decimal|string $baseInventory = '0',
         public Decimal|string|null $marketPrice = null,

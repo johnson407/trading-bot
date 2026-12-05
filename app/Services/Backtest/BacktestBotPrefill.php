@@ -51,6 +51,7 @@ class BacktestBotPrefill
 
         $exchange = $this->string($bot['exchange'] ?? null);
         $symbol = $this->string($bot['symbol'] ?? null);
+        $symbol = $symbol === null ? null : strtoupper(trim($symbol));
 
         if ($exchange === null
             || $symbol === null
@@ -130,7 +131,7 @@ class BacktestBotPrefill
             'source_backtest_run_id' => $run->id,
             'name' => $this->name($run->name),
             'exchange' => $bot['exchange'],
-            'symbol' => $bot['symbol'],
+            'symbol' => strtoupper(trim((string) $bot['symbol'])),
             'strategy_key' => $strategyKey,
             'mode' => 'paper',
             'capital_allocation' => Decimal::of($bot['capital_allocation'])->toString(),

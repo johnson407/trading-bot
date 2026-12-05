@@ -21,6 +21,7 @@ use App\Domain\Grid\ValueObjects\GridPlanRequest;
 use App\Domain\Order\Enums\OrderStatus;
 use App\Domain\Portfolio\InventoryLedger;
 use App\Domain\Portfolio\MarkPrice;
+use App\Domain\Support\Symbol;
 use App\Domain\Risk\Exceptions\LiveConfirmationRequiredException;
 use App\Domain\Risk\Exceptions\LiveCredentialConflictException;
 use App\Domain\Risk\RiskLimitService;
@@ -184,9 +185,20 @@ class BotController extends Controller
 
     public function marketData(Request $request, MarketDataResolver $markets): JsonResponse
     {
+        $request->merge(['symbol' => strtoupper(trim((string) $request->input('symbol')))]);
+
         $data = $request->validate([
             'exchange' => ['required', 'string', 'in:'.implode(',', config('trading.exchanges', ['binance']))],
-            'symbol' => ['required', 'string', 'regex:/^[A-Z0-9]{2,12}\/[A-Z0-9]{2,12}$/'],
+            'symbol' => [
+                'required',
+                'string',
+                'regex:/^[A-Z0-9]{2,12}\/[A-Z0-9]{2,12}$/',
+                function (string $attribute, mixed $value, \Closure $fail): void {
+                    if (! Symbol::isValid((string) $value)) {
+                        $fail('The symbol must be two different assets in BASE/QUOTE format.');
+                    }
+                },
+            ],
         ]);
 
         $market = $markets->resolve((string) $data['exchange'], (string) $data['symbol']);

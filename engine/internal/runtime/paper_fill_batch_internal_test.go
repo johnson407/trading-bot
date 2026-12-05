@@ -16,6 +16,7 @@ func TestRecordPaperFillsBatchCommitsOnce(t *testing.T) {
 	bot := &Bot{
 		ID:           1,
 		UserID:       2,
+		Symbol:       "BTC/USDT",
 		Base:         decimal.Zero(),
 		Quote:        decimal.MustParse("1000"),
 		AverageEntry: decimal.Zero(),
@@ -124,5 +125,75 @@ func TestRecordPaperFillsBatchGuardsAgainstRunningBalances(t *testing.T) {
 	}
 	if !bot.Quote.Equals(decimal.MustParse("400")) {
 		t.Fatalf("quote = %s, want 400", bot.Quote.String())
+	}
+}
+
+func TestRecordPaperFillsBatchUsesBTCPaperFee(t *testing.T) {
+	store := NewMemoryTickStore()
+	runtime := &Runtime{tickStore: store, now: time.Now}
+	bot := &Bot{
+		ID:           1,
+		UserID:       2,
+		Exchange:     "binance",
+		Symbol:       "BNB/BTC",
+		Base:         decimal.Zero(),
+		Quote:        decimal.MustParse("1"),
+		AverageEntry: decimal.Zero(),
+		Realized:     decimal.Zero(),
+		Fees:         decimal.Zero(),
+		FeeRate:      decimal.Zero(),
+	}
+	order := openOrder{
+		ClientOrderID:  "buy-bnb",
+		Side:           "buy",
+		Price:          decimal.MustParse("0.008"),
+		Quantity:       decimal.MustParse("100"),
+		FilledQuantity: decimal.Zero(),
+		Status:         "open",
+	}
+	store.Seed(1, TickSnapshot{Bot: *bot})
+
+	fills := []execution.Fill{{
+		ClientOrderID: "buy-bnb",
+		Side:          execution.SideBuy,
+		Price:         decimal.MustParse("0.0078"),
+		Quantity:      decimal.MustParse("100"),
+		Fee:           decimal.MustParse("0.000078"),
+		QuoteFee:      decimal.MustParse("0.000078"),
+	}}
+
+	applied, err := runtime.recordPaperFillsBatch(context.Background(), bot, fills, map[string]openOrder{"buy-bnb": order})
+	if err != nil {
+		t.Fatalf("recordPaperFillsBatch returned error: %v", err)
+	}
+	if len(applied) != 1 {
+		t.Fatalf("applied %d fills, want 1", len(applied))
+	}
+
+	commits := store.Commits(1)
+	if len(commits) != 1 {
+		t.Fatalf("committed %d times, want 1", len(commits))
+	}
+	change := commits[0]
+	if change.Inventory == nil {
+		t.Fatal("expected inventory change")
+	}
+	if !change.Inventory.Base.Equals(decimal.MustParse("100")) {
+		t.Fatalf("base inventory = %s, want 100", change.Inventory.Base)
+	}
+	if !change.Inventory.Quote.Equals(decimal.MustParse("0.219922")) {
+		t.Fatalf("quote inventory = %s, want 0.219922", change.Inventory.Quote)
+	}
+	if len(change.Fills) != 1 {
+		t.Fatalf("recorded %d fills, want 1", len(change.Fills))
+	}
+	if change.Fills[0].FeeCurrency != "BTC" {
+		t.Fatalf("fee currency = %q, want BTC", change.Fills[0].FeeCurrency)
+	}
+	if !change.Fills[0].Fee.Equals(decimal.MustParse("0.000078")) {
+		t.Fatalf("fee = %s, want 0.000078", change.Fills[0].Fee)
+	}
+	if !bot.Realized.Equals(decimal.MustParse("-0.000078")) {
+		t.Fatalf("realized pnl = %s, want -0.000078", bot.Realized)
 	}
 }

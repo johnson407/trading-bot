@@ -1,11 +1,10 @@
 import { formatMoney } from './money.js';
+import { isValidSymbol, quoteAsset } from './symbol.js';
 
 const DECIMAL_PATTERN = /^([+-]?)(\d+)(?:\.(\d+))?$/;
 const SCALE = 18n;
 const FACTOR = 10n ** SCALE;
 const HUNDRED_SCALED = 100n * FACTOR;
-const SYMBOL_PATTERN = /^[A-Z0-9]{2,12}\/([A-Z0-9]{2,12})$/;
-
 function parseDecimal(value) {
     if (typeof value === 'number') {
         if (!Number.isFinite(value)) {
@@ -60,15 +59,7 @@ export function isPositiveDecimal(value) {
     return scaled !== null && scaled > 0n;
 }
 
-export function quoteAsset(symbol) {
-    if (typeof symbol !== 'string') {
-        return null;
-    }
-
-    const match = SYMBOL_PATTERN.exec(symbol.trim());
-
-    return match === null ? null : match[1];
-}
+export { quoteAsset };
 
 /**
  * Apply max(0, free_quote * (1 - reserve_percent / 100) - reserve_min_quote).
@@ -121,7 +112,7 @@ export function snapshotMatchesCredential(result, credentialId) {
 /**
  * Resolve the live-only capital prefill for the selected symbol's quote asset.
  */
-export function liveCapitalPrefill({ result, symbol, reservePercent = '2', reserveMinQuote = '0' } = {}) {
+export function liveCapitalPrefill({ result, symbol, reservePercent = '2', reserveMinQuote = '0', amountPrecision = null } = {}) {
     const quote = quoteAsset(symbol);
 
     if (quote === null) {
@@ -138,7 +129,7 @@ export function liveCapitalPrefill({ result, symbol, reservePercent = '2', reser
     return {
         quote,
         raw,
-        display: formatMoney(raw),
+        display: formatMoney(raw, { quote, precision: amountPrecision }),
     };
 }
 
@@ -161,7 +152,7 @@ export function symbolOptions(result, { sourceMode = false } = {}) {
 
     const symbols = result.snapshot.markets
         .map((market) => market?.symbol)
-        .filter((symbol) => typeof symbol === 'string' && SYMBOL_PATTERN.test(symbol));
+        .filter((symbol) => typeof symbol === 'string' && isValidSymbol(symbol));
 
     return [...new Set(symbols)].sort();
 }

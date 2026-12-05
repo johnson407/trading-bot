@@ -8,6 +8,7 @@ import (
 	"github.com/johnson407/trading-bot/engine/internal/exchange"
 	"github.com/johnson407/trading-bot/engine/internal/execution"
 	"github.com/johnson407/trading-bot/engine/internal/strategy"
+	symbolpkg "github.com/johnson407/trading-bot/engine/internal/symbol"
 )
 
 // LiveOrderChange is an exchange order snapshot plus the optional fill,
@@ -134,8 +135,13 @@ func BuildLiveOrderChange(bot *Bot, orderID int64, previousFilled decimal.Decima
 	// Only a fee denominated in the quote asset reduces quote inventory. A
 	// BNB/other-asset fee is recorded on the fill but not silently converted
 	// into the quote balance at an invented price.
+	quoteCurrency, err := symbolpkg.Quote(bot.Symbol)
+	if err != nil {
+		return LiveOrderChange{Err: err}
+	}
+
 	inventoryFill := fill
-	if remote.FeeCurrency != "" && !strings.EqualFold(remote.FeeCurrency, quoteAsset(bot.Symbol)) {
+	if !strings.EqualFold(remote.FeeCurrency, quoteCurrency) {
 		inventoryFill.QuoteFee = decimal.Zero()
 	}
 

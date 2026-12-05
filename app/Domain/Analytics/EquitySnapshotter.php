@@ -4,14 +4,17 @@ namespace App\Domain\Analytics;
 
 use App\Domain\Portfolio\MarkPrice;
 use App\Domain\Support\Decimal;
+use App\Domain\Support\Symbol;
 use App\Models\EquitySnapshot;
 use App\Models\User;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Log;
+use InvalidArgumentException;
 use Throwable;
 
 /**
- * Captures one account-level equity snapshot per user and interval bucket.
+ * Captures one account-level equity row per user, interval bucket, and quote
+ * asset.
  *
  * The snapshot is intentionally outside the bot tick path: a slow or failing
  * capture must never delay or roll back trading work. Each user is isolated so
@@ -48,49 +51,80 @@ class EquitySnapshotter
             return;
         }
 
-        $quoteValue = Decimal::zero();
-        $baseValue = Decimal::zero();
-        $realizedPnl = Decimal::zero();
-        $unrealizedPnl = Decimal::zero();
-        $feesPaid = Decimal::zero();
-        $botCount = 0;
+        /** @var array<string, array{quote_value: Decimal, base_value: Decimal, realized_pnl: Decimal, unrealized_pnl: Decimal, fees_paid: Decimal, bot_count: int}> $groups */
+        $groups = [];
 
         foreach ($user->bots as $bot) {
+            try {
+                $quoteAsset = Symbol::quote((string) $bot->symbol);
+            } catch (InvalidArgumentException $exception) {
+                Log::warning('Skipping equity snapshot for a bot with an invalid symbol.', [
+                    'user_id' => $user->id,
+                    'bot_id' => $bot->id,
+                    'symbol' => $bot->symbol,
+                    'error' => $exception->getMessage(),
+                ]);
+
+                continue;
+            }
+
+            $groups[$quoteAsset] ??= [
+                'quote_value' => Decimal::zero(),
+                'base_value' => Decimal::zero(),
+                'realized_pnl' => Decimal::zero(),
+                'unrealized_pnl' => Decimal::zero(),
+                'fees_paid' => Decimal::zero(),
+                'bot_count' => 0,
+            ];
+
             $quote = Decimal::of($bot->quote_inventory);
             $base = Decimal::of($bot->base_inventory);
             $mark = MarkPrice::for($bot);
 
             $botBaseValue = $mark === null ? Decimal::zero() : $base->mul($mark);
 
-            $quoteValue = $quoteValue->add($quote);
-            $baseValue = $baseValue->add($botBaseValue);
-            $realizedPnl = $realizedPnl->add(Decimal::of($bot->realized_pnl));
-            $feesPaid = $feesPaid->add(Decimal::of($bot->fees_paid));
+            $groups[$quoteAsset]['quote_value'] = $groups[$quoteAsset]['quote_value']->add($quote);
+            $groups[$quoteAsset]['base_value'] = $groups[$quoteAsset]['base_value']->add($botBaseValue);
+            $groups[$quoteAsset]['realized_pnl'] = $groups[$quoteAsset]['realized_pnl']->add(Decimal::of($bot->realized_pnl));
+            $groups[$quoteAsset]['fees_paid'] = $groups[$quoteAsset]['fees_paid']->add(Decimal::of($bot->fees_paid));
+            $groups[$quoteAsset]['bot_count']++;
 
             if ($base->isPositive() && $mark !== null) {
-                $unrealizedPnl = $unrealizedPnl->add(
+                $groups[$quoteAsset]['unrealized_pnl'] = $groups[$quoteAsset]['unrealized_pnl']->add(
                     $mark->sub(Decimal::of($bot->average_entry_price))->mul($base)
                 );
             }
+        }
 
-            $botCount++;
+        if ($groups === []) {
+            return;
+        }
+
+        ksort($groups);
+
+        $rows = [];
+        $now = now();
+
+        foreach ($groups as $quoteAsset => $values) {
+            $rows[] = [
+                'user_id' => $user->id,
+                'captured_at' => $capturedAt,
+                'quote_asset' => $quoteAsset,
+                'equity' => $values['quote_value']->add($values['base_value'])->toString(),
+                'quote_value' => $values['quote_value']->toString(),
+                'base_value' => $values['base_value']->toString(),
+                'realized_pnl' => $values['realized_pnl']->toString(),
+                'unrealized_pnl' => $values['unrealized_pnl']->toString(),
+                'fees_paid' => $values['fees_paid']->toString(),
+                'bot_count' => $values['bot_count'],
+                'created_at' => $now,
+                'updated_at' => $now,
+            ];
         }
 
         EquitySnapshot::query()->upsert(
-            [[
-                'user_id' => $user->id,
-                'captured_at' => $capturedAt,
-                'equity' => $quoteValue->add($baseValue)->toString(),
-                'quote_value' => $quoteValue->toString(),
-                'base_value' => $baseValue->toString(),
-                'realized_pnl' => $realizedPnl->toString(),
-                'unrealized_pnl' => $unrealizedPnl->toString(),
-                'fees_paid' => $feesPaid->toString(),
-                'bot_count' => $botCount,
-                'created_at' => now(),
-                'updated_at' => now(),
-            ]],
-            ['user_id', 'captured_at'],
+            $rows,
+            ['user_id', 'captured_at', 'quote_asset'],
             [
                 'equity',
                 'quote_value',

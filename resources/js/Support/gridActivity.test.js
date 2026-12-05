@@ -46,14 +46,15 @@ test('formats UTC times without a date adapter', () => {
     assert.equal(formatDateTime(1700000000000), 'Nov 14 22:13');
 });
 
-test('formats prices with magnitude-aware precision', () => {
-    assert.equal(formatPrice('50000.0000000000000000'), '50,000');
-    assert.equal(formatPrice('1234.567'), '1,234.57');
-    assert.equal(formatPrice('101.5'), '101.5');
-    assert.equal(formatPrice('1.234567'), '1.2346');
-    assert.equal(formatPrice('0.00012345'), '0.00012345');
-    assert.equal(formatPrice(null), '—');
-    assert.equal(formatPrice('not-a-number'), '—');
+test('formats prices with quote-aware precision', () => {
+    assert.equal(formatPrice('50000.0000000000000000', { quote: 'USDT' }), '50,000');
+    assert.equal(formatPrice('1234.567', { quote: 'USDT' }), '1,234.57');
+    assert.equal(formatPrice('101.5', { quote: 'USDT' }), '101.5');
+    assert.equal(formatPrice('1.234567', { quote: 'BTC' }), '1.2346');
+    assert.equal(formatPrice('0.00012345', { quote: 'BTC' }), '0.00012345');
+    assert.equal(formatPrice('0.00796500', { quote: 'BTC', precision: 6 }), '0.007965');
+    assert.equal(formatPrice(null, { quote: 'USDT' }), '—');
+    assert.equal(formatPrice('not-a-number', { quote: 'USDT' }), '—');
 });
 
 test('formats durations for the churn summary', () => {

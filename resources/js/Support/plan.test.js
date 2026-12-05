@@ -19,8 +19,10 @@ const limits = {
     max_position_notional: '1000',
 };
 
+const usdtOptions = { quote: 'USDT', pricePrecision: 2, amountPrecision: 2 };
+
 test('formats level prices and notionals as money and keeps quantities raw', () => {
-    const rows = planLevels(plan);
+    const rows = planLevels(plan, usdtOptions);
 
     assert.deepEqual(rows, [
         {
@@ -43,7 +45,7 @@ test('formats level prices and notionals as money and keeps quantities raw', () 
 });
 
 test('formats the plan totals as money', () => {
-    assert.deepEqual(planSummary(plan), {
+    assert.deepEqual(planSummary(plan, usdtOptions), {
         orderCount: 2,
         levelsPerSide: 1,
         buyNotional: '49.90',
@@ -52,9 +54,42 @@ test('formats the plan totals as money', () => {
 });
 
 test('reports limit usage as display strings', () => {
-    assert.deepEqual(limitUsage(plan, limits), {
+    assert.deepEqual(limitUsage(plan, limits, usdtOptions), {
         orders: '2 of 20',
         position: '49.90 of 1000.00',
+    });
+});
+
+test('renders distinct BNB/BTC plan prices instead of collapsing to 0.01', () => {
+    const btcPlan = {
+        levels: [
+            { sequence: 1, side: 'buy', price: '0.007965', quantity: '0.001', notional: '0.000042' },
+            { sequence: 2, side: 'sell', price: '0.008025', quantity: '0.001', notional: '0.000043' },
+        ],
+        order_count: 2,
+        buy_notional: '0.000042',
+        sell_notional: '0.000043',
+        levels_per_side: 1,
+    };
+    const btcLimits = { max_open_orders: 20, max_position_notional: '0.5' };
+    const btcOptions = { quote: 'BTC', pricePrecision: 6, amountPrecision: 6 };
+
+    const rows = planLevels(btcPlan, btcOptions);
+
+    assert.equal(rows[0].price, '0.007965');
+    assert.equal(rows[1].price, '0.008025');
+    assert.notEqual(rows[0].price, rows[1].price);
+    assert.notEqual(rows[0].price, '0.01');
+    assert.equal(rows[0].notional, '0.000042');
+    assert.deepEqual(planSummary(btcPlan, btcOptions), {
+        orderCount: 2,
+        levelsPerSide: 1,
+        buyNotional: '0.000042',
+        sellNotional: '0.000043',
+    });
+    assert.deepEqual(limitUsage(btcPlan, btcLimits, btcOptions), {
+        orders: '2 of 20',
+        position: '0.000042 of 0.5',
     });
 });
 
@@ -83,8 +118,8 @@ test('keeps warning codes so the UI can link to the right setting', () => {
 });
 
 test('handles a missing plan', () => {
-    assert.deepEqual(planLevels(null), []);
-    assert.equal(planSummary(null).orderCount, 0);
+    assert.deepEqual(planLevels(null, { quote: 'USDT' }), []);
+    assert.equal(planSummary(null, { quote: 'USDT' }).orderCount, 0);
     assert.deepEqual(warningMessages(null), []);
     assert.deepEqual(errorMessages(undefined), []);
 });

@@ -4,6 +4,7 @@ use App\Domain\Exchange\ValueObjects\MarketData;
 use App\Http\Requests\StoreBotRequest;
 use App\Models\Bot;
 use App\Models\ExchangeCredential;
+use App\Models\Order;
 use App\Models\StrategyConfig;
 use App\Models\User;
 use App\Services\Engine\GridPlanClient;
@@ -478,6 +479,47 @@ it('accepts an allowlisted non-default exchange', function () {
     expect(Bot::where('user_id', $user->id)->firstOrFail()->exchange)->toBe('kraken');
 });
 
+it('normalizes a lowercase and whitespace-padded symbol before validation', function () {
+    $user = User::factory()->create();
+
+    try {
+        app(MarketDataResolver::class)->prime(
+            'binance',
+            MarketData::make('BNB/BTC', '0.008', pricePrecision: 8, amountPrecision: 8),
+        );
+
+        $this->actingAs($user)
+            ->post(route('bots.store'), botPayload([
+                'name' => 'My BNB grid',
+                'symbol' => ' bnb/btc ',
+                'center_price' => '0.008',
+                'spacing_value' => '0.0001',
+                'order_quantity' => '0.001',
+            ]))
+            ->assertSessionHasNoErrors()
+            ->assertRedirect(route('bots.index'));
+
+        expect(Bot::where('user_id', $user->id)->firstOrFail()->symbol)->toBe('BNB/BTC');
+    } finally {
+        Cache::flush();
+    }
+});
+
+it('rejects an invalid symbol after normalization', function (string $symbol) {
+    $user = User::factory()->create();
+
+    $this->actingAs($user)
+        ->post(route('bots.store'), botPayload(['symbol' => $symbol]))
+        ->assertSessionHasErrors('symbol');
+
+    expect(Bot::count())->toBe(0);
+})->with([
+    'identical assets' => ['BTC/BTC'],
+    'wrong separator' => ['BNB-BTC'],
+    'extra segment' => ['BNB/BTC/USDT'],
+    'missing quote' => ['BNB'],
+]);
+
 it('offers only allowlisted exchanges on the create page', function () {
     config(['trading.exchanges' => ['binance', 'kraken']]);
     $user = User::factory()->create();
@@ -525,4 +567,49 @@ it('rejects a default exchange that is not on the allowlist', function () {
         ->assertSessionHasErrors('exchange');
 
     expect(Bot::count())->toBe(0);
+});
+
+it('keeps a BNB/BTC symbol through the plan and order attribution', function () {
+    $user = User::factory()->create();
+    $payload = botPayload([
+        'name' => 'BNB grid',
+        'symbol' => 'BNB/BTC',
+        'center_price' => '0.008',
+        'spacing_value' => '0.0001',
+        'order_quantity' => '0.001',
+    ]);
+
+    try {
+        app(MarketDataResolver::class)->prime(
+            'binance',
+            MarketData::make('BNB/BTC', '0.008', pricePrecision: 8, amountPrecision: 8),
+        );
+
+        $this->actingAs($user)
+            ->post(route('bots.store'), $payload)
+            ->assertSessionHasNoErrors()
+            ->assertRedirect(route('bots.index'));
+
+        $bot = Bot::where('user_id', $user->id)->firstOrFail();
+        $request = StoreBotRequest::create(route('bots.store'), 'POST', $payload);
+        $request->setUserResolver(fn () => $user);
+        $order = Order::factory()->for($bot)->create(['price' => '0.008']);
+
+        expect($bot->symbol)->toBe('BNB/BTC')
+            ->and($request->gridPlanRequest()->symbol)->toBe('BNB/BTC')
+            ->and($order->bot->symbol)->toBe('BNB/BTC');
+    } finally {
+        Cache::flush();
+    }
+});
+
+it('shares money configuration with the create page', function () {
+    $user = User::factory()->create();
+
+    $this->actingAs($user)
+        ->get(route('bots.create'))
+        ->assertInertia(fn (Assert $page) => $page
+            ->where('money.usd_like_quotes', config('money.usd_like_quotes'))
+            ->where('money.max_fraction_digits', config('money.max_fraction_digits'))
+            ->where('money.default_price_fraction_digits', config('money.default_price_fraction_digits')));
 });

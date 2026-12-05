@@ -1,58 +1,122 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { formatMoney, formatQuantity, formatSignedMoney, submittedMoney } from './money.js';
+import {
+    configureMoney,
+    formatMoney,
+    formatQuantity,
+    formatSignedMoney,
+    submittedMoney,
+} from './money.js';
 
-test('formats fixed-scale whole amounts', () => {
-    assert.equal(formatMoney('500.00000000'), '500.00');
-    assert.equal(formatMoney('1000.0000000000000000'), '1000.00');
+configureMoney({});
+
+test('formats fixed-scale USD-like amounts', () => {
+    assert.equal(formatMoney('500.00000000', { quote: 'USDT' }), '500.00');
+    assert.equal(formatMoney('1000.0000000000000000', { quote: 'USD' }), '1000.00');
 });
 
-test('rounds half up to two decimals', () => {
-    assert.equal(formatMoney('500.126'), '500.13');
-    assert.equal(formatMoney('1.005'), '1.01');
-    assert.equal(formatMoney('1.004'), '1.00');
+test('rounds half up to two decimals for USD-like quotes', () => {
+    assert.equal(formatMoney('500.126', { quote: 'USDT' }), '500.13');
+    assert.equal(formatMoney('1.005', { quote: 'USDT' }), '1.01');
+    assert.equal(formatMoney('1.004', { quote: 'USDT' }), '1.00');
 });
 
 test('formats negatives and suppresses negative zero', () => {
-    assert.equal(formatMoney('-25.5'), '-25.50');
-    assert.equal(formatMoney('-0.001'), '0.00');
+    assert.equal(formatMoney('-25.5', { quote: 'USDT' }), '-25.50');
+    assert.equal(formatMoney('-0.0000000000000000', { quote: 'USDT' }), '0.00');
 });
 
 test('formats zero and empty values', () => {
-    assert.equal(formatMoney('0'), '0.00');
-    assert.equal(formatMoney(0), '0.00');
-    assert.equal(formatMoney(null), '0.00');
-    assert.equal(formatMoney(''), '0.00');
-    assert.equal(formatMoney(undefined), '0.00');
+    assert.equal(formatMoney('0', { quote: 'USDT' }), '0.00');
+    assert.equal(formatMoney(0, { quote: 'USDT' }), '0.00');
+    assert.equal(formatMoney(null, { quote: 'USDT' }), '0.00');
+    assert.equal(formatMoney('', { quote: 'USDT' }), '0.00');
+    assert.equal(formatMoney(undefined, { quote: 'USDT' }), '0.00');
+});
+
+test('shows USD-like dust as a bounded value instead of zero', () => {
+    assert.equal(formatMoney('0.001', { quote: 'USDT' }), '<0.01');
+    assert.equal(formatMoney('-0.001', { quote: 'USDT' }), '>-0.01');
+    assert.equal(formatMoney('0.0000008', { quote: 'USDC' }), '<0.01');
+    assert.equal(formatMoney(1e-7, { quote: 'USDT' }), '<0.01');
 });
 
 test('formats numeric and exponent inputs without scientific notation', () => {
-    assert.equal(formatMoney(1e-7), '0.00');
-    assert.equal(formatMoney('1.5e2'), '150.00');
-    assert.equal(formatMoney('1.234e2'), '123.40');
-    assert.equal(formatMoney('1e99999999999999999999'), '0.00');
+    assert.equal(formatMoney('1.5e2', { quote: 'USDT' }), '150.00');
+    assert.equal(formatMoney('1.234e2', { quote: 'USDT' }), '123.40');
+    assert.equal(formatMoney('1e99999999999999999999', { quote: 'USDT' }), '0.00');
 });
 
 test('handles whitespace, signs, grouping, and non-finite values', () => {
-    assert.equal(formatMoney(' 500.00 '), '500.00');
-    assert.equal(formatMoney('+25.5'), '25.50');
-    assert.equal(formatMoney('1234567.891'), '1234567.89');
-    assert.equal(formatMoney(Number.NaN), '0.00');
-    assert.equal(formatMoney(Number.POSITIVE_INFINITY), '0.00');
-    assert.equal(formatMoney(Number.NEGATIVE_INFINITY), '0.00');
+    assert.equal(formatMoney(' 500.00 ', { quote: 'USDT' }), '500.00');
+    assert.equal(formatMoney('+25.5', { quote: 'USDT' }), '25.50');
+    assert.equal(formatMoney('1234567.891', { quote: 'USDT' }), '1234567.89');
+    assert.equal(formatMoney(Number.NaN, { quote: 'USDT' }), '0.00');
+    assert.equal(formatMoney(Number.POSITIVE_INFINITY, { quote: 'USDT' }), '0.00');
+    assert.equal(formatMoney(Number.NEGATIVE_INFINITY, { quote: 'USDT' }), '0.00');
 });
 
 test('rounds negative half-cents away from zero', () => {
-    assert.equal(formatMoney('-0.005'), '-0.01');
-    assert.equal(formatMoney('-0.004'), '0.00');
+    assert.equal(formatMoney('-0.005', { quote: 'USDT' }), '-0.01');
+    assert.equal(formatMoney('-0.004', { quote: 'USDT' }), '>-0.01');
+});
+
+test('formats BTC prices at market precision and trims trailing zeroes', () => {
+    assert.equal(
+        formatMoney('0.00796500', { quote: 'BTC', precision: 8, precisionType: 'price' }),
+        '0.007965',
+    );
+    assert.equal(
+        formatMoney('0.00796500', { quote: 'BTC', precisionType: 'price' }),
+        '0.007965',
+    );
+    assert.equal(
+        formatMoney('1234.5678', { quote: 'BTC', precisionType: 'price' }),
+        '1234.57',
+    );
+    assert.equal(
+        formatMoney('0.00000001', { quote: 'BTC', precision: 8, precisionType: 'price' }),
+        '0.00000001',
+    );
+});
+
+test('formats BTC profit and fees without collapsing to zero', () => {
+    assert.equal(formatMoney('0.00004200', { quote: 'BTC' }), '0.000042');
+    assert.equal(formatMoney('0.00000080', { quote: 'BTC', precision: 8 }), '0.0000008');
+    assert.equal(formatMoney('0.00000001', { quote: 'BTC', precision: 8 }), '0.00000001');
+    assert.equal(formatMoney('0.000000001', { quote: 'BTC', precision: 8 }), '0.000000001');
+});
+
+test('extends precision up to the 16-digit storage limit for tiny non-zero amounts', () => {
+    assert.equal(
+        formatMoney('0.0000000000000001', { quote: 'BTC', precision: 8 }),
+        '0.0000000000000001',
+    );
+    assert.equal(
+        formatMoney('0.00000000000000001', { quote: 'BTC', precision: 8 }),
+        '<0.0000000000000001',
+    );
+});
+
+test('normalizes signed zero and keeps large values in plain notation', () => {
+    assert.equal(formatMoney('-0.0000000000000000', { quote: 'BTC' }), '0');
+    assert.equal(formatMoney('1000000000', { quote: 'BTC' }), '1000000000');
+    assert.equal(formatMoney('1e9', { quote: 'BTC' }), '1000000000');
+});
+
+test('requires an explicit quote asset', () => {
+    assert.throws(() => formatMoney('1'), /quote asset/);
+    assert.throws(() => formatMoney('1', { quote: '' }), /quote asset/);
+    assert.throws(() => formatMoney('1', { quote: '   ' }), /quote asset/);
 });
 
 test('adds a plus sign for positive signed amounts only', () => {
-    assert.equal(formatSignedMoney('25.5'), '+25.50');
-    assert.equal(formatSignedMoney('0'), '0.00');
-    assert.equal(formatSignedMoney('-25.5'), '-25.50');
-    assert.equal(formatSignedMoney('-0.001'), '0.00');
+    assert.equal(formatSignedMoney('25.5', { quote: 'USDT' }), '+25.50');
+    assert.equal(formatSignedMoney('0', { quote: 'USDT' }), '0.00');
+    assert.equal(formatSignedMoney('-25.5', { quote: 'USDT' }), '-25.50');
+    assert.equal(formatSignedMoney('-0.001', { quote: 'USDT' }), '>-0.01');
+    assert.equal(formatSignedMoney('0.001', { quote: 'USDT' }), '+<0.01');
 });
 
 test('trims insignificant trailing zeroes from quantities', () => {

@@ -5,6 +5,7 @@ namespace App\Domain\Portfolio;
 use App\Domain\Order\Enums\OrderSide;
 use App\Domain\Portfolio\Exceptions\NegativeInventoryException;
 use App\Domain\Support\Decimal;
+use App\Domain\Support\Symbol;
 use App\Models\Bot;
 use App\Models\Fill;
 use App\Models\InventoryLedgerEntry;
@@ -31,7 +32,9 @@ class InventoryLedger
         $average = Decimal::of($bot->average_entry_price);
         $realized = Decimal::of($bot->realized_pnl);
 
-        [$baseAsset, $quoteAsset] = array_pad(explode('/', $bot->symbol), 2, 'USDT');
+        $pair = Symbol::parse($bot->symbol);
+        $baseAsset = $pair->base;
+        $quoteAsset = $pair->quote;
         $feeCurrency = $fill->fee_currency ?: $quoteAsset;
         $feeInBase = $feeCurrency === $baseAsset;
         $feeInQuote = $feeCurrency === $quoteAsset;

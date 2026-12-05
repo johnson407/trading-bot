@@ -38,6 +38,11 @@ class HandleInertiaRequests extends Middleware
             'flash' => [
                 'status' => fn () => $request->session()->get('status'),
             ],
+            'money' => [
+                'usd_like_quotes' => config('money.usd_like_quotes', []),
+                'max_fraction_digits' => (int) config('money.max_fraction_digits', 16),
+                'default_price_fraction_digits' => (int) config('money.default_price_fraction_digits', 8),
+            ],
         ];
     }
 }

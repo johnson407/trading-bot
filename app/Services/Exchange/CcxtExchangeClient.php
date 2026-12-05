@@ -14,6 +14,7 @@ use App\Domain\Order\Enums\OrderSide;
 use App\Domain\Order\Enums\OrderStatus;
 use App\Domain\Support\Decimal;
 use App\Domain\Support\Number;
+use App\Domain\Support\Symbol;
 use App\Models\Bot;
 use DateTimeImmutable;
 use DateTimeZone;
@@ -173,7 +174,7 @@ class CcxtExchangeClient implements ExchangeClient
                 ['clientOrderId' => $clientOrderId],
             );
 
-            return $this->mapOrder($order);
+            return $this->mapOrder($order, $symbol);
         } catch (Throwable $exception) {
             throw $this->mapper()->map($exception, $this->exchange(), 'createOrder');
         }
@@ -211,7 +212,7 @@ class CcxtExchangeClient implements ExchangeClient
     public function order(Bot $bot, string $symbol, string $exchangeOrderId): ExchangeOrder
     {
         return $this->withRetry('fetchOrder', function () use ($bot, $symbol, $exchangeOrderId) {
-            return $this->mapOrder($this->privateClient($bot)->fetch_order($exchangeOrderId, $symbol));
+            return $this->mapOrder($this->privateClient($bot)->fetch_order($exchangeOrderId, $symbol), $symbol);
         });
     }
 
@@ -220,27 +221,27 @@ class CcxtExchangeClient implements ExchangeClient
         return $this->withRetry('fetchOpenOrders', function () use ($bot, $symbol) {
             $orders = $this->privateClient($bot)->fetch_open_orders($symbol);
 
-            return array_map(fn (array $order) => $this->mapOrder($order), $orders);
+            return array_map(fn (array $order) => $this->mapOrder($order, $symbol), $orders);
         });
     }
 
     /** @param array<string, mixed> $order */
-    public function mapOrder(array $order): ExchangeOrder
+    public function mapOrder(array $order, ?string $requestedSymbol = null): ExchangeOrder
     {
         return ExchangeOrder::make(
-            (string) ($order['id'] ?? ''),
-            (string) ($order['clientOrderId'] ?? ''),
-            $this->mapStatus((string) ($order['status'] ?? 'open')),
-            OrderSide::from((string) ($order['side'] ?? 'buy')),
-            Number::decimalString($order['price'] ?? '0'),
-            Number::decimalString($order['amount'] ?? '0'),
-            Number::decimalString($order['filled'] ?? '0'),
-            isset($order['average']) ? Number::decimalString($order['average']) : null,
-            isset($order['timestamp'])
+            exchangeOrderId: (string) ($order['id'] ?? ''),
+            clientOrderId: (string) ($order['clientOrderId'] ?? ''),
+            status: $this->mapStatus((string) ($order['status'] ?? 'open')),
+            side: OrderSide::from((string) ($order['side'] ?? 'buy')),
+            price: Number::decimalString($order['price'] ?? '0'),
+            quantity: Number::decimalString($order['amount'] ?? '0'),
+            filledQuantity: Number::decimalString($order['filled'] ?? '0'),
+            averagePrice: isset($order['average']) ? Number::decimalString($order['average']) : null,
+            updatedAt: isset($order['timestamp'])
                 ? (new DateTimeImmutable('@'.intdiv((int) $order['timestamp'], 1000)))->setTimezone(new DateTimeZone('UTC'))
                 : null,
             fee: $this->mapFeeCost($order),
-            feeCurrency: $this->mapFeeCurrency($order),
+            feeCurrency: $this->mapFeeCurrency($order, $requestedSymbol),
         );
     }
 
@@ -257,7 +258,7 @@ class CcxtExchangeClient implements ExchangeClient
     }
 
     /** @param array<string, mixed> $order */
-    private function mapFeeCurrency(array $order): string
+    private function mapFeeCurrency(array $order, ?string $requestedSymbol = null): string
     {
         $fee = $order['fee'] ?? ($order['fees'][0] ?? null);
 
@@ -265,9 +266,7 @@ class CcxtExchangeClient implements ExchangeClient
             return (string) $fee['currency'];
         }
 
-        $symbol = (string) ($order['symbol'] ?? '');
-
-        return explode('/', $symbol)[1] ?? 'USDT';
+        return Symbol::quote($requestedSymbol ?? (string) ($order['symbol'] ?? ''));
     }
 
     private function mapStatus(string $status): OrderStatus

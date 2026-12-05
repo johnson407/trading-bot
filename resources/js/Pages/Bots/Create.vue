@@ -510,6 +510,7 @@ const submit = () => {
                                 placeholder="BTC/USDT"
                                 required
                                 :readonly="sourceMode"
+                                @blur="form.symbol = form.symbol.trim().toUpperCase()"
                                 :list="!sourceMode && snapshotMarkets.length ? 'snapshot-symbols' : undefined"
                             />
                             <datalist v-if="!sourceMode && snapshotMarkets.length" id="snapshot-symbols">

@@ -72,6 +72,35 @@ test('uses the quote asset of the selected symbol', () => {
     assert.equal(prefill.display, '1.96');
 });
 
+test('formats a small BTC prefill at the quote amount precision', () => {
+    const result = snapshotResult();
+    result.snapshot.balances[0].free = '0.05';
+
+    const prefill = liveCapitalPrefill({
+        result,
+        symbol: 'ETH/BTC',
+        amountPrecision: 8,
+    });
+
+    assert.equal(prefill.quote, 'BTC');
+    assert.equal(prefill.raw, '0.049');
+    assert.equal(prefill.display, '0.049');
+});
+
+test('keeps the exact BTC prefill amount when the display is untouched', () => {
+    const result = snapshotResult();
+    result.snapshot.balances[0].free = '0.00502347';
+
+    const prefill = liveCapitalPrefill({
+        result,
+        symbol: 'ETH/BTC',
+        amountPrecision: 6,
+    });
+
+    assert.equal(prefill.display, '0.004923');
+    assert.equal(submittedMoney(prefill.display, prefill.display, prefill.raw), prefill.raw);
+});
+
 test('subtracts the absolute reserve floor and refuses exhausted balances', () => {
     const result = snapshotResult();
     result.snapshot.balances[1].free = '100';

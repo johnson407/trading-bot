@@ -16,6 +16,7 @@ import (
 
 	"github.com/johnson407/trading-bot/engine/internal/credentials"
 	"github.com/johnson407/trading-bot/engine/internal/decimal"
+	symbolpkg "github.com/johnson407/trading-bot/engine/internal/symbol"
 )
 
 const (
@@ -137,7 +138,7 @@ func (b *Binance) PlaceLimit(ctx context.Context, request PlaceRequest) (Order, 
 		return Order{}, err
 	}
 
-	return parseBinanceOrder(body)
+	return parseBinanceOrder(body, request.Symbol)
 }
 
 func (b *Binance) Cancel(ctx context.Context, symbol, exchangeOrderID, clientOrderID string) (Order, error) {
@@ -160,7 +161,7 @@ func (b *Binance) Cancel(ctx context.Context, symbol, exchangeOrderID, clientOrd
 
 	// Binance's cancel response is the final order snapshot and carries the
 	// executed quantity, so a cancel must not discard a partial fill.
-	return parseBinanceOrder(body)
+	return parseBinanceOrder(body, symbol)
 }
 
 func (b *Binance) Order(ctx context.Context, symbol, exchangeOrderID string) (Order, error) {
@@ -173,7 +174,7 @@ func (b *Binance) Order(ctx context.Context, symbol, exchangeOrderID string) (Or
 		return Order{}, err
 	}
 
-	return parseBinanceOrder(body)
+	return parseBinanceOrder(body, symbol)
 }
 
 func (b *Binance) OrderByClientID(ctx context.Context, symbol, clientOrderID string) (Order, error) {
@@ -186,7 +187,7 @@ func (b *Binance) OrderByClientID(ctx context.Context, symbol, clientOrderID str
 		return Order{}, err
 	}
 
-	return parseBinanceOrder(body)
+	return parseBinanceOrder(body, symbol)
 }
 
 func (b *Binance) OpenOrders(ctx context.Context, symbol string) ([]Order, error) {
@@ -205,7 +206,7 @@ func (b *Binance) OpenOrders(ctx context.Context, symbol string) ([]Order, error
 
 	orders := make([]Order, 0, len(raw))
 	for _, entry := range raw {
-		order, err := orderFromMap(entry)
+		order, err := orderFromMap(entry, symbol)
 		if err != nil {
 			return nil, b.invalidResponse("openOrders", err)
 		}
@@ -436,16 +437,16 @@ func binanceResponseError(operation string, response *http.Response, body []byte
 	return exchangeError
 }
 
-func parseBinanceOrder(body []byte) (Order, error) {
+func parseBinanceOrder(body []byte, symbol string) (Order, error) {
 	var raw map[string]any
 	if err := decodeJSON(body, &raw); err != nil {
 		return Order{}, err
 	}
 
-	return orderFromMap(raw)
+	return orderFromMap(raw, symbol)
 }
 
-func orderFromMap(raw map[string]any) (Order, error) {
+func orderFromMap(raw map[string]any, symbol string) (Order, error) {
 	price, err := number(raw["price"])
 	if err != nil {
 		return Order{}, err
@@ -470,6 +471,11 @@ func orderFromMap(raw map[string]any) (Order, error) {
 		}
 	}
 
+	quote, err := symbolpkg.Quote(symbol)
+	if err != nil {
+		return Order{}, err
+	}
+
 	order := Order{
 		ExchangeOrderID: stringValue(raw["orderId"]),
 		ClientOrderID:   stringValue(raw["clientOrderId"]),
@@ -479,7 +485,7 @@ func orderFromMap(raw map[string]any) (Order, error) {
 		Quantity:        quantity,
 		FilledQuantity:  filled,
 		AveragePrice:    average,
-		FeeCurrency:     "USDT",
+		FeeCurrency:     quote,
 	}
 
 	if fills, ok := raw["fills"].([]any); ok && len(fills) > 0 {

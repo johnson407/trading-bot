@@ -13,6 +13,7 @@ import (
 	"github.com/johnson407/trading-bot/engine/internal/exchange"
 	"github.com/johnson407/trading-bot/engine/internal/execution"
 	"github.com/johnson407/trading-bot/engine/internal/strategy"
+	symbolpkg "github.com/johnson407/trading-bot/engine/internal/symbol"
 )
 
 var errLiveStoreMissing = errors.New("live store is not configured")
@@ -589,7 +590,11 @@ func (e *LiveExecutor) balanceAllowsStart(ctx context.Context, bot *Bot) error {
 		return err
 	}
 
-	quote := quoteAsset(bot.Symbol)
+	quote, err := symbolpkg.Quote(bot.Symbol)
+	if err != nil {
+		return err
+	}
+
 	available := decimal.Zero()
 	for _, balance := range balances {
 		if balance.Asset == quote {

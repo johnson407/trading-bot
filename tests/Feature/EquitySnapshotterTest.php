@@ -52,6 +52,7 @@ it('sums quote, mark-to-market base, pnl, fees, and bot count for one owner', fu
 
     expect($count)->toBe(1)
         ->and($snapshot->user_id)->toBe($user->id)
+        ->and($snapshot->quote_asset)->toBe('USDT')
         ->and($snapshot->captured_at->toDateTimeString())->toBe('2026-11-22 12:05:00')
         ->and($snapshot->equity)->toBe('2220.00000000')
         ->and($snapshot->quote_value)->toBe('1800.00000000')
@@ -203,6 +204,118 @@ it('uses one bucket for every account in a run and respects a custom interval', 
     expect($snapshots)->toHaveCount(2)
         ->and($snapshots->pluck('captured_at')->map->toDateTimeString()->unique()->all())
         ->toBe(['2026-11-22 12:10:00']);
+});
+
+it('writes one BTC row for a BNB/BTC account and never labels it USDT', function () {
+    $this->travelTo(Carbon::parse('2026-11-22 12:07:30'));
+
+    $user = User::factory()->create();
+    snapshotBot($user, [
+        'symbol' => 'BNB/BTC',
+        'quote_inventory' => '0.5',
+        'base_inventory' => '10',
+        'average_entry_price' => '0.008',
+        'realized_pnl' => '0.000042',
+        'fees_paid' => '0.000001',
+        'settings' => ['mark_price' => '0.01'],
+    ]);
+
+    expect(app(EquitySnapshotter::class)->capture())->toBe(1);
+
+    $snapshot = EquitySnapshot::query()->sole();
+
+    expect($snapshot->quote_asset)->toBe('BTC')
+        ->and($snapshot->quote_value)->toBe('0.50000000')
+        ->and($snapshot->base_value)->toBe('0.10000000')
+        ->and($snapshot->equity)->toBe('0.60000000')
+        ->and($snapshot->realized_pnl)->toBe('0.00004200')
+        ->and($snapshot->fees_paid)->toBe('0.00000100')
+        ->and($snapshot->bot_count)->toBe(1);
+});
+
+it('writes one row per quote asset sharing a mixed-account capture time', function () {
+    $this->travelTo(Carbon::parse('2026-11-22 12:07:30'));
+
+    $user = User::factory()->create();
+    snapshotBot($user, [
+        'symbol' => 'BTC/USDT',
+        'quote_inventory' => '1000',
+        'base_inventory' => '0',
+    ]);
+    snapshotBot($user, [
+        'symbol' => 'BNB/BTC',
+        'quote_inventory' => '0.5',
+        'base_inventory' => '0',
+    ]);
+
+    expect(app(EquitySnapshotter::class)->capture())->toBe(1);
+
+    $rows = EquitySnapshot::query()->orderBy('quote_asset')->get();
+
+    expect($rows)->toHaveCount(2)
+        ->and($rows->pluck('quote_asset')->all())->toBe(['BTC', 'USDT'])
+        ->and($rows->pluck('captured_at')->map->toDateTimeString()->unique()->all())
+        ->toBe(['2026-11-22 12:05:00']);
+
+    $byQuote = $rows->keyBy('quote_asset');
+
+    expect($byQuote['USDT']->quote_value)->toBe('1000.00000000')
+        ->and($byQuote['USDT']->bot_count)->toBe(1)
+        ->and($byQuote['BTC']->quote_value)->toBe('0.50000000')
+        ->and($byQuote['BTC']->bot_count)->toBe(1)
+        ->and($byQuote['BTC']->equity)->not->toBe('1000.50000000');
+});
+
+it('keeps an archived bot in its quote-asset row', function () {
+    $this->travelTo(Carbon::parse('2026-11-22 12:07:30'));
+
+    $user = User::factory()->create();
+    $active = snapshotBot($user, [
+        'symbol' => 'BTC/USDT',
+        'quote_inventory' => '100',
+        'base_inventory' => '0',
+    ]);
+    $archived = snapshotBot($user, [
+        'symbol' => 'BNB/BTC',
+        'quote_inventory' => '0.25',
+        'base_inventory' => '0',
+    ]);
+    $archived->delete();
+
+    app(EquitySnapshotter::class)->capture();
+
+    $byQuote = EquitySnapshot::query()->get()->keyBy('quote_asset');
+
+    expect($byQuote)->toHaveCount(2)
+        ->and($byQuote['USDT']->bot_count)->toBe(1)
+        ->and($byQuote['BTC']->bot_count)->toBe(1)
+        ->and($byQuote['BTC']->quote_value)->toBe('0.25000000');
+});
+
+it('skips a bot with a malformed symbol instead of inventing a quote asset', function () {
+    $this->travelTo(Carbon::parse('2026-11-22 12:07:30'));
+
+    Log::spy();
+
+    $user = User::factory()->create();
+    snapshotBot($user, [
+        'symbol' => 'BTC-BTC',
+        'quote_inventory' => '999',
+    ]);
+    snapshotBot($user, [
+        'symbol' => 'BNB/BTC',
+        'quote_inventory' => '0.5',
+    ]);
+
+    app(EquitySnapshotter::class)->capture();
+
+    $snapshot = EquitySnapshot::query()->sole();
+
+    expect($snapshot->quote_asset)->toBe('BTC')
+        ->and($snapshot->quote_value)->toBe('0.50000000')
+        ->and($snapshot->bot_count)->toBe(1);
+
+    Log::shouldHaveReceived('warning');
 });
 
 it('skips a user whose loaded bot collection is empty', function () {

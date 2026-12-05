@@ -242,3 +242,10 @@ it('rejects runs that are not completed', function () {
 
     app(BacktestBotPrefill::class)->fromRun($run);
 })->throws(InvalidArgumentException::class);
+
+it('rejects a legacy snapshot with an empty symbol', function () {
+    $snapshot = backtestToBotSnapshot('simple-grid', []);
+    $snapshot['bot']['symbol'] = '';
+
+    expect(app(App\Services\Backtest\BacktestBotPrefill::class)->supports($snapshot))->toBeFalse();
+});

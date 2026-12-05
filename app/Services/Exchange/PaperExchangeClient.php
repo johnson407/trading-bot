@@ -11,8 +11,10 @@ use App\Domain\Exchange\ValueObjects\PaperFill;
 use App\Domain\Order\Enums\OrderSide;
 use App\Domain\Order\Enums\OrderStatus;
 use App\Domain\Support\Decimal;
+use App\Domain\Support\Symbol;
 use App\Models\Bot;
 use App\Models\Order;
+use InvalidArgumentException;
 
 class PaperExchangeClient implements ExchangeClient
 {
@@ -76,9 +78,15 @@ class PaperExchangeClient implements ExchangeClient
      * @param  iterable<Order>  $orders
      * @return list<PaperFill>
      */
-    public function qualifyingFills(MarketData $market, iterable $orders, Decimal|string $feeRate = '0'): array
+    public function qualifyingFills(MarketData $market, iterable $orders, Decimal|string $feeRate = '0', ?string $symbol = null): array
     {
         $feeRate = Decimal::of($feeRate);
+
+        if ($symbol === null) {
+            throw new InvalidArgumentException('A symbol is required to determine the paper fill fee currency.');
+        }
+
+        $feeCurrency = Symbol::quote($symbol);
         $qualifying = [];
 
         foreach ($orders as $order) {
@@ -105,7 +113,7 @@ class PaperExchangeClient implements ExchangeClient
             return $distanceA->compare($distanceB) ?: Decimal::of($a->price)->compare($b->price);
         });
 
-        return array_map(function (Order $order) use ($feeRate, $market) {
+        return array_map(function (Order $order) use ($feeRate, $market, $feeCurrency) {
             $quantity = Decimal::of($order->quantity)->sub($order->filled_quantity);
             $limit = Decimal::of($order->price);
             $price = $limit;
@@ -127,7 +135,7 @@ class PaperExchangeClient implements ExchangeClient
                 $price,
                 $quantity,
                 $fee,
-                'USDT',
+                $feeCurrency,
             );
         }, $qualifying);
     }

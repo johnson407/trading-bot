@@ -54,6 +54,55 @@ it('provides a factory state for a specific capture time', function () {
     expect($snapshot->captured_at->toDateTimeString())->toBe('2026-11-20 08:30:00');
 });
 
+it('adds the nullable quote asset column and its indexes', function () {
+    expect(Schema::hasColumn('equity_snapshots', 'quote_asset'))->toBeTrue();
+
+    $indexes = collect(Schema::getIndexes('equity_snapshots'))->pluck('name');
+
+    expect($indexes)
+        ->toContain('equity_snapshots_user_id_captured_at_quote_asset_unique')
+        ->toContain('equity_snapshots_user_captured_legacy_unique')
+        ->toContain('equity_snapshots_quote_asset_index');
+});
+
+it('stores a quote asset and defaults the factory to USDT', function () {
+    $snapshot = EquitySnapshot::factory()->create();
+
+    expect($snapshot->fresh()->quote_asset)->toBe('USDT');
+});
+
+it('marks factory snapshots as legacy with a null quote asset', function () {
+    $snapshot = EquitySnapshot::factory()->legacy()->create();
+
+    expect($snapshot->fresh()->quote_asset)->toBeNull();
+});
+
+it('allows one row per owner, capture time, and quote asset', function () {
+    $user = User::factory()->create();
+
+    EquitySnapshot::factory()->for($user)->at('2026-11-22 12:05:00')->create([
+        'quote_asset' => 'USDT',
+    ]);
+    EquitySnapshot::factory()->for($user)->at('2026-11-22 12:05:00')->create([
+        'quote_asset' => 'BTC',
+    ]);
+
+    expect(EquitySnapshot::query()->count())->toBe(2);
+
+    expect(fn () => EquitySnapshot::factory()->for($user)->at('2026-11-22 12:05:00')->create([
+        'quote_asset' => 'BTC',
+    ]))->toThrow(QueryException::class);
+});
+
+it('allows only one legacy row per owner and capture time', function () {
+    $user = User::factory()->create();
+
+    EquitySnapshot::factory()->for($user)->legacy()->at('2026-11-22 12:05:00')->create();
+
+    expect(fn () => EquitySnapshot::factory()->for($user)->legacy()->at('2026-11-22 12:05:00')->create())
+        ->toThrow(QueryException::class);
+});
+
 it('rolls the equity snapshots migration down and back up', function () {
     $migration = require database_path('migrations/2026_11_22_000400_create_equity_snapshots_table.php');
 

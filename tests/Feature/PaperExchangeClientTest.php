@@ -37,7 +37,7 @@ it('fills buy and sell orders when the market crosses their limit', function () 
         'status' => OrderStatus::Open,
     ]);
 
-    $fills = $paper->qualifyingFills($market, [$buy, $sell]);
+    $fills = $paper->qualifyingFills($market, [$buy, $sell], '0', 'BTC/USDT');
 
     expect($fills)->toHaveCount(1)
         ->and($fills[0]->side)->toBe(OrderSide::Buy)
@@ -56,7 +56,7 @@ it('fills a gapped sell at the better market price', function () {
         'status' => OrderStatus::Open,
     ]);
 
-    $fill = $paper->qualifyingFills($market, [$order])[0];
+    $fill = $paper->qualifyingFills($market, [$order], '0', 'BTC/USDT')[0];
 
     expect($fill->price->toString())->toBe('115');
 });
@@ -81,7 +81,7 @@ it('returns multiple qualifying levels in market-distance order', function () {
         'status' => OrderStatus::Open,
     ]);
 
-    $fills = $paper->qualifyingFills($market, [$far, $near]);
+    $fills = $paper->qualifyingFills($market, [$far, $near], '0', 'BTC/USDT');
 
     expect($fills)->toHaveCount(2)
         ->and($fills[0]->clientOrderId)->toBe($far->client_order_id)
@@ -99,11 +99,43 @@ it('calculates configurable paper fees at the fill price', function () {
         'status' => OrderStatus::Open,
     ]);
 
-    $fill = $paper->qualifyingFills($market, [$order], '0.001')[0];
+    $fill = $paper->qualifyingFills($market, [$order], '0.001', 'BTC/USDT')[0];
 
     expect($fill->price->toString())->toBe('90')
         ->and($fill->fee->toString())->toBe('0.18')
         ->and($fill->feeCurrency)->toBe('USDT');
+});
+
+it('records a BNB/BTC paper fee in BTC', function () {
+    $paper = new PaperExchangeClient(new FakeExchangeClient(price: '0.008'));
+    $market = MarketData::make('BNB/BTC', '0.008');
+    $order = Order::factory()->make([
+        'side' => OrderSide::Buy,
+        'price' => '0.009',
+        'quantity' => '10',
+        'filled_quantity' => '0',
+        'status' => OrderStatus::Open,
+    ]);
+
+    $fill = $paper->qualifyingFills($market, [$order], '0.001', 'BNB/BTC')[0];
+
+    expect($fill->fee->toString())->toBe('0.00008')
+        ->and($fill->feeCurrency)->toBe('BTC');
+});
+
+it('rejects paper fills when the pair symbol is missing', function () {
+    $paper = new PaperExchangeClient(new FakeExchangeClient(price: '95'));
+    $market = MarketData::make('BTC/USDT', '95');
+    $order = Order::factory()->make([
+        'side' => OrderSide::Buy,
+        'price' => '100',
+        'quantity' => '1',
+        'filled_quantity' => '0',
+        'status' => OrderStatus::Open,
+    ]);
+
+    expect(fn () => $paper->qualifyingFills($market, [$order]))
+        ->toThrow(InvalidArgumentException::class);
 });
 
 it('rejects private and order-placing calls in paper mode', function (string $method) {

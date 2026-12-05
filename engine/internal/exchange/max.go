@@ -16,6 +16,7 @@ import (
 
 	"github.com/johnson407/trading-bot/engine/internal/credentials"
 	"github.com/johnson407/trading-bot/engine/internal/decimal"
+	symbolpkg "github.com/johnson407/trading-bot/engine/internal/symbol"
 )
 
 const maxProductionURL = "https://max-api.maicoin.com"
@@ -81,7 +82,7 @@ func (m *MAX) PlaceLimit(ctx context.Context, request PlaceRequest) (Order, erro
 		return Order{}, err
 	}
 
-	return parseMAXOrder(body)
+	return parseMAXOrder(body, request.Symbol)
 }
 
 func (m *MAX) Cancel(ctx context.Context, symbol, exchangeOrderID, clientOrderID string) (Order, error) {
@@ -102,7 +103,7 @@ func (m *MAX) Cancel(ctx context.Context, symbol, exchangeOrderID, clientOrderID
 		return Order{}, err
 	}
 
-	return parseMAXOrder(body)
+	return parseMAXOrder(body, symbol)
 }
 
 func (m *MAX) Order(ctx context.Context, symbol, exchangeOrderID string) (Order, error) {
@@ -115,7 +116,7 @@ func (m *MAX) Order(ctx context.Context, symbol, exchangeOrderID string) (Order,
 		return Order{}, err
 	}
 
-	return parseMAXOrder(body)
+	return parseMAXOrder(body, symbol)
 }
 
 func (m *MAX) OrderByClientID(ctx context.Context, symbol, clientOrderID string) (Order, error) {
@@ -128,7 +129,7 @@ func (m *MAX) OrderByClientID(ctx context.Context, symbol, clientOrderID string)
 		return Order{}, err
 	}
 
-	return parseMAXOrder(body)
+	return parseMAXOrder(body, symbol)
 }
 
 func (m *MAX) OpenOrders(ctx context.Context, symbol string) ([]Order, error) {
@@ -148,7 +149,7 @@ func (m *MAX) OpenOrders(ctx context.Context, symbol string) ([]Order, error) {
 
 	orders := make([]Order, 0, len(raw))
 	for _, entry := range raw {
-		order, err := orderFromMAXMap(entry)
+		order, err := orderFromMAXMap(entry, symbol)
 		if err != nil {
 			return nil, m.invalidResponse("openOrders", err)
 		}
@@ -348,16 +349,16 @@ func (m *MAX) invalidResponse(operation string, err error) *Error {
 	return &Error{Type: ErrorUnknown, Exchange: m.Exchange(), Operation: operation, Message: credentials.SafeError(err, m.apiKey, m.apiSecret)}
 }
 
-func parseMAXOrder(body []byte) (Order, error) {
+func parseMAXOrder(body []byte, symbol string) (Order, error) {
 	var raw map[string]any
 	if err := decodeJSON(body, &raw); err != nil {
 		return Order{}, err
 	}
 
-	return orderFromMAXMap(raw)
+	return orderFromMAXMap(raw, symbol)
 }
 
-func orderFromMAXMap(raw map[string]any) (Order, error) {
+func orderFromMAXMap(raw map[string]any, symbol string) (Order, error) {
 	price, err := number(raw["price"])
 	if err != nil {
 		return Order{}, err
@@ -375,6 +376,11 @@ func orderFromMAXMap(raw map[string]any) (Order, error) {
 
 	average, _ := numberOptional(raw["avg_price"])
 
+	quote, err := symbolpkg.Quote(symbol)
+	if err != nil {
+		return Order{}, err
+	}
+
 	order := Order{
 		ExchangeOrderID: stringValue(raw["id"]),
 		ClientOrderID:   stringValue(raw["client_oid"]),
@@ -384,7 +390,7 @@ func orderFromMAXMap(raw map[string]any) (Order, error) {
 		Quantity:        quantity,
 		FilledQuantity:  filled,
 		AveragePrice:    average,
-		FeeCurrency:     "USDT",
+		FeeCurrency:     quote,
 	}
 
 	if fee, feeErr := numberOptional(raw["fee"]); feeErr == nil && !fee.IsZero() {

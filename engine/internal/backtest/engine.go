@@ -5,12 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"strings"
 	"time"
 
 	"github.com/johnson407/trading-bot/engine/internal/decimal"
 	"github.com/johnson407/trading-bot/engine/internal/execution"
 	"github.com/johnson407/trading-bot/engine/internal/strategy"
+	symbolpkg "github.com/johnson407/trading-bot/engine/internal/symbol"
 )
 
 // Defaults mirror config/backtest.php.
@@ -92,7 +92,11 @@ func (e *Engine) RunContext(ctx context.Context, configuration Configuration, ca
 		return Result{}, err
 	}
 
-	quoteAsset := quoteAsset(configuration.Symbol)
+	quoteAsset, err := symbolpkg.Quote(configuration.Symbol)
+	if err != nil {
+		return Result{}, err
+	}
+
 	portfolio := NewInMemoryPortfolio(configuration.CapitalAllocation)
 	book := NewSimulatedOrderBook(quoteAsset)
 	riskGuard := NewBacktestRiskGuard(configuration.RiskLimits, configuration.FeeRate)
@@ -572,15 +576,6 @@ func dailyLossBreached(
 	)
 
 	return decision.Action != execution.RiskNone
-}
-
-func quoteAsset(symbol string) string {
-	parts := strings.Split(symbol, "/")
-	if len(parts) < 2 {
-		return "USDT"
-	}
-
-	return parts[1]
 }
 
 func timePointer(value time.Time) *time.Time {

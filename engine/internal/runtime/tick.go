@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"bytes"
@@ -14,6 +13,7 @@ import (
 	"github.com/johnson407/trading-bot/engine/internal/decimal"
 	"github.com/johnson407/trading-bot/engine/internal/execution"
 	"github.com/johnson407/trading-bot/engine/internal/strategy"
+	symbolpkg "github.com/johnson407/trading-bot/engine/internal/symbol"
 )
 
 // TickBot evaluates one bot once. It serializes with control commands for the
@@ -1554,6 +1554,11 @@ func (r *Runtime) recordPaperFillsBatch(ctx context.Context, bot *Bot, fills []e
 	var activity []ActivityEvent
 	at := r.now()
 
+	quoteCurrency, err := symbolpkg.Quote(bot.Symbol)
+	if err != nil {
+		return nil, err
+	}
+
 	for _, fill := range fills {
 		order := byClient[fill.ClientOrderID]
 		remaining := order.Quantity.Sub(order.FilledQuantity)
@@ -1562,7 +1567,7 @@ func (r *Runtime) recordPaperFillsBatch(ctx context.Context, bot *Bot, fills []e
 		if !fill.Quantity.Equals(remaining) || !fill.Quantity.IsPositive() || !paperFillAllowed(&running, fill) {
 			continue
 		}
-		fill.FeeCurrency = quoteAsset(bot.Symbol)
+		fill.FeeCurrency = quoteCurrency
 
 		baseBefore, quoteBefore := portfolio.Base, portfolio.Quote
 		if err := portfolio.Apply(fill); err != nil {
@@ -1645,6 +1650,11 @@ func (r *Runtime) processPaperFills(ctx context.Context, bot *Bot, active *gridS
 		}
 	}
 
+	quoteCurrency, err := symbolpkg.Quote(bot.Symbol)
+	if err != nil {
+		return nil, err
+	}
+
 	var eligible []execution.Order
 	byClient := map[string]openOrder{}
 	for _, order := range orders {
@@ -1713,7 +1723,7 @@ func (r *Runtime) processPaperFills(ctx context.Context, bot *Bot, active *gridS
 			 VALUES ($1, $2, 'paper', $3, $4, $5, $6, $7, $8, now(), now(), now())
 			 ON CONFLICT (exchange, exchange_fill_id) DO NOTHING
 			 RETURNING id`,
-			bot.ID, order.ID, fill.ClientOrderID, string(fill.Side), fill.Price.String(), fill.Quantity.String(), fill.Fee.String(), quoteAsset(bot.Symbol),
+			bot.ID, order.ID, fill.ClientOrderID, string(fill.Side), fill.Price.String(), fill.Quantity.String(), fill.Fee.String(), quoteCurrency,
 		).Scan(&fillID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			_ = tx.Rollback(ctx)
@@ -1770,14 +1780,6 @@ func (r *Runtime) processPaperFills(ctx context.Context, bot *Bot, active *gridS
 	}
 
 	return applied, nil
-}
-
-func quoteAsset(symbol string) string {
-	parts := strings.SplitN(symbol, "/", 2)
-	if len(parts) == 2 && parts[1] != "" {
-		return parts[1]
-	}
-	return "USDT"
 }
 
 // paperFillAllowed preserves the fill-time inventory guards: a sell may not
