@@ -158,6 +158,7 @@ export function reanchorForSymbol({
         current.trailing_distance = '';
         current.min_spacing = '';
         current.max_spacing = '';
+        current.initial_spacing = '';
         current.max_order_quantity = '';
 
         if (spacingType !== 'geometric') {
@@ -176,6 +177,7 @@ export function reanchorForSymbol({
     current.trailing_distance = scaleValue(current.trailing_distance, ratio);
     current.min_spacing = scaleValue(current.min_spacing, ratio);
     current.max_spacing = scaleValue(current.max_spacing, ratio);
+    current.initial_spacing = scaleValue(current.initial_spacing, ratio);
 
     const orderQuantity = deriveOrderQuantity({
         capital: current.capital_allocation,
@@ -262,6 +264,15 @@ export function previewPayload({ setupMode, form, presetKey }) {
         recalculation_interval_seconds: form.recalculation_interval_seconds,
         spacing_hysteresis_percent: form.spacing_hysteresis_percent,
     };
+}
+
+/**
+ * True while the form's price-dependent geometry still belongs to a previous
+ * symbol. Preview and save must wait until market anchoring completes for the
+ * current symbol, otherwise a slow or failed fetch can submit stale values.
+ */
+export function marketAnchoringPending({ loading = false, anchoredSymbol = null, symbol } = {}) {
+    return loading === true || anchoredSymbol !== symbol;
 }
 
 export function hiddenFields(strategyKey) {

@@ -140,8 +140,12 @@ it('renders one equity series per quote asset without a combined headline', func
     expect($page)
         ->toContain('v-for="series in equitySeriesByQuote"')
         ->toContain('Account equity ({{ series.quote_asset }})')
+        ->toContain('v-if="pnlByQuote.length"')
         ->toContain('v-for="group in pnlByQuote"')
+        ->toContain('pnl_by_quote:')
+        ->toContain('props.pnl_by_quote')
         ->toContain('Realized P&amp;L ({{ group.quote_asset }})')
+        ->toContain('signedMoney(group.realized_pnl, group.quote_asset)')
         ->not->toContain('formatSignedMoney(summary.realized_pnl)')
         ->not->toContain('formatMoney(equityHistory.latest.equity)');
 });

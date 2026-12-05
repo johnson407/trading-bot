@@ -12,8 +12,14 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 
 uses(RefreshDatabase::class);
 
-function ledgerFill(Bot $bot, OrderSide $side, string $price, string $quantity, string $fee = '0'): Fill
-{
+function ledgerFill(
+    Bot $bot,
+    OrderSide $side,
+    string $price,
+    string $quantity,
+    string $fee = '0',
+    ?string $feeCurrency = null,
+): Fill {
     $order = Order::factory()->for($bot)->create([
         'side' => $side,
         'price' => $price,
@@ -27,6 +33,7 @@ function ledgerFill(Bot $bot, OrderSide $side, string $price, string $quantity, 
         'price' => $price,
         'quantity' => $quantity,
         'fee' => $fee,
+        'fee_currency' => $feeCurrency ?? 'USDT',
     ]);
 }
 
@@ -60,6 +67,48 @@ it('tracks average-cost inventory and exact realized pnl across fills', function
         ->and(Decimal::of($bot->realized_pnl)->toString())->toBe('49')
         ->and(Decimal::of($bot->fees_paid)->toString())->toBe('1')
         ->and($bot->inventoryLedgerEntries()->count())->toBe(4);
+});
+
+it('ignores a BNB base-asset fee instead of deducting inventory or inventing quote value', function () {
+    $bot = Bot::factory()->create([
+        'symbol' => 'BNB/BTC',
+        'base_inventory' => '0',
+        'quote_inventory' => '1',
+        'average_entry_price' => '0',
+        'realized_pnl' => '0',
+        'fees_paid' => '0',
+    ]);
+    $ledger = app(InventoryLedger::class);
+
+    $entry = $ledger->apply($bot, ledgerFill($bot, OrderSide::Buy, '0.5', '2', '0.01', 'BNB'));
+    $bot->refresh();
+
+    expect(Decimal::of($bot->base_inventory)->toString())->toBe('2')
+        ->and(Decimal::of($bot->quote_inventory)->toString())->toBe('0')
+        ->and(Decimal::of($bot->realized_pnl)->toString())->toBe('0')
+        ->and(Decimal::of($bot->fees_paid)->toString())->toBe('0')
+        ->and(Decimal::of($entry->base_delta)->toString())->toBe('2')
+        ->and(Decimal::of($entry->quote_delta)->toString())->toBe('-1');
+});
+
+it('does not charge a third-asset fee to quote pnl', function () {
+    $bot = Bot::factory()->create([
+        'base_inventory' => '1',
+        'quote_inventory' => '0',
+        'average_entry_price' => '100',
+        'realized_pnl' => '0',
+        'fees_paid' => '0',
+    ]);
+    $ledger = app(InventoryLedger::class);
+
+    $entry = $ledger->apply($bot, ledgerFill($bot, OrderSide::Sell, '150', '1', '0.02', 'BNB'));
+    $bot->refresh();
+
+    expect(Decimal::of($bot->base_inventory)->toString())->toBe('0')
+        ->and(Decimal::of($bot->quote_inventory)->toString())->toBe('150')
+        ->and(Decimal::of($bot->realized_pnl)->toString())->toBe('50')
+        ->and(Decimal::of($bot->fees_paid)->toString())->toBe('0')
+        ->and(Decimal::of($entry->quote_delta)->toString())->toBe('150');
 });
 
 it('computes unrealized pnl from the mark price', function () {

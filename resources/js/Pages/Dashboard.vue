@@ -26,6 +26,10 @@ const props = defineProps({
         type: Object,
         required: true,
     },
+    pnl_by_quote: {
+        type: Array,
+        default: () => [],
+    },
 });
 
 const page = usePage();

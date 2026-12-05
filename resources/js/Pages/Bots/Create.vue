@@ -5,12 +5,20 @@ import InputLabel from '@/Components/InputLabel.vue';
 import PlanPreview from '@/Components/PlanPreview.vue';
 import PrimaryButton from '@/Components/PrimaryButton.vue';
 import TextInput from '@/Components/TextInput.vue';
-import { hiddenFields, marketNotice, mergeDerivedValues, previewPayload, reanchorForSymbol } from '@/Support/botSetup.js';
+import {
+    hiddenFields,
+    marketAnchoringPending,
+    marketNotice,
+    mergeDerivedValues,
+    previewPayload,
+    reanchorForSymbol,
+} from '@/Support/botSetup.js';
 import {
     balanceContext,
     capturedAtLabel,
     isPositiveDecimal,
     liveCapitalPrefill,
+    reconcilePrefill,
     restorePaperCapital,
     shouldApplyPrefill,
     snapshotMatchesCredential,
@@ -87,6 +95,16 @@ const form = useForm({
     live_confirmation: '',
 });
 
+// Symbol whose market geometry is currently anchored in the form. While this
+// lags form.symbol, preview and save stay blocked so a slow or failed market
+// fetch cannot submit the previous symbol's center, spacing, or order size.
+const anchoredSymbol = ref(sourceMode.value ? form.symbol : null);
+const marketPending = computed(() => marketAnchoringPending({
+    loading: marketLoading.value,
+    anchoredSymbol: anchoredSymbol.value,
+    symbol: form.symbol,
+}));
+
 const accountSnapshot = ref(props.snapshot ?? null);
 const snapshotLoading = ref(false);
 const snapshotError = ref('');
@@ -129,12 +147,21 @@ function schedulePreview() {
     previewTimer = setTimeout(fetchPreview, 250);
 }
 
+function resetPreview() {
+    clearTimeout(previewTimer);
+    previewRequest++;
+    preview.value = null;
+    previewError.value = '';
+    previewLoading.value = false;
+}
+
 async function fetchPreview() {
-    if (!priceReady.value) {
+    if (!priceReady.value || marketPending.value) {
         return;
     }
 
     const requestId = ++previewRequest;
+    const requestSymbol = form.symbol;
     previewLoading.value = true;
 
     try {
@@ -143,7 +170,7 @@ async function fetchPreview() {
             previewPayload({ setupMode: setupMode.value, form, presetKey: presetKey.value }),
         );
 
-        if (requestId !== previewRequest) {
+        if (requestId !== previewRequest || requestSymbol !== form.symbol) {
             return;
         }
 
@@ -155,10 +182,11 @@ async function fetchPreview() {
             applyValues(data.values);
         }
     } catch (error) {
-        if (requestId !== previewRequest) {
+        if (requestId !== previewRequest || requestSymbol !== form.symbol) {
             return;
         }
 
+        preview.value = null;
         previewError.value = error?.response?.data?.message ?? 'Preview is unavailable right now.';
     } finally {
         if (requestId === previewRequest) {
@@ -200,6 +228,7 @@ async function fetchMarketForSymbol(symbol, { previousSymbol = null, force = fal
         }
 
         marketAvailable.value = data.available;
+        anchoredSymbol.value = symbol;
 
         applyMarketAnchoring({
             previousSymbol,
@@ -212,6 +241,7 @@ async function fetchMarketForSymbol(symbol, { previousSymbol = null, force = fal
         }
 
         marketAvailable.value = false;
+        anchoredSymbol.value = symbol;
         applyMarketAnchoring({ previousSymbol, force, market: null });
     } finally {
         if (requestId === marketRequest) {
@@ -343,6 +373,18 @@ function applyLiveCapitalPrefill() {
         return;
     }
 
+    const reconciled = reconcilePrefill({
+        prefill: capitalPrefill.value,
+        symbol: form.symbol,
+        capital: form.capital_allocation,
+        capitalTouched: capitalTouched.value,
+    });
+    capitalPrefill.value = reconciled.prefill;
+
+    if (reconciled.capital !== form.capital_allocation) {
+        form.capital_allocation = reconciled.capital;
+    }
+
     const next = liveCapitalPrefill({
         result: accountSnapshot.value,
         symbol: form.symbol,
@@ -351,6 +393,7 @@ function applyLiveCapitalPrefill() {
     });
 
     if (next === null) {
+        capitalPrefill.value = null;
         livePrefillHint.value =
             accountSnapshot.value === null || snapshotLoading.value
                 ? ''
@@ -412,6 +455,7 @@ watch(
             return;
         }
 
+        resetPreview();
         void fetchMarketForSymbol(next, { previousSymbol: previous, force: false });
     },
 );
@@ -447,7 +491,7 @@ watch(
         form.spacing_hysteresis_percent,
     ],
     () => {
-        if (!applyingValues.value && priceReady.value) {
+        if (!applyingValues.value && priceReady.value && !marketPending.value) {
             schedulePreview();
         }
     },
@@ -457,6 +501,10 @@ watch(
 onBeforeUnmount(() => clearTimeout(previewTimer));
 
 const submit = () => {
+    if (!priceReady.value || marketPending.value) {
+        return;
+    }
+
     form.transform((data) => {
         const payload = { ...data };
 
@@ -464,6 +512,7 @@ const submit = () => {
             !sourceMode.value &&
             form.mode === 'live' &&
             capitalPrefill.value !== null &&
+            capitalPrefill.value.quote === previewQuote.value &&
             !capitalTouched.value
         ) {
             // The untouched field shows the two-decimal presentation, but the
@@ -966,7 +1015,7 @@ const submit = () => {
 
                     <div class="flex items-center justify-end gap-4">
                         <Link :href="route('bots.index')" class="text-sm text-slate-300 underline">Cancel</Link>
-                        <PrimaryButton :disabled="form.processing || !priceReady">Create bot</PrimaryButton>
+                        <PrimaryButton :disabled="form.processing || !priceReady || marketPending">Create bot</PrimaryButton>
                     </div>
                 </form>
             </div>

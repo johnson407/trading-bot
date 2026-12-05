@@ -622,7 +622,10 @@ it('re-anchors the create form instead of submitting the fixed BTC/USDT placehol
         ->toContain('fetchMarketForSymbol')
         ->toContain('previousSymbol')
         ->toContain('!symbolWatcherReady.value || sourceMode.value')
-        ->toContain(':disabled="form.processing || !priceReady"')
+        ->toContain('marketAnchoringPending')
+        ->toContain('const marketPending = computed')
+        ->toContain('resetPreview()')
+        ->toContain(':disabled="form.processing || !priceReady || marketPending"')
         ->not->toContain("center_price: '50000'");
 });
 

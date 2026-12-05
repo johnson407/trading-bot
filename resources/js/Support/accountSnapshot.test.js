@@ -7,6 +7,7 @@ import {
     computeReserveCapital,
     liveCapitalPrefill,
     quoteAsset,
+    reconcilePrefill,
     restorePaperCapital,
     shouldApplyPrefill,
     snapshotMatchesCredential,
@@ -153,6 +154,37 @@ test('restores paper capital on live to paper only while untouched', () => {
     assert.equal(
         restorePaperCapital({ capital: '980.00', capitalTouched: false, prefill: null, paperCapital: '1000' }),
         '980.00',
+    );
+});
+
+test('drops a prefill that belongs to the previous quote asset', () => {
+    const usdtPrefill = { quote: 'USDT', raw: '980', display: '980.00' };
+
+    assert.deepEqual(
+        reconcilePrefill({
+            prefill: usdtPrefill,
+            symbol: 'ETH/BTC',
+            capital: '980.00',
+        }),
+        { prefill: null, capital: '' },
+    );
+
+    assert.deepEqual(
+        reconcilePrefill({
+            prefill: usdtPrefill,
+            symbol: 'ETH/BTC',
+            capital: '1200.00',
+        }),
+        { prefill: null, capital: '1200.00' },
+    );
+
+    assert.deepEqual(
+        reconcilePrefill({
+            prefill: usdtPrefill,
+            symbol: 'ETH/USDT',
+            capital: '980.00',
+        }),
+        { prefill: usdtPrefill, capital: '980.00' },
     );
 });
 

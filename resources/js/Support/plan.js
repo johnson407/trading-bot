@@ -18,6 +18,21 @@ export function planLevels(plan, { quote, pricePrecision = null, amountPrecision
     }));
 }
 
+/**
+ * Raw fallbacks used when the quote asset is not known yet. They keep the
+ * preview readable without asking formatMoney for a missing quote.
+ */
+export function rawPlanLevels(plan) {
+    return (plan?.levels ?? []).map((level) => ({
+        key: `${level.side}-${level.sequence}`,
+        sequence: level.sequence,
+        side: level.side,
+        price: String(level.price ?? '—'),
+        quantity: level.quantity,
+        notional: String(level.notional ?? '—'),
+    }));
+}
+
 export function planSummary(plan, { quote, amountPrecision = null } = {}) {
     return {
         orderCount: plan?.order_count ?? 0,
@@ -33,6 +48,15 @@ export function planSummary(plan, { quote, amountPrecision = null } = {}) {
     };
 }
 
+export function rawPlanSummary(plan) {
+    return {
+        orderCount: plan?.order_count ?? 0,
+        levelsPerSide: plan?.levels_per_side ?? 0,
+        buyNotional: String(plan?.buy_notional ?? '—'),
+        sellNotional: String(plan?.sell_notional ?? '—'),
+    };
+}
+
 export function limitUsage(plan, limits, { quote, amountPrecision = null } = {}) {
     return {
         orders: `${plan?.order_count ?? 0} of ${limits?.max_open_orders ?? 0}`,
@@ -43,6 +67,13 @@ export function limitUsage(plan, limits, { quote, amountPrecision = null } = {})
             quote,
             precision: amountPrecision,
         })}`,
+    };
+}
+
+export function rawLimitUsage(plan, limits) {
+    return {
+        orders: `${plan?.order_count ?? 0} of ${limits?.max_open_orders ?? 0}`,
+        position: `${String(plan?.buy_notional ?? '—')} of ${String(limits?.max_position_notional ?? '—')}`,
     };
 }
 

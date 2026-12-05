@@ -1,7 +1,17 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { errorMessages, limitUsage, planLevels, planSummary, warningItems, warningMessages } from './plan.js';
+import {
+    errorMessages,
+    limitUsage,
+    planLevels,
+    planSummary,
+    rawLimitUsage,
+    rawPlanLevels,
+    rawPlanSummary,
+    warningItems,
+    warningMessages,
+} from './plan.js';
 
 const plan = {
     levels: [
@@ -115,6 +125,39 @@ test('keeps warning codes so the UI can link to the right setting', () => {
         warningItems([{ code: 'plan.max_position_notional', message: 'Position is over the limit.' }]),
         [{ code: 'plan.max_position_notional', message: 'Position is over the limit.' }],
     );
+});
+
+test('falls back to raw values while the quote asset is unknown', () => {
+    assert.deepEqual(rawPlanLevels(plan), [
+        {
+            key: 'buy-1',
+            sequence: 1,
+            side: 'buy',
+            price: '49900',
+            quantity: '0.001',
+            notional: '49.9',
+        },
+        {
+            key: 'sell-2',
+            sequence: 2,
+            side: 'sell',
+            price: '50100',
+            quantity: '0.001',
+            notional: '50.1',
+        },
+    ]);
+    assert.deepEqual(rawPlanSummary(plan), {
+        orderCount: 2,
+        levelsPerSide: 1,
+        buyNotional: '49.9',
+        sellNotional: '50.1',
+    });
+    assert.deepEqual(rawLimitUsage(plan, limits), {
+        orders: '2 of 20',
+        position: '49.9 of 1000',
+    });
+    assert.deepEqual(rawPlanLevels(null), []);
+    assert.equal(rawPlanSummary(null).buyNotional, '—');
 });
 
 test('handles a missing plan', () => {

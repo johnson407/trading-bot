@@ -3,7 +3,16 @@ import { Link } from '@inertiajs/vue3';
 import { computed } from 'vue';
 
 import { formatMoney } from '@/Support/money.js';
-import { errorMessages, limitUsage, planLevels, planSummary, warningItems } from '@/Support/plan.js';
+import {
+    errorMessages,
+    limitUsage,
+    planLevels,
+    planSummary,
+    rawLimitUsage,
+    rawPlanLevels,
+    rawPlanSummary,
+    warningItems,
+} from '@/Support/plan.js';
 
 const props = defineProps({
     plan: { type: Object, default: null },
@@ -27,19 +36,25 @@ const money = (value, precisionType = 'amount') => {
     });
 };
 
-const levels = computed(() => planLevels(props.plan, {
-    quote: props.quote,
-    pricePrecision: props.pricePrecision,
-    amountPrecision: props.amountPrecision,
-}));
-const summary = computed(() => planSummary(props.plan, {
-    quote: props.quote,
-    amountPrecision: props.amountPrecision,
-}));
-const usage = computed(() => limitUsage(props.plan, props.limits, {
-    quote: props.quote,
-    amountPrecision: props.amountPrecision,
-}));
+const levels = computed(() => (props.quote
+    ? planLevels(props.plan, {
+        quote: props.quote,
+        pricePrecision: props.pricePrecision,
+        amountPrecision: props.amountPrecision,
+    })
+    : rawPlanLevels(props.plan)));
+const summary = computed(() => (props.quote
+    ? planSummary(props.plan, {
+        quote: props.quote,
+        amountPrecision: props.amountPrecision,
+    })
+    : rawPlanSummary(props.plan)));
+const usage = computed(() => (props.quote
+    ? limitUsage(props.plan, props.limits, {
+        quote: props.quote,
+        amountPrecision: props.amountPrecision,
+    })
+    : rawLimitUsage(props.plan, props.limits)));
 const errors = computed(() => errorMessages(props.plan?.errors));
 const warnings = computed(() => warningItems(props.plan?.warnings));
 const limitWarningCodes = ['plan.max_open_orders', 'plan.max_position_notional'];

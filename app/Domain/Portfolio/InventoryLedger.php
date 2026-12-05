@@ -33,40 +33,36 @@ class InventoryLedger
         $realized = Decimal::of($bot->realized_pnl);
 
         $pair = Symbol::parse($bot->symbol);
-        $baseAsset = $pair->base;
         $quoteAsset = $pair->quote;
         $feeCurrency = $fill->fee_currency ?: $quoteAsset;
-        $feeInBase = $feeCurrency === $baseAsset;
-        $feeInQuote = $feeCurrency === $quoteAsset;
-        // Fees in a third asset (for example BNB) are valued at the fill price
-        // for P&L purposes but are not deducted from the pair's quote balance.
-        $quoteFee = $feeInQuote ? $fee : $fee->mul($price);
+        // Match execution.Apply in the Go engine: only a quote-asset fee
+        // changes quote inventory, realized P&L, and fees paid. A base-asset
+        // or third-asset (for example BNB) fee is recorded on the fill but is
+        // not converted into base or quote value at an invented price.
+        $quoteFee = $feeCurrency === $quoteAsset ? $fee : Decimal::zero();
 
         if ($fill->side === OrderSide::Buy) {
             $cost = $price->mul($quantity);
-            $received = $feeInBase ? $quantity->sub($fee)->max(Decimal::zero()) : $quantity;
-            $newBase = $base->add($received);
+            $newBase = $base->add($quantity);
             $newAverage = $newBase->isZero()
                 ? Decimal::zero()
                 : $base->mul($average)->add($cost)->div($newBase);
-            $newQuote = $quote->sub($cost)->sub($feeInQuote ? $fee : Decimal::zero());
+            $newQuote = $quote->sub($cost)->sub($quoteFee);
             $realized = $realized->sub($quoteFee);
-            $baseDelta = $received;
-            $quoteDelta = $cost->add($feeInQuote ? $fee : Decimal::zero())->negate();
+            $baseDelta = $quantity;
+            $quoteDelta = $cost->add($quoteFee)->negate();
         } else {
-            $baseOut = $feeInBase ? $quantity->add($fee) : $quantity;
-
-            if ($baseOut->greaterThan($base)) {
-                throw NegativeInventoryException::forSale($base->toString(), $baseOut->toString(), $bot->id);
+            if ($quantity->greaterThan($base)) {
+                throw NegativeInventoryException::forSale($base->toString(), $quantity->toString(), $bot->id);
             }
 
             $proceeds = $price->mul($quantity);
-            $newBase = $base->sub($baseOut);
+            $newBase = $base->sub($quantity);
             $newAverage = $newBase->isZero() ? Decimal::zero() : $average;
-            $newQuote = $quote->add($proceeds)->sub($feeInQuote ? $fee : Decimal::zero());
+            $newQuote = $quote->add($proceeds)->sub($quoteFee);
             $realized = $realized->add($price->sub($average)->mul($quantity))->sub($quoteFee);
-            $baseDelta = $baseOut->negate();
-            $quoteDelta = $proceeds->sub($feeInQuote ? $fee : Decimal::zero());
+            $baseDelta = $quantity->negate();
+            $quoteDelta = $proceeds->sub($quoteFee);
         }
 
         $bot->forceFill([

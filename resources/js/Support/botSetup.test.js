@@ -2,7 +2,14 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
-import { hiddenFields, marketNotice, mergeDerivedValues, previewPayload, reanchorForSymbol } from './botSetup.js';
+import {
+    hiddenFields,
+    marketAnchoringPending,
+    marketNotice,
+    mergeDerivedValues,
+    previewPayload,
+    reanchorForSymbol,
+} from './botSetup.js';
 
 const derived = {
     strategy_key: 'simple-grid',
@@ -114,6 +121,7 @@ function arithmeticForm(overrides = {}) {
         trailing_distance: '200',
         min_spacing: '50',
         max_spacing: '500',
+        initial_spacing: '75',
         max_order_quantity: '0.01',
         ...overrides,
     };
@@ -134,6 +142,7 @@ test('reanchoring an arithmetic grid scales absolute prices and distances', () =
     assert.equal(next.trailing_distance, '0.000032');
     assert.equal(next.min_spacing, '0.000008');
     assert.equal(next.max_spacing, '0.00008');
+    assert.equal(next.initial_spacing, '0.000012');
     assert.equal(next.order_quantity, '0.8');
     assert.equal(next.max_order_quantity, '8');
 });
@@ -186,6 +195,7 @@ test('reanchoring clears dependent fields when market data is missing', () => {
     assert.equal(next.trailing_distance, '');
     assert.equal(next.min_spacing, '');
     assert.equal(next.max_spacing, '');
+    assert.equal(next.initial_spacing, '');
     assert.equal(next.max_order_quantity, '');
 
     const geometric = reanchorForSymbol({
@@ -198,6 +208,34 @@ test('reanchoring clears dependent fields when market data is missing', () => {
 
     assert.equal(geometric.spacing_value, '0.004');
     assert.equal(geometric.center_price, '');
+});
+
+test('reanchoring a dynamic grid scales or clears initial spacing', () => {
+    const scaled = reanchorForSymbol({
+        previousSymbol: 'BTC/USDT',
+        nextSymbol: 'BNB/BTC',
+        form: arithmeticForm({ strategy_key: 'dynamic-grid', initial_spacing: '75' }),
+        market: { last: '0.008', price_precision: 6, amount_precision: 8 },
+    });
+
+    assert.equal(scaled.initial_spacing, '0.000012');
+
+    const cleared = reanchorForSymbol({
+        previousSymbol: 'BTC/USDT',
+        nextSymbol: 'BNB/BTC',
+        form: arithmeticForm({ strategy_key: 'dynamic-grid', initial_spacing: '75' }),
+        market: null,
+    });
+
+    assert.equal(cleared.initial_spacing, '');
+});
+
+test('treats the form as pending until market anchoring catches up with the symbol', () => {
+    assert.equal(marketAnchoringPending({ loading: false, anchoredSymbol: 'BTC/USDT', symbol: 'BTC/USDT' }), false);
+    assert.equal(marketAnchoringPending({ loading: true, anchoredSymbol: 'BTC/USDT', symbol: 'BTC/USDT' }), true);
+    assert.equal(marketAnchoringPending({ loading: false, anchoredSymbol: 'BTC/USDT', symbol: 'BNB/BTC' }), true);
+    assert.equal(marketAnchoringPending({ loading: false, anchoredSymbol: null, symbol: 'BTC/USDT' }), true);
+    assert.equal(marketAnchoringPending({ loading: false, anchoredSymbol: 'BNB/BTC', symbol: 'BNB/BTC' }), false);
 });
 
 test('reanchoring leaves the form unchanged when the symbol is unchanged', () => {
@@ -236,4 +274,15 @@ test('create page keeps the live confirmation strings', () => {
     assert.ok(source.includes('form.errors.live_confirmation'));
     assert.ok(source.includes('${form.name} on ${form.exchange}'));
     assert.ok(source.includes('expectedConfirmation'));
+});
+
+test('create page blocks preview and save while a symbol change is pending', () => {
+    const source = readFileSync(new URL('../Pages/Bots/Create.vue', import.meta.url), 'utf8');
+
+    assert.ok(source.includes('marketAnchoringPending'));
+    assert.ok(source.includes('const marketPending = computed'));
+    assert.ok(source.includes('resetPreview();'));
+    assert.ok(source.includes("if (!priceReady.value || marketPending.value)"));
+    assert.ok(source.includes('requestSymbol !== form.symbol'));
+    assert.ok(source.includes(':disabled="form.processing || !priceReady || marketPending"'));
 });

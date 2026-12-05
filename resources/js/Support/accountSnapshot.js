@@ -145,6 +145,28 @@ export function restorePaperCapital({ capital, capitalTouched, prefill, paperCap
     return capital;
 }
 
+/**
+ * Drop a prefill that belongs to a different quote asset. When the visible
+ * capital still shows that old prefill, clear it so a USDT amount is never
+ * submitted as BTC capital (or vice versa).
+ */
+export function reconcilePrefill({ prefill, symbol, capital, capitalTouched = false }) {
+    const quote = quoteAsset(symbol);
+
+    if (prefill === null || prefill === undefined) {
+        return { prefill: null, capital };
+    }
+
+    if (quote !== null && prefill.quote === quote) {
+        return { prefill, capital };
+    }
+
+    return {
+        prefill: null,
+        capital: !capitalTouched && capital === prefill.display ? '' : capital,
+    };
+}
+
 export function symbolOptions(result, { sourceMode = false } = {}) {
     if (sourceMode || !result?.available || !result?.snapshot) {
         return [];
