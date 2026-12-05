@@ -2,8 +2,8 @@
 
 namespace App\Domain\Strategy\ValueObjects;
 
-use App\Domain\Support\Decimal;
 use App\Domain\Strategy\Exceptions\InvalidStrategyConfigurationException;
+use App\Domain\Support\Decimal;
 
 final readonly class StrategyConfiguration
 {
@@ -11,8 +11,7 @@ final readonly class StrategyConfiguration
     public function __construct(
         public string $key,
         public array $values = [],
-    ) {
-    }
+    ) {}
 
     public function get(string $key, mixed $default = null): mixed
     {

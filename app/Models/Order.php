@@ -6,10 +6,13 @@ use App\Domain\Bot\Enums\BotMode;
 use App\Domain\Order\Enums\OrderSide;
 use App\Domain\Order\Enums\OrderStatus;
 use App\Domain\Order\Enums\OrderType;
+use App\Domain\Support\Decimal;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Carbon;
 
 /**
  * @property int $id
@@ -26,16 +29,17 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property numeric $filled_quantity
  * @property OrderStatus $status
  * @property string|null $last_error
- * @property \Illuminate\Support\Carbon|null $requested_at
- * @property \Illuminate\Support\Carbon|null $opened_at
- * @property \Illuminate\Support\Carbon|null $closed_at
- * @property \Illuminate\Support\Carbon|null $created_at
- * @property \Illuminate\Support\Carbon|null $updated_at
- * @property-read \App\Models\Bot $bot
- * @property-read \Illuminate\Database\Eloquent\Collection<int, \App\Models\Fill> $fills
+ * @property Carbon|null $requested_at
+ * @property Carbon|null $opened_at
+ * @property Carbon|null $closed_at
+ * @property Carbon|null $created_at
+ * @property Carbon|null $updated_at
+ * @property-read Bot $bot
+ * @property-read Collection<int, Fill> $fills
  * @property-read int|null $fills_count
- * @property-read \App\Models\Grid|null $grid
- * @property-read \App\Models\GridLevel|null $gridLevel
+ * @property-read Grid|null $grid
+ * @property-read GridLevel|null $gridLevel
+ *
  * @method static \Database\Factories\OrderFactory factory($count = null, $state = [])
  * @method static \Illuminate\Database\Eloquent\Builder<static>|Order newModelQuery()
  * @method static \Illuminate\Database\Eloquent\Builder<static>|Order newQuery()
@@ -59,6 +63,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @method static \Illuminate\Database\Eloquent\Builder<static>|Order whereStatus($value)
  * @method static \Illuminate\Database\Eloquent\Builder<static>|Order whereType($value)
  * @method static \Illuminate\Database\Eloquent\Builder<static>|Order whereUpdatedAt($value)
+ *
  * @mixin \Eloquent
  */
 class Order extends Model
@@ -126,6 +131,6 @@ class Order extends Model
 
     public function remainingQuantity(): string
     {
-        return \App\Domain\Support\Decimal::of($this->quantity)->sub($this->filled_quantity)->toString();
+        return Decimal::of($this->quantity)->sub($this->filled_quantity)->toString();
     }
 }

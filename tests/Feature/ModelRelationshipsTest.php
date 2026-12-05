@@ -1,5 +1,7 @@
 <?php
 
+use App\Domain\Bot\Enums\BotMode;
+use App\Domain\Bot\Enums\BotStatus;
 use App\Models\ActivityLog;
 use App\Models\Bot;
 use App\Models\ExchangeCredential;
@@ -60,8 +62,8 @@ it('casts bot money, modes and statuses to domain values', function () {
         'settings' => ['key' => 'value'],
     ]);
 
-    expect($bot->mode)->toBe(\App\Domain\Bot\Enums\BotMode::Paper)
-        ->and($bot->status)->toBe(\App\Domain\Bot\Enums\BotStatus::Running)
+    expect($bot->mode)->toBe(BotMode::Paper)
+        ->and($bot->status)->toBe(BotStatus::Running)
         ->and($bot->capital_allocation)->toBe('1234.5000000000000000')
         ->and($bot->settings)->toBe(['key' => 'value']);
 });

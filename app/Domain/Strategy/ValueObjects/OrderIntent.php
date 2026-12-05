@@ -13,8 +13,7 @@ final readonly class OrderIntent
         public Decimal $quantity,
         public ?int $gridLevelSequence = null,
         public string $reason = 'strategy.tick',
-    ) {
-    }
+    ) {}
 
     public static function limit(
         OrderSide|string $side,

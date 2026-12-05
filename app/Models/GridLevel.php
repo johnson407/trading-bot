@@ -4,10 +4,12 @@ namespace App\Models;
 
 use App\Domain\Grid\Enums\GridLevelState;
 use App\Domain\Order\Enums\OrderSide;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Carbon;
 
 /**
  * @property int $id
@@ -16,11 +18,12 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property numeric $price
  * @property OrderSide $side
  * @property GridLevelState $state
- * @property \Illuminate\Support\Carbon|null $created_at
- * @property \Illuminate\Support\Carbon|null $updated_at
- * @property-read \App\Models\Grid $grid
- * @property-read \Illuminate\Database\Eloquent\Collection<int, \App\Models\Order> $orders
+ * @property Carbon|null $created_at
+ * @property Carbon|null $updated_at
+ * @property-read Grid $grid
+ * @property-read Collection<int, Order> $orders
  * @property-read int|null $orders_count
+ *
  * @method static \Database\Factories\GridLevelFactory factory($count = null, $state = [])
  * @method static \Illuminate\Database\Eloquent\Builder<static>|GridLevel newModelQuery()
  * @method static \Illuminate\Database\Eloquent\Builder<static>|GridLevel newQuery()
@@ -33,6 +36,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @method static \Illuminate\Database\Eloquent\Builder<static>|GridLevel whereSide($value)
  * @method static \Illuminate\Database\Eloquent\Builder<static>|GridLevel whereState($value)
  * @method static \Illuminate\Database\Eloquent\Builder<static>|GridLevel whereUpdatedAt($value)
+ *
  * @mixin \Eloquent
  */
 class GridLevel extends Model

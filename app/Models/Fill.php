@@ -6,6 +6,7 @@ use App\Domain\Order\Enums\OrderSide;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Support\Carbon;
 
 /**
  * @property int $id
@@ -18,11 +19,12 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property numeric $quantity
  * @property numeric $fee
  * @property string|null $fee_currency
- * @property \Illuminate\Support\Carbon $filled_at
- * @property \Illuminate\Support\Carbon|null $created_at
- * @property \Illuminate\Support\Carbon|null $updated_at
- * @property-read \App\Models\Bot $bot
- * @property-read \App\Models\Order $order
+ * @property Carbon $filled_at
+ * @property Carbon|null $created_at
+ * @property Carbon|null $updated_at
+ * @property-read Bot $bot
+ * @property-read Order $order
+ *
  * @method static \Database\Factories\FillFactory factory($count = null, $state = [])
  * @method static \Illuminate\Database\Eloquent\Builder<static>|Fill newModelQuery()
  * @method static \Illuminate\Database\Eloquent\Builder<static>|Fill newQuery()
@@ -40,6 +42,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @method static \Illuminate\Database\Eloquent\Builder<static>|Fill whereQuantity($value)
  * @method static \Illuminate\Database\Eloquent\Builder<static>|Fill whereSide($value)
  * @method static \Illuminate\Database\Eloquent\Builder<static>|Fill whereUpdatedAt($value)
+ *
  * @mixin \Eloquent
  */
 class Fill extends Model

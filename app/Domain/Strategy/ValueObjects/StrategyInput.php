@@ -9,8 +9,7 @@ final readonly class StrategyInput
         public BotSnapshot $bot,
         public StrategyConfiguration $config,
         public StrategyState $state,
-    ) {
-    }
+    ) {}
 
     public function withMarket(MarketSnapshot $market): self
     {

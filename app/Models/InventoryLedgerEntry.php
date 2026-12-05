@@ -6,6 +6,7 @@ use App\Domain\Order\Enums\OrderSide;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Support\Carbon;
 
 /**
  * @property int $id
@@ -20,9 +21,10 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property numeric $quote_balance
  * @property numeric $average_entry_price
  * @property numeric $realized_pnl
- * @property \Illuminate\Support\Carbon $created_at
- * @property-read \App\Models\Bot $bot
- * @property-read \App\Models\Fill|null $fillRecord
+ * @property Carbon $created_at
+ * @property-read Bot $bot
+ * @property-read Fill|null $fillRecord
+ *
  * @method static \Database\Factories\InventoryLedgerEntryFactory factory($count = null, $state = [])
  * @method static \Illuminate\Database\Eloquent\Builder<static>|InventoryLedgerEntry newModelQuery()
  * @method static \Illuminate\Database\Eloquent\Builder<static>|InventoryLedgerEntry newQuery()
@@ -40,6 +42,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @method static \Illuminate\Database\Eloquent\Builder<static>|InventoryLedgerEntry whereQuoteDelta($value)
  * @method static \Illuminate\Database\Eloquent\Builder<static>|InventoryLedgerEntry whereRealizedPnl($value)
  * @method static \Illuminate\Database\Eloquent\Builder<static>|InventoryLedgerEntry whereSide($value)
+ *
  * @mixin \Eloquent
  */
 class InventoryLedgerEntry extends Model

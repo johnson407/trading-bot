@@ -8,8 +8,7 @@ final readonly class StrategyState
     public function __construct(
         public int $version = 1,
         public array $data = [],
-    ) {
-    }
+    ) {}
 
     public static function empty(int $version = 1): self
     {

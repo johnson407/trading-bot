@@ -13,6 +13,5 @@ readonly class FillResult
         public Order $order,
         public bool $duplicate = false,
         public ?OrderIntent $opposite = null,
-    ) {
-    }
+    ) {}
 }

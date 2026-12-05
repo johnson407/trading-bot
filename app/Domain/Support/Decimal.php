@@ -24,9 +24,7 @@ final class Decimal implements Stringable
 
     public const ROUND_UP = 'up';
 
-    private function __construct(private readonly string $value)
-    {
-    }
+    private function __construct(private readonly string $value) {}
 
     public static function of(mixed $value): self
     {
