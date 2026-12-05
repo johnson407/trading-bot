@@ -39,7 +39,7 @@ class InventoryLedger
         // changes quote inventory, realized P&L, and fees paid. A base-asset
         // or third-asset (for example BNB) fee is recorded on the fill but is
         // not converted into base or quote value at an invented price.
-        $quoteFee = $feeCurrency === $quoteAsset ? $fee : Decimal::zero();
+        $quoteFee = strcasecmp(trim($feeCurrency), $quoteAsset) === 0 ? $fee : Decimal::zero();
 
         if ($fill->side === OrderSide::Buy) {
             $cost = $price->mul($quantity);

@@ -26,7 +26,7 @@ it('captures one bucket row per owner and updates it on a duplicate run', functi
     $snapshot = EquitySnapshot::query()->sole();
 
     expect($snapshot->captured_at->toDateTimeString())->toBe('2026-11-22 12:05:00')
-        ->and($snapshot->equity)->toBe('120.00000000');
+        ->and($snapshot->equity)->toBe('120.0000000000000000');
 
     $bot->forceFill([
         'quote_inventory' => '200',
@@ -38,7 +38,7 @@ it('captures one bucket row per owner and updates it on a duplicate run', functi
         ->assertSuccessful();
 
     expect(EquitySnapshot::query()->count())->toBe(1)
-        ->and(EquitySnapshot::query()->sole()->equity)->toBe('230.00000000');
+        ->and(EquitySnapshot::query()->sole()->equity)->toBe('230.0000000000000000');
 });
 
 it('reports zero accounts when no user has a bot', function () {

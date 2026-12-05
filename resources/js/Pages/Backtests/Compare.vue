@@ -35,12 +35,20 @@ function runMoney(run, value) {
         return '—';
     }
 
+    if (!run.quote_asset) {
+        return String(value);
+    }
+
     return formatMoney(value, { quote: run.quote_asset, precision: run.amount_precision });
 }
 
 function runSignedMoney(run, value) {
     if (value === null || value === undefined || value === '') {
         return '—';
+    }
+
+    if (!run.quote_asset) {
+        return String(value);
     }
 
     return formatSignedMoney(value, { quote: run.quote_asset, precision: run.amount_precision });

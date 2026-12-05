@@ -603,6 +603,77 @@ it('keeps a BNB/BTC symbol through the plan and order attribution', function () 
     }
 });
 
+it('previews a BNB/BTC setup with its own market precision', function () {
+    $user = User::factory()->create();
+
+    try {
+        app(MarketDataResolver::class)->prime(
+            'binance',
+            MarketData::make('BNB/BTC', '0.008', pricePrecision: 8, amountPrecision: 8),
+        );
+
+        $this->actingAs($user)
+            ->postJson(route('bots.preview'), botPayload([
+                'name' => 'BNB grid',
+                'symbol' => 'BNB/BTC',
+                'center_price' => '0.008',
+                'spacing_value' => '0.0001',
+                'order_quantity' => '0.001',
+            ]))
+            ->assertOk()
+            ->assertJsonPath('market.last', '0.008')
+            ->assertJsonPath('market.price_precision', 8)
+            ->assertJsonPath('market.amount_precision', 8)
+            ->assertJsonPath('plan.center_price', '0.008')
+            ->assertJsonPath('plan.errors', []);
+    } finally {
+        Cache::flush();
+    }
+});
+
+it('rejects a cleared stale center price on the server', function () {
+    $user = User::factory()->create();
+
+    try {
+        app(MarketDataResolver::class)->prime(
+            'binance',
+            MarketData::make('BNB/BTC', '0.008', pricePrecision: 8, amountPrecision: 8),
+        );
+
+        $this->actingAs($user)
+            ->postJson(route('bots.preview'), botPayload([
+                'symbol' => 'BNB/BTC',
+                'center_price' => '',
+            ]))
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('center_price');
+    } finally {
+        Cache::flush();
+    }
+});
+
+it('surfaces a stale center price from another symbol as an advisory', function () {
+    $user = User::factory()->create();
+
+    try {
+        app(MarketDataResolver::class)->prime(
+            'binance',
+            MarketData::make('BNB/BTC', '0.008', pricePrecision: 8, amountPrecision: 8),
+        );
+
+        $response = $this->actingAs($user)->postJson(route('bots.preview'), botPayload([
+            'name' => 'Stale center',
+            'symbol' => 'BNB/BTC',
+        ]));
+
+        $response->assertOk();
+
+        expect(array_column($response->json('warnings'), 'code'))->toContain('plan.center_price_band');
+    } finally {
+        Cache::flush();
+    }
+});
+
 it('re-anchors the create form instead of submitting the fixed BTC/USDT placeholders', function () {
     $user = User::factory()->create();
 

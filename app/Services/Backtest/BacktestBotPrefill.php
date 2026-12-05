@@ -5,6 +5,7 @@ namespace App\Services\Backtest;
 use App\Domain\Backtest\Enums\BacktestStatus;
 use App\Domain\Strategy\StrategyRegistry;
 use App\Domain\Support\Decimal;
+use App\Domain\Support\Symbol;
 use App\Models\BacktestRun;
 use InvalidArgumentException;
 
@@ -55,7 +56,7 @@ class BacktestBotPrefill
 
         if ($exchange === null
             || $symbol === null
-            || preg_match('/^[A-Z0-9]{2,12}\/[A-Z0-9]{2,12}$/', $symbol) !== 1) {
+            || ! Symbol::isValid($symbol)) {
             return false;
         }
 

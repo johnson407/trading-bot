@@ -36,6 +36,10 @@ const selectedBotCapital = computed(() => {
         return '';
     }
 
+    if (!selectedBot.value.quote_asset) {
+        return String(selectedBot.value.capital_allocation ?? '');
+    }
+
     return formatMoney(selectedBot.value.capital_allocation, {
         quote: selectedBot.value.quote_asset,
         precision: selectedBot.value.amount_precision,

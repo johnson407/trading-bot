@@ -54,12 +54,12 @@ it('sums quote, mark-to-market base, pnl, fees, and bot count for one owner', fu
         ->and($snapshot->user_id)->toBe($user->id)
         ->and($snapshot->quote_asset)->toBe('USDT')
         ->and($snapshot->captured_at->toDateTimeString())->toBe('2026-11-22 12:05:00')
-        ->and($snapshot->equity)->toBe('2220.00000000')
-        ->and($snapshot->quote_value)->toBe('1800.00000000')
-        ->and($snapshot->base_value)->toBe('420.00000000')
-        ->and($snapshot->realized_pnl)->toBe('40.00000000')
-        ->and($snapshot->unrealized_pnl)->toBe('20.00000000')
-        ->and($snapshot->fees_paid)->toBe('8.00000000')
+        ->and($snapshot->equity)->toBe('2220.0000000000000000')
+        ->and($snapshot->quote_value)->toBe('1800.0000000000000000')
+        ->and($snapshot->base_value)->toBe('420.0000000000000000')
+        ->and($snapshot->realized_pnl)->toBe('40.0000000000000000')
+        ->and($snapshot->unrealized_pnl)->toBe('20.0000000000000000')
+        ->and($snapshot->fees_paid)->toBe('8.0000000000000000')
         ->and($snapshot->bot_count)->toBe(3)
         ->and(Decimal::of($snapshot->quote_value)->add(Decimal::of($snapshot->base_value))->toString())
         ->toBe(Decimal::of($snapshot->equity)->toString());
@@ -92,10 +92,10 @@ it('falls back to average entry and counts quote-only bots', function () {
 
     $snapshot = EquitySnapshot::query()->sole();
 
-    expect($snapshot->quote_value)->toBe('200.00000000')
-        ->and($snapshot->base_value)->toBe('100.00000000')
-        ->and($snapshot->equity)->toBe('300.00000000')
-        ->and($snapshot->unrealized_pnl)->toBe('0.00000000')
+    expect($snapshot->quote_value)->toBe('200.0000000000000000')
+        ->and($snapshot->base_value)->toBe('100.0000000000000000')
+        ->and($snapshot->equity)->toBe('300.0000000000000000')
+        ->and($snapshot->unrealized_pnl)->toBe('0.0000000000000000')
         ->and($snapshot->bot_count)->toBe(3);
 });
 
@@ -121,7 +121,7 @@ it('collapses repeated captures in the same interval bucket', function () {
 
     $snapshot = EquitySnapshot::query()->sole();
 
-    expect($snapshot->equity)->toBe('230.00000000')
+    expect($snapshot->equity)->toBe('230.0000000000000000')
         ->and(EquitySnapshot::query()->count())->toBe(1);
 });
 
@@ -151,8 +151,8 @@ it('skips users without bots and captures each account separately', function () 
 
     expect($count)->toBe(2)
         ->and($byUser->has($empty->id))->toBeFalse()
-        ->and($byUser[$first->id]->equity)->toBe('120.00000000')
-        ->and($byUser[$second->id]->equity)->toBe('500.00000000');
+        ->and($byUser[$first->id]->equity)->toBe('120.0000000000000000')
+        ->and($byUser[$second->id]->equity)->toBe('500.0000000000000000');
 });
 
 it('isolates a failing account from the rest', function () {
@@ -225,11 +225,11 @@ it('writes one BTC row for a BNB/BTC account and never labels it USDT', function
     $snapshot = EquitySnapshot::query()->sole();
 
     expect($snapshot->quote_asset)->toBe('BTC')
-        ->and($snapshot->quote_value)->toBe('0.50000000')
-        ->and($snapshot->base_value)->toBe('0.10000000')
-        ->and($snapshot->equity)->toBe('0.60000000')
-        ->and($snapshot->realized_pnl)->toBe('0.00004200')
-        ->and($snapshot->fees_paid)->toBe('0.00000100')
+        ->and($snapshot->quote_value)->toBe('0.5000000000000000')
+        ->and($snapshot->base_value)->toBe('0.1000000000000000')
+        ->and($snapshot->equity)->toBe('0.6000000000000000')
+        ->and($snapshot->realized_pnl)->toBe('0.0000420000000000')
+        ->and($snapshot->fees_paid)->toBe('0.0000010000000000')
         ->and($snapshot->bot_count)->toBe(1);
 });
 
@@ -259,11 +259,11 @@ it('writes one row per quote asset sharing a mixed-account capture time', functi
 
     $byQuote = $rows->keyBy('quote_asset');
 
-    expect($byQuote['USDT']->quote_value)->toBe('1000.00000000')
+    expect($byQuote['USDT']->quote_value)->toBe('1000.0000000000000000')
         ->and($byQuote['USDT']->bot_count)->toBe(1)
-        ->and($byQuote['BTC']->quote_value)->toBe('0.50000000')
+        ->and($byQuote['BTC']->quote_value)->toBe('0.5000000000000000')
         ->and($byQuote['BTC']->bot_count)->toBe(1)
-        ->and($byQuote['BTC']->equity)->not->toBe('1000.50000000');
+        ->and($byQuote['BTC']->equity)->not->toBe('1000.5000000000000000');
 });
 
 it('keeps an archived bot in its quote-asset row', function () {
@@ -289,7 +289,7 @@ it('keeps an archived bot in its quote-asset row', function () {
     expect($byQuote)->toHaveCount(2)
         ->and($byQuote['USDT']->bot_count)->toBe(1)
         ->and($byQuote['BTC']->bot_count)->toBe(1)
-        ->and($byQuote['BTC']->quote_value)->toBe('0.25000000');
+        ->and($byQuote['BTC']->quote_value)->toBe('0.2500000000000000');
 });
 
 it('skips a bot with a malformed symbol instead of inventing a quote asset', function () {
@@ -312,7 +312,7 @@ it('skips a bot with a malformed symbol instead of inventing a quote asset', fun
     $snapshot = EquitySnapshot::query()->sole();
 
     expect($snapshot->quote_asset)->toBe('BTC')
-        ->and($snapshot->quote_value)->toBe('0.50000000')
+        ->and($snapshot->quote_value)->toBe('0.5000000000000000')
         ->and($snapshot->bot_count)->toBe(1);
 
     Log::shouldHaveReceived('warning');

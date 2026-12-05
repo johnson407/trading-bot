@@ -26,14 +26,31 @@ it('stores captured equity values with casts and an owner relation', function ()
 
     expect($fresh->user->is($user))->toBeTrue()
         ->and($fresh->captured_at->toDateTimeString())->toBe('2026-11-22 12:05:00')
-        ->and($fresh->equity)->toBe('12500.50000000')
-        ->and($fresh->quote_value)->toBe('10000.25000000')
-        ->and($fresh->base_value)->toBe('2500.25000000')
-        ->and($fresh->realized_pnl)->toBe('150.50000000')
-        ->and($fresh->unrealized_pnl)->toBe('350.00000000')
-        ->and($fresh->fees_paid)->toBe('12.25000000')
+        ->and($fresh->equity)->toBe('12500.5000000000000000')
+        ->and($fresh->quote_value)->toBe('10000.2500000000000000')
+        ->and($fresh->base_value)->toBe('2500.2500000000000000')
+        ->and($fresh->realized_pnl)->toBe('150.5000000000000000')
+        ->and($fresh->unrealized_pnl)->toBe('350.0000000000000000')
+        ->and($fresh->fees_paid)->toBe('12.2500000000000000')
         ->and($fresh->bot_count)->toBe(3)
         ->and($fresh->created_at)->not->toBeNull();
+});
+
+it('keeps crypto-quoted equity at the 16-decimal storage precision', function () {
+    $snapshot = EquitySnapshot::factory()->create([
+        'quote_asset' => 'BTC',
+        'equity' => '0.0000000081234567',
+        'quote_value' => '0.0000000081234567',
+        'base_value' => '0',
+        'realized_pnl' => '-0.0000000000000001',
+        'fees_paid' => '0.000000008',
+    ]);
+
+    $fresh = $snapshot->fresh();
+
+    expect($fresh->equity)->toBe('0.0000000081234567')
+        ->and($fresh->realized_pnl)->toBe('-0.0000000000000001')
+        ->and($fresh->fees_paid)->toBe('0.0000000080000000');
 });
 
 it('allows only one snapshot per owner and capture time', function () {

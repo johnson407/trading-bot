@@ -38,7 +38,7 @@ The mark price is `settings.mark_price` when positive, then `average_entry_price
 
 Unrealized P&L is `(mark price - average_entry_price) * base_inventory` when base inventory is positive and a mark exists; otherwise it is zero. Realized P&L, fees, and the bot count are stored alongside equity.
 
-All arithmetic uses the project's decimal helper, not floating point. Snapshot columns store 8 decimal places while bot balances can carry up to 16, so captured values are rounded to 8 decimals and `equity` equals the stored quote value plus the stored base value within the same row.
+All arithmetic uses the project's decimal helper, not floating point. Snapshot columns store 16 decimal places, matching the bot balances, so captured values keep their precision and `equity` equals the stored quote value plus the stored base value within the same row.
 
 ### Mixed quote assets
 

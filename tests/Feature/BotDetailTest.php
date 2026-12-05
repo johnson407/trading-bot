@@ -89,6 +89,7 @@ it('labels a BNB/BTC bot with its quote asset and market precision', function ()
         ->toContain('money(inventory.quote)')
         ->toContain('signedMoney(pnl.realized)')
         ->toContain('feeMoney(fill)')
+        ->toContain("formatted.startsWith('>')")
         ->toContain('{{ quote }}');
 
     Cache::flush();

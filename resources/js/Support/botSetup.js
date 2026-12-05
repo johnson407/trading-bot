@@ -83,6 +83,12 @@ function truncateToPrecision(value, precision) {
         return '';
     }
 
+    // A missing precision means the venue did not report one; keep the full
+    // value instead of truncating to zero decimals.
+    if (precision === null || precision === undefined) {
+        return fromScaled(scaled);
+    }
+
     const digits = Number(precision);
 
     if (!Number.isInteger(digits) || digits < 0 || digits >= DECIMAL_SCALE) {
@@ -135,6 +141,7 @@ export function reanchorForSymbol({
     market,
     spacingType = form?.spacing_type ?? 'arithmetic',
     force = false,
+    centerOnly = false,
 } = {}) {
     const current = { ...form };
 
@@ -165,6 +172,12 @@ export function reanchorForSymbol({
             current.spacing_value = '';
         }
 
+        return current;
+    }
+
+    // "Use current price" replaces only the center. The symbol did not change,
+    // so the user's spacing model and order size must stay untouched.
+    if (centerOnly) {
         return current;
     }
 

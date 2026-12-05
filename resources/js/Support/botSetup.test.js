@@ -180,6 +180,51 @@ test('reanchoring derives order quantity at the market amount precision', () => 
     assert.equal(next.center_price, '50000');
 });
 
+test('reanchoring without a reported amount precision keeps the derived quantity untruncated', () => {
+    const next = reanchorForSymbol({
+        previousSymbol: 'BTC/USDT',
+        nextSymbol: 'BNB/BTC',
+        form: arithmeticForm({ capital_allocation: '1', level_count: 8 }),
+        market: { last: '3', price_precision: 2 },
+        spacingType: 'arithmetic',
+    });
+
+    assert.equal(next.order_quantity, '0.033333333333333333');
+});
+
+test('using the current price replaces only the center and keeps the spacing model', () => {
+    const form = arithmeticForm({
+        capital_allocation: '1000',
+        center_price: '49000',
+        order_quantity: '0.001',
+        spacing_value: '100',
+        trailing_distance: '200',
+        min_spacing: '50',
+        max_spacing: '500',
+        initial_spacing: '75',
+        max_order_quantity: '0.01',
+    });
+
+    const next = reanchorForSymbol({
+        previousSymbol: 'BTC/USDT',
+        nextSymbol: 'BTC/USDT',
+        force: true,
+        centerOnly: true,
+        form,
+        market: { last: '50000', price_precision: 2, amount_precision: 8 },
+        spacingType: 'arithmetic',
+    });
+
+    assert.equal(next.center_price, '50000');
+    assert.equal(next.spacing_value, '100');
+    assert.equal(next.trailing_distance, '200');
+    assert.equal(next.min_spacing, '50');
+    assert.equal(next.max_spacing, '500');
+    assert.equal(next.initial_spacing, '75');
+    assert.equal(next.order_quantity, '0.001');
+    assert.equal(next.max_order_quantity, '0.01');
+});
+
 test('reanchoring clears dependent fields when market data is missing', () => {
     const next = reanchorForSymbol({
         previousSymbol: 'BTC/USDT',

@@ -111,6 +111,26 @@ it('does not charge a third-asset fee to quote pnl', function () {
         ->and(Decimal::of($entry->quote_delta)->toString())->toBe('150');
 });
 
+it('matches a lowercase quote-asset fee case-insensitively', function () {
+    $bot = Bot::factory()->create([
+        'symbol' => 'BNB/BTC',
+        'base_inventory' => '0',
+        'quote_inventory' => '1',
+        'average_entry_price' => '0',
+        'realized_pnl' => '0',
+        'fees_paid' => '0',
+    ]);
+    $ledger = app(InventoryLedger::class);
+
+    $ledger->apply($bot, ledgerFill($bot, OrderSide::Buy, '0.5', '2', '0.01', 'btc'));
+    $bot->refresh();
+
+    expect(Decimal::of($bot->base_inventory)->toString())->toBe('2')
+        ->and(Decimal::of($bot->quote_inventory)->toString())->toBe('-0.01')
+        ->and(Decimal::of($bot->realized_pnl)->toString())->toBe('-0.01')
+        ->and(Decimal::of($bot->fees_paid)->toString())->toBe('0.01');
+});
+
 it('computes unrealized pnl from the mark price', function () {
     $bot = Bot::factory()->create([
         'base_inventory' => '2',

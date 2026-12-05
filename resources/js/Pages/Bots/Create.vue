@@ -55,6 +55,7 @@ const previewLoading = ref(false);
 const previewError = ref('');
 const marketLoading = ref(false);
 const marketAvailable = ref(true);
+const marketAmountPrecision = ref(null);
 const applyingValues = ref(false);
 const symbolWatcherReady = ref(false);
 const priceReady = computed(() => isPositiveDecimal(form.center_price));
@@ -214,7 +215,7 @@ function applyValues(values) {
 
 let marketRequest = 0;
 
-async function fetchMarketForSymbol(symbol, { previousSymbol = null, force = false } = {}) {
+async function fetchMarketForSymbol(symbol, { previousSymbol = null, force = false, centerOnly = false } = {}) {
     const requestId = ++marketRequest;
     marketLoading.value = true;
 
@@ -228,11 +229,14 @@ async function fetchMarketForSymbol(symbol, { previousSymbol = null, force = fal
         }
 
         marketAvailable.value = data.available;
+        marketAmountPrecision.value = data.available ? (data.market?.amount_precision ?? null) : null;
         anchoredSymbol.value = symbol;
+        applyLiveCapitalPrefill();
 
         applyMarketAnchoring({
             previousSymbol,
             force,
+            centerOnly,
             market: data.available ? data.market : null,
         });
     } catch {
@@ -241,8 +245,10 @@ async function fetchMarketForSymbol(symbol, { previousSymbol = null, force = fal
         }
 
         marketAvailable.value = false;
+        marketAmountPrecision.value = null;
         anchoredSymbol.value = symbol;
-        applyMarketAnchoring({ previousSymbol, force, market: null });
+        applyLiveCapitalPrefill();
+        applyMarketAnchoring({ previousSymbol, force, centerOnly, market: null });
     } finally {
         if (requestId === marketRequest) {
             marketLoading.value = false;
@@ -250,7 +256,7 @@ async function fetchMarketForSymbol(symbol, { previousSymbol = null, force = fal
     }
 }
 
-function applyMarketAnchoring({ previousSymbol, force, market }) {
+function applyMarketAnchoring({ previousSymbol, force, centerOnly = false, market }) {
     const next = reanchorForSymbol({
         previousSymbol,
         nextSymbol: form.symbol,
@@ -258,6 +264,7 @@ function applyMarketAnchoring({ previousSymbol, force, market }) {
         market,
         spacingType: form.spacing_type,
         force,
+        centerOnly,
     });
 
     applyingValues.value = true;
@@ -273,7 +280,7 @@ function applyMarketAnchoring({ previousSymbol, force, market }) {
 }
 
 async function useMarketPrice() {
-    await fetchMarketForSymbol(form.symbol, { previousSymbol: form.symbol, force: true });
+    await fetchMarketForSymbol(form.symbol, { previousSymbol: form.symbol, force: true, centerOnly: true });
 }
 
 async function loadAccountSnapshot() {
@@ -390,6 +397,7 @@ function applyLiveCapitalPrefill() {
         symbol: form.symbol,
         reservePercent: props.capitalReservePercent,
         reserveMinQuote: props.capitalReserveMinQuote,
+        amountPrecision: marketAmountPrecision.value,
     });
 
     if (next === null) {

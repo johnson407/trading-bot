@@ -111,7 +111,9 @@ const orderForLevel = (level) => ordersByGridLevel.value[level.id] ?? null;
 const moneyClass = (value) => {
     const formatted = signedMoney(value);
 
-    if (formatted.startsWith('-')) {
+    // Negative dust below a USD-like quote's two decimals renders as
+    // `>-0.01`, so the leading sign is not always `-`.
+    if (formatted.startsWith('-') || formatted.startsWith('>')) {
         return 'text-rose-300';
     }
 
@@ -258,15 +260,21 @@ const levelState = (state) => ({
                 <dl class="grid grid-cols-2 gap-4 sm:grid-cols-4 [&>div]:min-w-0 [&>div>dd]:break-words">
                     <div>
                         <dt class="text-xs uppercase tracking-wide text-slate-400">Realized P&amp;L</dt>
-                        <dd class="mt-1 text-lg font-semibold tabular-nums" :class="moneyClass(pnl.realized)">{{ signedMoney(pnl.realized) }}</dd>
+                        <dd class="mt-1 text-lg font-semibold tabular-nums" :class="moneyClass(pnl.realized)">
+                            {{ signedMoney(pnl.realized) }} <span class="text-xs font-normal text-slate-400">{{ quote }}</span>
+                        </dd>
                     </div>
                     <div>
                         <dt class="text-xs uppercase tracking-wide text-slate-400">Unrealized P&amp;L</dt>
-                        <dd class="mt-1 text-lg font-semibold tabular-nums" :class="moneyClass(pnl.unrealized)">{{ signedMoney(pnl.unrealized) }}</dd>
+                        <dd class="mt-1 text-lg font-semibold tabular-nums" :class="moneyClass(pnl.unrealized)">
+                            {{ signedMoney(pnl.unrealized) }} <span class="text-xs font-normal text-slate-400">{{ quote }}</span>
+                        </dd>
                     </div>
                     <div>
                         <dt class="text-xs uppercase tracking-wide text-slate-400">Fees paid</dt>
-                        <dd class="mt-1 text-lg font-semibold tabular-nums text-slate-100">{{ money(pnl.fees_paid) }}</dd>
+                        <dd class="mt-1 text-lg font-semibold tabular-nums text-slate-100">
+                            {{ money(pnl.fees_paid) }} <span class="text-xs font-normal text-slate-400">{{ quote }}</span>
+                        </dd>
                     </div>
                     <div>
                         <dt class="text-xs uppercase tracking-wide text-slate-400">Base inventory</dt>
@@ -311,7 +319,12 @@ const levelState = (state) => ({
                 <aside class="rounded-lg border border-slate-700 bg-slate-800 p-4 sm:p-5 lg:col-span-4" aria-labelledby="inventory-heading">
                     <h2 id="inventory-heading" class="text-sm font-semibold text-slate-100">Inventory</h2>
                     <dl class="mt-3 space-y-2 text-sm">
-                        <div class="flex justify-between gap-3"><dt class="text-slate-400">Quote</dt><dd class="font-mono tabular-nums">{{ money(inventory.quote) }}</dd></div>
+                        <div class="flex justify-between gap-3">
+                            <dt class="text-slate-400">Quote inventory</dt>
+                            <dd class="font-mono tabular-nums">
+                                {{ money(inventory.quote) }} <span class="text-xs text-slate-400">{{ quote }}</span>
+                            </dd>
+                        </div>
                         <div class="flex justify-between gap-3"><dt class="text-slate-400">Average entry</dt><dd class="font-mono tabular-nums">{{ money(inventory.average_entry_price, 'price') }}</dd></div>
                         <div class="flex justify-between gap-3"><dt class="text-slate-400">Reference price</dt><dd class="font-mono tabular-nums">{{ money(inventory.reference_price, 'price') }}</dd></div>
                     </dl>

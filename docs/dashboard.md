@@ -136,7 +136,8 @@ The form shows a live ladder preview before saving. It calls
 `POST /bots/preview` (`bots.preview`), which asks the Go engine's internal plan
 endpoint for levels, per-order size, notional totals, effective risk limits, and
 advisories without writing anything. `GET /bots/market-data` (`bots.market-data`)
-supplies the optional current-price button; when the exchange is unreachable the
+supplies the optional current-price button; it replaces only the center price and
+leaves the spacing model and order size unchanged. When the exchange is unreachable the
 form falls back to a manually entered center price.
 
 The form also receives the owner's credentials as `[{id, exchange, testnet}]`

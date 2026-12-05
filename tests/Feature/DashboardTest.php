@@ -128,9 +128,9 @@ it('renders one equity series per quote asset without a combined headline', func
             ->component('Dashboard')
             ->has('equityHistory.series', 2)
             ->where('equityHistory.series.0.quote_asset', 'BTC')
-            ->where('equityHistory.series.0.latest.equity', '0.40000000')
+            ->where('equityHistory.series.0.latest.equity', '0.4000000000000000')
             ->where('equityHistory.series.1.quote_asset', 'USDT')
-            ->where('equityHistory.series.1.latest.equity', '1100.00000000')
+            ->where('equityHistory.series.1.latest.equity', '1100.0000000000000000')
             ->where('equityHistory.points', [])
             ->where('equityHistory.latest', null)
             ->etc());
@@ -186,12 +186,12 @@ it('shares equity history for the default range with period metrics', function (
             ->where('equityHistory.has_history', true)
             ->where('equityHistory.collecting', false)
             ->has('equityHistory.points', 2)
-            ->where('equityHistory.points.0.equity', '1000.00000000')
-            ->where('equityHistory.points.1.equity', '1200.00000000')
+            ->where('equityHistory.points.0.equity', '1000.0000000000000000')
+            ->where('equityHistory.points.1.equity', '1200.0000000000000000')
             ->where('equityHistory.metrics.period_return', '20.00')
-            ->where('equityHistory.metrics.peak_equity', '1200.00000000')
+            ->where('equityHistory.metrics.peak_equity', '1200.0000000000000000')
             ->where('equityHistory.metrics.max_drawdown', '0.00')
-            ->where('equityHistory.latest.equity', '1200.00000000')
+            ->where('equityHistory.latest.equity', '1200.0000000000000000')
             ->etc());
 });
 
@@ -319,7 +319,7 @@ it('omits the period return when the starting equity is not positive', function 
         ->get(route('dashboard'))
         ->assertInertia(fn (Assert $page) => $page
             ->where('equityHistory.metrics.period_return', null)
-            ->where('equityHistory.metrics.peak_equity', '100.00000000')
+            ->where('equityHistory.metrics.peak_equity', '100.0000000000000000')
             ->where('equityHistory.metrics.max_drawdown', '0.00')
             ->etc());
 });

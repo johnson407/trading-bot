@@ -263,7 +263,11 @@ class CcxtExchangeClient implements ExchangeClient
         $fee = $order['fee'] ?? ($order['fees'][0] ?? null);
 
         if (is_array($fee) && isset($fee['currency'])) {
-            return (string) $fee['currency'];
+            $currency = strtoupper(trim((string) $fee['currency']));
+
+            if ($currency !== '') {
+                return $currency;
+            }
         }
 
         return Symbol::quote($requestedSymbol ?? (string) ($order['symbol'] ?? ''));

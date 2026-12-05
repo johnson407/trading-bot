@@ -147,6 +147,56 @@ it('uses testnet credentials and sandbox mode', function () {
         ->and($fake->sandbox)->toBeTrue();
 });
 
+it('maps the exchange-reported fee asset and normalizes its case', function () {
+    $client = new CcxtExchangeClient(clientFactory: fn () => new FakeCcxtClient);
+
+    $order = $client->mapOrder([
+        'id' => 'order-1',
+        'clientOrderId' => 'client-1',
+        'status' => 'closed',
+        'side' => 'buy',
+        'price' => '0.008',
+        'amount' => '10',
+        'filled' => '10',
+        'fee' => ['cost' => '0.0000008', 'currency' => 'btc'],
+    ], 'BNB/BTC');
+
+    expect($order->feeCurrency)->toBe('BTC')
+        ->and($order->fee?->toString())->toBe('0.0000008');
+});
+
+it('falls back to the requested symbol quote asset when the fee asset is missing', function () {
+    $client = new CcxtExchangeClient(clientFactory: fn () => new FakeCcxtClient);
+
+    $order = $client->mapOrder([
+        'id' => 'order-2',
+        'status' => 'open',
+        'side' => 'sell',
+        'price' => '0.008',
+        'amount' => '10',
+        'filled' => '0',
+    ], 'BNB/BTC');
+
+    expect($order->feeCurrency)->toBe('BTC');
+});
+
+it('keeps a third-asset fee instead of relabelling it as the quote asset', function () {
+    $client = new CcxtExchangeClient(clientFactory: fn () => new FakeCcxtClient);
+
+    $order = $client->mapOrder([
+        'id' => 'order-3',
+        'status' => 'closed',
+        'side' => 'buy',
+        'price' => '0.008',
+        'amount' => '10',
+        'filled' => '10',
+        'fees' => [['cost' => '0.001', 'currency' => 'bnb']],
+    ], 'BNB/BTC');
+
+    expect($order->feeCurrency)->toBe('BNB')
+        ->and($order->fee?->toString())->toBe('0.001');
+});
+
 function botWithCredential(bool $testnet = false): Bot
 {
     $bot = Bot::factory()->create();

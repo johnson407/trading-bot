@@ -63,12 +63,12 @@ class EquitySnapshot extends Model
     {
         return [
             'captured_at' => 'datetime',
-            'equity' => 'decimal:8',
-            'quote_value' => 'decimal:8',
-            'base_value' => 'decimal:8',
-            'realized_pnl' => 'decimal:8',
-            'unrealized_pnl' => 'decimal:8',
-            'fees_paid' => 'decimal:8',
+            'equity' => 'decimal:16',
+            'quote_value' => 'decimal:16',
+            'base_value' => 'decimal:16',
+            'realized_pnl' => 'decimal:16',
+            'unrealized_pnl' => 'decimal:16',
+            'fees_paid' => 'decimal:16',
             'bot_count' => 'integer',
         ];
     }
