@@ -13,13 +13,15 @@ redirects, owner access, and cross-user denial.
 
 ## Dashboard — `GET /dashboard` (`dashboard`)
 
-Shows bot counts by state, aggregate realized and unrealized P&L, the account
+Shows bot counts by state, realized and unrealized P&L grouped by quote asset, the account
 equity history, and the ten most recent activity rows for the signed-in owner.
 The account equity headline and chart occupy the main panel; triage and fleet
 counts sit in an operations rail beside it. Counts cover active (non-archived)
-bots, while aggregate realized and unrealized P&L include archived bots so their
-residual balances remain visible. Recent activity for an archived bot shows its
-name as plain text rather than a link.
+bots, while realized and unrealized P&L include archived bots so their residual
+balances remain visible. P&L is grouped and labelled by quote asset and is never
+added across assets: a `BTC/USDT` bot and a `BNB/BTC` bot show a `USDT` figure and
+a `BTC` figure instead of one combined number. Recent activity for an archived
+bot shows its name as plain text rather than a link.
 It also shows a warning when the Go engine heartbeat is missing or expired. The
 warning is informational only: it never pauses bots, cancels orders, or activates
 the kill-switch, and it refreshes with the same five-second partial reload.
@@ -46,16 +48,18 @@ or `confirmation` error above the panel, so the error remains visible even if th
 row changes state. Stale and error rows have no resume action.
 
 The equity section accepts `?range=7`, `?range=30`, or `?range=90`; an omitted or
-unknown range falls back to the configured 30-day default. It renders the selected
-range's account equity curve with period return, peak equity, and maximum
-drawdown. The **Account equity** headline always comes from the latest snapshot,
-independent of the selected range, and shows the snapshot time; changing the
-range only updates the chart and metrics. A range with no snapshots shows an
-empty state, and a range with fewer than two snapshots is marked as collecting
-without fabricated metrics. The section
-refreshes independently every minute, while the summary and recent activity keep
-their five-second partial reload. See [analytics.md](analytics.md) for capture
-cadence, formulas, and retention.
+unknown range falls back to the configured 30-day default. It renders one labelled
+account equity series per quote asset, each with its own chart, period return,
+peak equity, maximum drawdown, latest snapshot, and snapshot time. Series are
+never plotted together and a mixed-quote account has no combined headline or
+combined P&L. Each series may have a different latest capture time, and the
+headline for each asset stays on that series' latest row when the range changes.
+A range with no snapshots for a series shows an empty state, and a series with
+fewer than two snapshots is marked as collecting without fabricated metrics.
+Legacy rows captured before per-quote recording are counted in a short notice and
+are not plotted. The section refreshes independently every minute, while the
+summary and recent activity keep their five-second partial reload. See
+[analytics.md](analytics.md) for capture cadence, formulas, and retention.
 
 Feature test: `tests/Feature/DashboardTest.php`.
 
@@ -107,7 +111,14 @@ Feature tests: `tests/Feature/BotListTest.php`,
 ## Create bot — `GET /bots/create` (`bots.create`) and `POST /bots` (`bots.store`)
 
 The page has two modes. **Quick setup** asks for name, exchange, symbol, capital,
-and center price, then derives the ladder from a preset. **Advanced** exposes the
+and center price, then derives the ladder from a preset. Price-dependent fields
+start empty: `50000` and `100` are placeholders only. The page fetches the
+starting pair's market price on mount and on every symbol change, replaces the
+center price, scales arithmetic spacing and absolute distances by the
+new-to-old price ratio, keeps geometric spacing fractions unchanged, and
+re-derives order quantity from capital, levels, and the new center. If market
+data is unavailable the stale center and price-dependent values are cleared and
+preview/save stays blocked until the user enters a center price manually. **Advanced** exposes the
 full parameter set: strategy, fee rate, center price, level count, spacing
 type/value, order quantity, and strategy-specific parameters (trailing distance,
 martingale size multiplier/caps, dynamic volatility min/max/multiplier/hysteresis/interval).
@@ -148,8 +159,10 @@ Live capital prefill is the only mode that uses a balance. The page uses the
 selected symbol's quote asset and
 `max(0, free_quote * (1 - reserve_percent / 100) - reserve_min_quote)`, with
 `trading.account_snapshot.capital_reserve_percent` (default 2) and
-`capital_reserve_min_quote` (default 0). The display uses `formatMoney()` at two
-decimals while the untouched raw amount is submitted through `submittedMoney()`.
+`capital_reserve_min_quote` (default 0). The display uses the quote-aware
+`formatMoney()` at the quote asset's amount precision (two decimals only for
+USD-like assets) while the untouched raw amount is submitted through
+`submittedMoney()`.
 A typed value, a source-run value, or a missing/non-positive quote balance is
 never overwritten; switching back to paper restores the previous paper or
 source-derived capital only while the prefill is untouched. The plan evaluator
@@ -193,8 +206,10 @@ realized and unrealized P&L, fees paid, and base inventory. Open orders lead the
 monitoring bands, with recent fills below; inventory and a bounded,
 keyboard-scrollable grid ladder sit beside them. The ladder shows the plan side,
 the actual open-order side when it differs, price, state, and level sequence.
-Amounts use money formatting; quantities are base-asset amounts with insignificant
-trailing zeroes trimmed but meaningful precision preserved. Empty states read
+Monetary values use the quote-aware formatter with the bot's quote asset and the
+market's price or amount precision as appropriate, so a `BNB/BTC` bot labels its
+prices, inventory, fees, and P&L in `BTC`. Quantities are base-asset amounts with
+insignificant trailing zeroes trimmed but meaningful precision preserved. Empty states read
 **No open orders.**, **No fills yet.**, and **No active grid yet.** Protective
 exits and risk limits follow in a settings band. The mark price for unrealized P&L
 is the bot's stored mark (latest tick), otherwise the average entry price — the
@@ -371,7 +386,7 @@ Feature test: `tests/Feature/SettingsUiTest.php`.
 
 ## Risk limits — `GET /settings/risk-limits` (`risk-limits.edit`) and `PATCH /settings/risk-limits` (`risk-limits.update`)
 
-Edits the account-wide maximum position notional, maximum open orders, and daily loss limit. These apply to every bot without a bot-scope override. A successful save flashes `Risk limits updated.` and validation errors appear under each field. Reach the form through **Settings > Risk limits**.
+Edits the account-wide maximum position notional, maximum open orders, and daily loss limit. These apply to every bot without a bot-scope override. The form is deliberately neutral about the asset: it states that each numeric limit is applied separately in each bot's quote asset and is not converted between assets, and it shows no single asset label. Per-bot risk surfaces on the bot detail page label that bot's own quote asset. A successful save flashes `Risk limits updated.` and validation errors appear under each field. Reach the form through **Settings > Risk limits**.
 
 ## Kill switch — `GET /kill-switch` (`kill-switch.create`) and `POST /kill-switch` (`kill-switch.store`)
 

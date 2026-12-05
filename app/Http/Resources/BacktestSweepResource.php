@@ -2,9 +2,11 @@
 
 namespace App\Http\Resources;
 
+use App\Domain\Support\Symbol;
 use App\Models\BacktestSweep;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
+use InvalidArgumentException;
 
 /** @mixin BacktestSweep */
 class BacktestSweepResource extends JsonResource
@@ -18,6 +20,12 @@ class BacktestSweepResource extends JsonResource
         $active = (int) ($this->active_runs_count ?? 0);
         $running = (int) ($this->running_runs_count ?? 0);
         $finished = $completed + $failed;
+
+        try {
+            $quoteAsset = Symbol::quote((string) $this->symbol);
+        } catch (InvalidArgumentException) {
+            $quoteAsset = null;
+        }
 
         $status = match (true) {
             $total === 0 => 'incomplete',
@@ -34,6 +42,9 @@ class BacktestSweepResource extends JsonResource
             'bot_name' => $this->bot?->name,
             'name' => $this->name,
             'symbol' => $this->symbol,
+            'quote_asset' => $quoteAsset,
+            'price_precision' => $this->resource->getAttribute('price_precision'),
+            'amount_precision' => $this->resource->getAttribute('amount_precision'),
             'timeframe' => $this->timeframe,
             'start_at' => $this->start_at?->toIso8601String(),
             'end_at' => $this->end_at?->toIso8601String(),

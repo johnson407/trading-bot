@@ -39,42 +39,90 @@
 
 ## 5. Symbol-change re-anchoring on the bot form
 
-- [ ] 5.1 Add `reanchorForSymbol({ previousSymbol, nextSymbol, form, market, spacingType })` to `resources/js/Support/botSetup.js` and unit-test center replacement, arithmetic spacing scaling, geometric fraction preservation, order-quantity derivation, cleared fields when market data is missing, and no change when the symbol is unchanged.
-- [ ] 5.2 Wire the symbol watcher in `Bots/Create.vue` to fetch market data and apply `reanchorForSymbol`, skipping the initial mount and source-backed mode; verify with a JS unit test and a feature test that a stale `50000` center is not submitted for `BNB/BTC`.
-- [ ] 5.3 Fetch market data for the initial BTC/USDT pair on mount so the literal `50000` default is replaced by a current price before the first preview; when the fetch fails, clear price-dependent fields and keep `50000`/`100` as placeholders only so preview/save cannot submit them; verify both success and failure paths.
-- [ ] 5.4 Ensure preview and save use only the re-anchored values and add a test where the symbol changes but the user does not edit the center; verify the engine receives the new center and symbol.
+- [x] 5.1 Add `reanchorForSymbol({ previousSymbol, nextSymbol, form, market, spacingType })` to `resources/js/Support/botSetup.js` and unit-test center replacement, arithmetic spacing scaling, geometric fraction preservation, order-quantity derivation, cleared fields when market data is missing, and no change when the symbol is unchanged.
+- [x] 5.2 Wire the symbol watcher in `Bots/Create.vue` to fetch market data and apply `reanchorForSymbol`, skipping the initial mount and source-backed mode; verify with a JS unit test and a feature test that a stale `50000` center is not submitted for `BNB/BTC`.
+- [x] 5.3 Fetch market data for the initial BTC/USDT pair on mount so the literal `50000` default is replaced by a current price before the first preview; when the fetch fails, clear price-dependent fields and keep `50000`/`100` as placeholders only so preview/save cannot submit them; verify both success and failure paths.
+- [x] 5.4 Ensure preview and save use only the re-anchored values and add a test where the symbol changes but the user does not edit the center; verify the engine receives the new center and symbol.
 
 ## 6. Monetary surfaces and quote labels
 
-- [ ] 6.1 Pass `quote_asset`, `price_precision`, and `amount_precision` from `BotController` to the bot list, detail, and edit pages and apply the quote-aware formatter to prices, inventory, PnL, fees, capital, and risk values; verify with `Bots/Show` and `Bots/Index` feature tests for `BNB/BTC`.
-- [ ] 6.2 Update the backtest and sweep pages to format prices, equity, PnL, fees, capital, and swept center prices with the run's quote asset and relevant precision; verify the backtest dashboard feature tests with a `BNB/BTC` run.
-- [ ] 6.3 Label risk-limit values with the bot's quote asset on the bot detail, and make the account-scope risk-limit form neutral with the explanation that the limit applies separately in each bot's quote asset; verify with the risk-limit feature tests.
-- [ ] 6.4 Update `PlanPreview.vue`, `EquityChart.vue`, and `Bots/Edit.vue` change-history formatting to use the quote-aware formatter; verify their page tests and `npm run build`.
-- [ ] 6.5 Grep the frontend for remaining `formatMoney(`/`formatSignedMoney(` calls without a `quote` option on monetary surfaces and fix each one; record the grep command and result in the task notes.
+- [x] 6.1 Pass `quote_asset`, `price_precision`, and `amount_precision` from `BotController` to the bot list, detail, and edit pages and apply the quote-aware formatter to prices, inventory, PnL, fees, capital, and risk values; verify with `Bots/Show` and `Bots/Index` feature tests for `BNB/BTC`.
+- [x] 6.2 Update the backtest and sweep pages to format prices, equity, PnL, fees, capital, and swept center prices with the run's quote asset and relevant precision; verify the backtest dashboard feature tests with a `BNB/BTC` run.
+- [x] 6.3 Label risk-limit values with the bot's quote asset on the bot detail, and make the account-scope risk-limit form neutral with the explanation that the limit applies separately in each bot's quote asset; verify with the risk-limit feature tests.
+- [x] 6.4 Update `PlanPreview.vue`, `EquityChart.vue`, and `Bots/Edit.vue` change-history formatting to use the quote-aware formatter; verify their page tests and `npm run build`.
+- [x] 6.5 Grep the frontend for remaining `formatMoney(`/`formatSignedMoney(` calls without a `quote` option on monetary surfaces and fix each one; record the grep command and result in the task notes.
 
 ## 7. Dashboard mixed-quote presentation
 
-- [ ] 7.1 Update `Dashboard.vue` to render one labelled PnL figure per quote asset and one equity chart/metrics block per `series` entry; verify with a mixed-quote dashboard test that no combined figure appears.
-- [ ] 7.2 Update the headline and empty states so each asset shows its own latest value and capture time, including when series have different latest times; verify the headline feature tests never sum mixed assets.
-- [ ] 7.3 Update `docs/dashboard.md` for per-quote equity and PnL and verify `DashboardDocsTest` passes.
+- [x] 7.1 Update `Dashboard.vue` to render one labelled PnL figure per quote asset and one equity chart/metrics block per `series` entry; verify with a mixed-quote dashboard test that no combined figure appears.
+- [x] 7.2 Update the headline and empty states so each asset shows its own latest value and capture time, including when series have different latest times; verify the headline feature tests never sum mixed assets.
+- [x] 7.3 Update `docs/dashboard.md` for per-quote equity and PnL and verify `DashboardDocsTest` passes.
 
 ## 8. Documentation and fixtures
 
-- [ ] 8.1 Update `docs/exchanges.md` for quote-derived fee currency and BNB/BTC examples and verify `ExchangeDocsTest` passes.
-- [ ] 8.2 Update `docs/risk.md` for quote-denominated limits and the neutral account-scope explanation and verify `RiskDocsTest` passes.
-- [ ] 8.3 Update `docs/bot-parameters.md` and `docs/live-trading.md` so examples and any canary valuation state their quote asset; verify the documented commands and examples match the implementation.
-- [ ] 8.4 Add `BNB/BTC` fixtures to the bot, backtest, and sweep factories or seed data where they improve coverage; do not change existing BTC/USDT defaults unless a test requires it, and verify the affected tests.
-- [ ] 8.5 Grep `app/`, `engine/`, and `resources/js/` for `'USDT'`, `"USDT"`, `BTC/USDT`, and `formatMoney(` and classify every remaining occurrence as intentional (USD-like explicit quote, fixture, or marketing copy) or fixed; record the classification in the task notes.
-- [ ] 8.6 When syncing or archiving the change, update the main `openspec/specs/money-formatting/spec.md` Purpose from "two-decimal money" to quote-aware monetary amounts and precision-preserving quantities.
+- [x] 8.1 Update `docs/exchanges.md` for quote-derived fee currency and BNB/BTC examples and verify `ExchangeDocsTest` passes.
+- [x] 8.2 Update `docs/risk.md` for quote-denominated limits and the neutral account-scope explanation and verify `RiskDocsTest` passes.
+- [x] 8.3 Update `docs/bot-parameters.md` and `docs/live-trading.md` so examples and any canary valuation state their quote asset; verify the documented commands and examples match the implementation.
+- [x] 8.4 Add `BNB/BTC` fixtures to the bot, backtest, and sweep factories or seed data where they improve coverage; do not change existing BTC/USDT defaults unless a test requires it, and verify the affected tests.
+- [x] 8.5 Grep `app/`, `engine/`, and `resources/js/` for `'USDT'`, `"USDT"`, `BTC/USDT`, and `formatMoney(` and classify every remaining occurrence as intentional (USD-like explicit quote, fixture, or marketing copy) or fixed; record the classification in the task notes.
+- [x] 8.6 When syncing or archiving the change, update the main `openspec/specs/money-formatting/spec.md` Purpose from "two-decimal money" to quote-aware monetary amounts and precision-preserving quantities.
 
 ## 9. Verification
 
-- [ ] 9.1 Run the full PHP suite with the project's PostgreSQL test overrides and verify it passes.
-- [ ] 9.2 Run `go test ./...` from `engine/` and verify it passes.
-- [ ] 9.3 Run `npm run test:js` and `npm run build` and verify both pass.
-- [ ] 9.4 Run `vendor/bin/phpstan analyse --memory-limit=1G --no-progress` and `vendor/bin/pint --dirty` and verify both pass.
-- [ ] 9.5 Create a paper `BNB/BTC` bot in the running app, verify the plan prices, capital, PnL, fees, risk labels, and dashboard series all show BTC units, and record the observed values.
+- [x] 9.1 Run the full PHP suite with the project's PostgreSQL test overrides and verify it passes.
+- [x] 9.2 Run `go test ./...` from `engine/` and verify it passes.
+- [x] 9.3 Run `npm run test:js` and `npm run build` and verify both pass.
+- [x] 9.4 Run `vendor/bin/phpstan analyse --memory-limit=1G --no-progress` and `vendor/bin/pint --dirty` and verify both pass.
+  - Note: the bind-mounted one-off container cannot resolve the worktree's gitdir, so `pint --dirty` reports "only available when using Git." `pint --test` was run over every PHP file changed from `main` instead; it passed after formatting four files left by earlier groups.
+- [x] 9.5 Create a paper `BNB/BTC` bot in the running app, verify the plan prices, capital, PnL, fees, risk labels, and dashboard series all show BTC units, and record the observed values.
 
 ## Workflow follow-up
 
 - Archive the change after review and verification are complete.
+
+## Implementation notes
+
+### 6.5 and 8.5 frontend and quote-fallback grep
+
+Command:
+
+```bash
+grep -rn "formatMoney(\|formatSignedMoney(" resources/js --include='*.js' --include='*.vue' \
+  | grep -v 'money.js\|money.test.js'
+grep -rn "'USDT'\|\"USDT\"" app engine resources/js --include='*.php' --include='*.go' --include='*.js' --include='*.vue'
+grep -rn "BTC/USDT" app engine resources/js --include='*.php' --include='*.go' --include='*.js' --include='*.vue'
+```
+
+Classification:
+
+- Every production `formatMoney`/`formatSignedMoney` call now passes a `quote`; no unqualified call remains. The only unqualified hits are the formatter implementation and its unit tests.
+- Production `app/` has no `'USDT'` or `"USDT"` literal.
+- Production Go has no `'USDT'`/`"USDT"` or `BTC/USDT` literal outside `_test.go` fixtures; the symbol module tests intentionally cover `USDT` and `BNB/BTC` inputs.
+- Production frontend occurrences are intentional: `money.js` lists USD-like assets, `Create.vue` starts on `BTC/USDT` and shows it as a placeholder, and tests use `USDT`/`BTC/USDT` fixtures.
+- `BTC/USDT` in Go files is confined to test fixtures and benchmarks. No runtime default remains.
+
+### 9.5 manual BNB/BTC observation
+
+A one-off verification script (removed after the run) used the worktree code against
+the running `engine` service and the migrated test PostgreSQL database inside a
+rolled-back transaction. It created a paper `BNB/BTC` bot with capital `0.048 BTC`,
+center `0.008`, arithmetic spacing `0.0001`, quantity `0.001`, then applied a
+paper buy fill and captured one equity snapshot. Observed values:
+
+- Plan center `0.008`, six distinct levels from `0.0077` to `0.0083`, buy notional
+  `0.0000234 BTC`, sell notional `0.0000246 BTC`; no level collapsed to `0.01`.
+- Capital `0.0480000000000000 BTC`; after the fill quote inventory
+  `0.047991992 BTC`, base inventory `0.001 BNB`, realized P&L
+  `-0.000000008 BTC`, fees paid `0.000000008 BTC`.
+- Paper fill fee currency `BTC`, fee `0.000000008`, proving the fee is not
+  recorded as USDT.
+- Risk limits remained the scalar defaults (`1000`, `100`) and are applied in the
+  bot's BTC quote asset; the bot detail labels them with `BTC`.
+- Dashboard `pnl_by_quote` returned one group: `BTC` realized `-0.000000008`,
+  unrealized `0.000002`; no USDT group or combined figure.
+- Equity history returned one `BTC` series with latest equity `0.04800199 BTC`,
+  `legacy_count` `0`, and a single collecting point.
+- `formatMoney` rendered capital `0.048`, plan price `0.0077`, notional
+  `0.0000234`, fee `0.00000001` (at 8-decimal amount precision from the exact
+  `0.000000008`), realized `-0.00000001`, unrealized `+0.000002`, and equity
+  `0.04800199`.

@@ -1,6 +1,7 @@
 <?php
 
 use App\Domain\Backtest\Enums\BacktestStatus;
+use App\Domain\Exchange\ValueObjects\MarketData;
 use App\Models\BacktestFill;
 use App\Models\BacktestRun;
 use App\Models\Bot;
@@ -8,7 +9,9 @@ use App\Models\RiskLimit;
 use App\Models\StrategyConfig;
 use App\Models\User;
 use App\Services\Engine\CommandPublisher;
+use App\Services\Exchange\MarketDataResolver;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\RateLimiter;
 use Inertia\Testing\AssertableInertia as Assert;
@@ -104,6 +107,48 @@ it('renders the run list with owner-scoped summaries', function () {
             ->where('active', true)
             ->etc()
         );
+});
+
+it('exposes a BNB/BTC run quote asset and market precision to the pages', function () {
+    Cache::flush();
+
+    $user = User::factory()->create();
+    $run = BacktestRun::factory()->for($user)->completed()->btcQuoted()->create([
+        'name' => 'BTC run',
+        'capital_allocation' => '0.5',
+        'metrics' => [
+            'final_equity' => '0.6',
+            'net_pnl' => '0.1',
+            'fees' => '0.000042',
+            'fill_count' => 2,
+        ],
+    ]);
+
+    app(MarketDataResolver::class)->prime(
+        'binance',
+        MarketData::make('BNB/BTC', '0.008', pricePrecision: 6, amountPrecision: 8),
+    );
+
+    $this->actingAs($user)
+        ->get(route('backtests.show', $run))
+        ->assertOk()
+        ->assertInertia(fn (Assert $page) => $page
+            ->component('Backtests/Show')
+            ->where('run.quote_asset', 'BTC')
+            ->where('run.price_precision', 6)
+            ->where('run.amount_precision', 8)
+            ->etc());
+
+    $show = file_get_contents(resource_path('js/Pages/Backtests/Show.vue'));
+
+    expect($show)
+        ->toContain('money(metrics.final_equity)')
+        ->toContain('money(run.capital_allocation)')
+        ->toContain('{{ fill.fee_currency }}')
+        ->toContain(':quote="quote"')
+        ->toContain(':precision="amountPrecision"');
+
+    Cache::flush();
 });
 
 it('snapshots the bot exit rules and hydrates them for the replay', function () {

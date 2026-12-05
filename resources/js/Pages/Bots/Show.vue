@@ -43,8 +43,52 @@ onUnmounted(() => {
 });
 
 const timestamp = (value) => (value ? new Date(value).toLocaleString() : '—');
-const comparisonMoney = (value) => (value === null || value === undefined || value === '' ? '—' : formatMoney(value));
-const comparisonSignedMoney = (value) => (value === null || value === undefined || value === '' ? '—' : formatSignedMoney(value));
+const quote = computed(() => props.bot.quote_asset ?? null);
+const pricePrecision = computed(() => props.bot.price_precision ?? null);
+const amountPrecision = computed(() => props.bot.amount_precision ?? null);
+const money = (value, precisionType = 'amount') => {
+    if (value === null || value === undefined || value === '') {
+        return '—';
+    }
+
+    if (!quote.value) {
+        return String(value);
+    }
+
+    return formatMoney(value, {
+        quote: quote.value,
+        precision: precisionType === 'price' ? pricePrecision.value : amountPrecision.value,
+        precisionType,
+    });
+};
+const signedMoney = (value) => {
+    if (value === null || value === undefined || value === '') {
+        return '—';
+    }
+
+    if (!quote.value) {
+        return String(value);
+    }
+
+    return formatSignedMoney(value, {
+        quote: quote.value,
+        precision: amountPrecision.value,
+    });
+};
+const feeMoney = (fill) => {
+    const feeQuote = fill.fee_currency || quote.value;
+
+    if (!feeQuote) {
+        return String(fill.fee);
+    }
+
+    return formatMoney(fill.fee, {
+        quote: feeQuote,
+        precision: feeQuote === quote.value ? amountPrecision.value : null,
+    });
+};
+const comparisonMoney = (value) => (value === null || value === undefined || value === '' ? '—' : money(value));
+const comparisonSignedMoney = (value) => (value === null || value === undefined || value === '' ? '—' : signedMoney(value));
 const comparisonPercent = (value) => (value === null || value === undefined || value === '' ? '—' : `${value}%`);
 const comparisonSignedPercent = (value) => {
     if (value === null || value === undefined || value === '') return '—';
@@ -65,13 +109,13 @@ const ordersByGridLevel = computed(() => {
 });
 const orderForLevel = (level) => ordersByGridLevel.value[level.id] ?? null;
 const moneyClass = (value) => {
-    const formatted = formatSignedMoney(value);
+    const formatted = signedMoney(value);
 
     if (formatted.startsWith('-')) {
         return 'text-rose-300';
     }
 
-    return formatted === '0.00' ? 'text-slate-100' : 'text-emerald-300';
+    return formatted === '0.00' || formatted === '0' ? 'text-slate-100' : 'text-emerald-300';
 };
 const spacingLabel = computed(() => {
     const type = props.grid?.spacing_type;
@@ -86,17 +130,17 @@ const spacingLabel = computed(() => {
     }
 
     if (type === 'dynamic') {
-        return `Dynamic · ${formatPrice(spacing)}`;
+        return `Dynamic · ${formatPrice(spacing, { quote: quote.value, precision: pricePrecision.value })}`;
     }
 
-    return `Arithmetic · ${formatPrice(spacing)}`;
+    return `Arithmetic · ${formatPrice(spacing, { quote: quote.value, precision: pricePrecision.value })}`;
 });
 
 const page = usePage();
 const confirmation = ref('');
 const rangeLowRaw = ref(props.bot.range_low ?? '');
 const rangeHighRaw = ref(props.bot.range_high ?? '');
-const displayMoney = (value) => (value === null || value === undefined || value === '' ? '' : formatMoney(value));
+const displayMoney = (value) => (value === null || value === undefined || value === '' ? '' : money(value, 'price'));
 const exitForm = useForm({
     stop_loss_percent: props.bot.stop_loss_percent ?? '',
     take_profit_percent: props.bot.take_profit_percent ?? '',
@@ -214,15 +258,15 @@ const levelState = (state) => ({
                 <dl class="grid grid-cols-2 gap-4 sm:grid-cols-4 [&>div]:min-w-0 [&>div>dd]:break-words">
                     <div>
                         <dt class="text-xs uppercase tracking-wide text-slate-400">Realized P&amp;L</dt>
-                        <dd class="mt-1 text-lg font-semibold tabular-nums" :class="moneyClass(pnl.realized)">{{ formatSignedMoney(pnl.realized) }}</dd>
+                        <dd class="mt-1 text-lg font-semibold tabular-nums" :class="moneyClass(pnl.realized)">{{ signedMoney(pnl.realized) }}</dd>
                     </div>
                     <div>
                         <dt class="text-xs uppercase tracking-wide text-slate-400">Unrealized P&amp;L</dt>
-                        <dd class="mt-1 text-lg font-semibold tabular-nums" :class="moneyClass(pnl.unrealized)">{{ formatSignedMoney(pnl.unrealized) }}</dd>
+                        <dd class="mt-1 text-lg font-semibold tabular-nums" :class="moneyClass(pnl.unrealized)">{{ signedMoney(pnl.unrealized) }}</dd>
                     </div>
                     <div>
                         <dt class="text-xs uppercase tracking-wide text-slate-400">Fees paid</dt>
-                        <dd class="mt-1 text-lg font-semibold tabular-nums text-slate-100">{{ formatMoney(pnl.fees_paid) }}</dd>
+                        <dd class="mt-1 text-lg font-semibold tabular-nums text-slate-100">{{ money(pnl.fees_paid) }}</dd>
                     </div>
                     <div>
                         <dt class="text-xs uppercase tracking-wide text-slate-400">Base inventory</dt>
@@ -252,7 +296,7 @@ const levelState = (state) => ({
                             <tbody class="divide-y divide-slate-700">
                                 <tr v-for="order in openOrders" :key="order.id">
                                     <td class="py-2 pr-4 capitalize" :class="order.side === 'buy' ? 'text-emerald-300' : 'text-rose-300'">{{ order.side }}</td>
-                                    <td class="py-2 pr-4 font-mono tabular-nums">{{ formatMoney(order.price) }}</td>
+                                    <td class="py-2 pr-4 font-mono tabular-nums">{{ money(order.price, 'price') }}</td>
                                     <td class="py-2 pr-4 font-mono tabular-nums">{{ formatQuantity(order.quantity) }}</td>
                                     <td class="py-2 pr-4 capitalize text-slate-300">{{ order.status }}</td>
                                     <td class="py-2 text-right">
@@ -267,9 +311,9 @@ const levelState = (state) => ({
                 <aside class="rounded-lg border border-slate-700 bg-slate-800 p-4 sm:p-5 lg:col-span-4" aria-labelledby="inventory-heading">
                     <h2 id="inventory-heading" class="text-sm font-semibold text-slate-100">Inventory</h2>
                     <dl class="mt-3 space-y-2 text-sm">
-                        <div class="flex justify-between gap-3"><dt class="text-slate-400">Quote</dt><dd class="font-mono tabular-nums">{{ formatMoney(inventory.quote) }}</dd></div>
-                        <div class="flex justify-between gap-3"><dt class="text-slate-400">Average entry</dt><dd class="font-mono tabular-nums">{{ formatMoney(inventory.average_entry_price) }}</dd></div>
-                        <div class="flex justify-between gap-3"><dt class="text-slate-400">Reference price</dt><dd class="font-mono tabular-nums">{{ formatMoney(inventory.reference_price) }}</dd></div>
+                        <div class="flex justify-between gap-3"><dt class="text-slate-400">Quote</dt><dd class="font-mono tabular-nums">{{ money(inventory.quote) }}</dd></div>
+                        <div class="flex justify-between gap-3"><dt class="text-slate-400">Average entry</dt><dd class="font-mono tabular-nums">{{ money(inventory.average_entry_price, 'price') }}</dd></div>
+                        <div class="flex justify-between gap-3"><dt class="text-slate-400">Reference price</dt><dd class="font-mono tabular-nums">{{ money(inventory.reference_price, 'price') }}</dd></div>
                     </dl>
                 </aside>
             </div>
@@ -295,9 +339,9 @@ const levelState = (state) => ({
                             <tbody class="divide-y divide-slate-700">
                                 <tr v-for="fill in recentFills" :key="fill.id">
                                     <td class="py-2 pr-4 capitalize" :class="fill.side === 'buy' ? 'text-emerald-300' : 'text-rose-300'">{{ fill.side }}</td>
-                                    <td class="py-2 pr-4 font-mono tabular-nums">{{ formatMoney(fill.price) }}</td>
+                                    <td class="py-2 pr-4 font-mono tabular-nums">{{ money(fill.price, 'price') }}</td>
                                     <td class="py-2 pr-4 font-mono tabular-nums">{{ formatQuantity(fill.quantity) }}</td>
-                                    <td class="py-2 pr-4 font-mono tabular-nums">{{ formatMoney(fill.fee) }}</td>
+                                    <td class="py-2 pr-4 font-mono tabular-nums">{{ feeMoney(fill) }} <span class="text-xs text-slate-400">{{ fill.fee_currency || quote }}</span></td>
                                     <td class="py-2 text-xs text-slate-400">{{ timestamp(fill.filled_at) }}</td>
                                 </tr>
                             </tbody>
@@ -308,7 +352,7 @@ const levelState = (state) => ({
                 <aside class="rounded-lg border border-slate-700 bg-slate-800 p-4 sm:p-5 lg:col-span-4" aria-labelledby="grid-ladder-heading">
                     <h2 id="grid-ladder-heading" class="text-sm font-semibold text-slate-100">Grid ladder</h2>
                     <p v-if="grid" class="mt-1 text-xs text-slate-400">
-                        Center {{ formatMoney(grid.center_price) }} · {{ grid.levels.length }} {{ grid.levels.length === 1 ? 'level' : 'levels' }} · {{ spacingLabel }}
+                        Center {{ money(grid.center_price, 'price') }} · {{ grid.levels.length }} {{ grid.levels.length === 1 ? 'level' : 'levels' }} · {{ spacingLabel }}
                     </p>
                     <div v-if="!grid" class="mt-3 text-sm text-slate-300">No active grid yet.</div>
                     <ul
@@ -326,7 +370,7 @@ const levelState = (state) => ({
                                 <p class="mt-0.5 text-xs text-slate-400">Level {{ level.sequence }}</p>
                             </div>
                             <div class="shrink-0 text-right">
-                                <p class="font-mono text-sm tabular-nums">{{ formatMoney(level.price) }}</p>
+                                <p class="font-mono text-sm tabular-nums">{{ money(level.price, 'price') }}</p>
                                 <span class="mt-0.5 inline-block rounded px-1.5 py-0.5 text-xs" :class="levelState(level.state)">{{ level.state }}</span>
                             </div>
                         </li>
@@ -371,7 +415,7 @@ const levelState = (state) => ({
                     <div v-else class="mt-3 space-y-2">
                         <div v-for="limit in riskLimits" :key="limit.scope" class="rounded border border-slate-700 p-3 text-sm">
                             <p class="font-medium capitalize">{{ limit.scope }} scope</p>
-                            <p class="mt-1 text-slate-300">Max position {{ formatMoney(limit.max_position_notional) }} · Max orders {{ limit.max_open_orders }} · Daily loss {{ formatMoney(limit.daily_loss_limit) }}</p>
+                            <p class="mt-1 text-slate-300">Max position {{ money(limit.max_position_notional) }} {{ quote }} · Max orders {{ limit.max_open_orders }} · Daily loss {{ money(limit.daily_loss_limit) }} {{ quote }}</p>
                         </div>
                     </div>
                 </section>

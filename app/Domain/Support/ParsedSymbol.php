@@ -10,8 +10,7 @@ final class ParsedSymbol
     public function __construct(
         public readonly string $base,
         public readonly string $quote,
-    ) {
-    }
+    ) {}
 
     public function canonical(): string
     {

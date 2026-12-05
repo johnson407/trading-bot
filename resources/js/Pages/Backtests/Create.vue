@@ -36,6 +36,16 @@ const seconds = {
 };
 
 const selectedBot = computed(() => props.bots.find((bot) => bot.id === form.bot_id));
+const selectedBotCapital = computed(() => {
+    if (!selectedBot.value) {
+        return '';
+    }
+
+    return formatMoney(selectedBot.value.capital_allocation, {
+        quote: selectedBot.value.quote_asset,
+        precision: selectedBot.value.amount_precision,
+    });
+});
 const botReady = computed(() => Boolean(selectedBot.value?.has_configuration));
 
 const estimate = computed(() => {
@@ -84,7 +94,7 @@ const submit = () => form.post(route('backtests.store'));
                             </option>
                         </select>
                         <p v-if="selectedBot" class="mt-1 text-xs text-slate-400">
-                            {{ selectedBot.exchange }} · {{ selectedBot.symbol }} · capital {{ formatMoney(selectedBot.capital_allocation) }} · fee {{ selectedBot.fee_rate }}
+                            {{ selectedBot.exchange }} · {{ selectedBot.symbol }} · capital {{ selectedBotCapital }} {{ selectedBot.quote_asset }} · fee {{ selectedBot.fee_rate }}
                         </p>
                         <p v-if="selectedBot && !botReady" class="mt-2 text-sm text-amber-300">
                             This bot has no saved strategy configuration yet. Open the bot and save a configuration before running a backtest.

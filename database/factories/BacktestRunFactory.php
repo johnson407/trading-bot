@@ -100,6 +100,23 @@ class BacktestRunFactory extends Factory
         ]);
     }
 
+    public function btcQuoted(): static
+    {
+        return $this->state(function (array $attributes): array {
+            $start = $attributes['start_at'] ?? now('UTC')->subDays(30)->startOfDay();
+            $end = $attributes['end_at'] ?? now('UTC')->startOfDay();
+            $snapshot = $this->snapshot($start, $end);
+            $snapshot['bot']['symbol'] = 'BNB/BTC';
+            $snapshot['strategy']['configuration']['center_price'] = '0.008';
+            $snapshot['strategy']['configuration']['spacing_value'] = '0.0001';
+
+            return [
+                'symbol' => 'BNB/BTC',
+                'config_snapshot' => $snapshot,
+            ];
+        });
+    }
+
     public function completed(): static
     {
         return $this->state(fn () => [

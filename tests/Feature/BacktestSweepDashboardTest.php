@@ -1,12 +1,15 @@
 <?php
 
+use App\Domain\Exchange\ValueObjects\MarketData;
 use App\Models\BacktestRun;
 use App\Models\BacktestSweep;
 use App\Models\Bot;
 use App\Models\StrategyConfig;
 use App\Models\User;
 use App\Services\Engine\CommandPublisher;
+use App\Services\Exchange\MarketDataResolver;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Queue;
 use Inertia\Testing\AssertableInertia as Assert;
 
@@ -285,6 +288,48 @@ it('shows sweep runs, derived progress, and a compare url for completed runs', f
     $this->actingAs($other)
         ->get(route('backtest-sweeps.show', $sweep))
         ->assertNotFound();
+});
+
+it('labels a BNB/BTC sweep and its runs with the quote asset and precision', function () {
+    Cache::flush();
+
+    $owner = User::factory()->create();
+    $bot = sweepDashboardBot($owner, ['symbol' => 'BNB/BTC']);
+    $sweep = BacktestSweep::factory()->for($owner)->forBot($bot)->btcQuoted()->create([
+        'total_runs' => 2,
+    ]);
+    BacktestRun::factory()->for($owner)->forBot($bot)->btcQuoted()->create([
+        'sweep_id' => $sweep->id,
+        'name' => 'BTC run',
+        'status' => 'completed',
+        'progress' => 100,
+    ]);
+
+    app(MarketDataResolver::class)->prime(
+        'binance',
+        MarketData::make('BNB/BTC', '0.008', pricePrecision: 6, amountPrecision: 8),
+    );
+
+    $this->actingAs($owner)
+        ->get(route('backtest-sweeps.show', $sweep))
+        ->assertOk()
+        ->assertInertia(fn (Assert $page) => $page
+            ->component('Backtests/Sweeps/Show')
+            ->where('sweep.quote_asset', 'BTC')
+            ->where('sweep.price_precision', 6)
+            ->where('runs.0.quote_asset', 'BTC')
+            ->where('runs.0.price_precision', 6)
+            ->where('runs.0.amount_precision', 8)
+            ->etc());
+
+    $show = file_get_contents(resource_path('js/Pages/Backtests/Sweeps/Show.vue'));
+
+    expect($show)
+        ->toContain('price(run.swept.center_price)')
+        ->toContain('precision: pricePrecision.value')
+        ->toContain('quote.value');
+
+    Cache::flush();
 });
 
 it('marks only usable completed sweep runs as create bot sources', function () {

@@ -603,6 +603,29 @@ it('keeps a BNB/BTC symbol through the plan and order attribution', function () 
     }
 });
 
+it('re-anchors the create form instead of submitting the fixed BTC/USDT placeholders', function () {
+    $user = User::factory()->create();
+
+    $this->actingAs($user)
+        ->get(route('bots.create'))
+        ->assertOk();
+
+    $page = file_get_contents(resource_path('js/Pages/Bots/Create.vue'));
+
+    expect($page)
+        ->toContain("center_price: ''")
+        ->toContain("spacing_value: ''")
+        ->toContain("order_quantity: ''")
+        ->toContain('placeholder="50000"')
+        ->toContain('placeholder="100"')
+        ->toContain('reanchorForSymbol')
+        ->toContain('fetchMarketForSymbol')
+        ->toContain('previousSymbol')
+        ->toContain('!symbolWatcherReady.value || sourceMode.value')
+        ->toContain(':disabled="form.processing || !priceReady"')
+        ->not->toContain("center_price: '50000'");
+});
+
 it('shares money configuration with the create page', function () {
     $user = User::factory()->create();
 

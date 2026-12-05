@@ -21,13 +21,13 @@ use App\Domain\Grid\ValueObjects\GridPlanRequest;
 use App\Domain\Order\Enums\OrderStatus;
 use App\Domain\Portfolio\InventoryLedger;
 use App\Domain\Portfolio\MarkPrice;
-use App\Domain\Support\Symbol;
 use App\Domain\Risk\Exceptions\LiveConfirmationRequiredException;
 use App\Domain\Risk\Exceptions\LiveCredentialConflictException;
 use App\Domain\Risk\RiskLimitService;
 use App\Domain\Risk\ValueObjects\LiveStartConfirmation;
 use App\Domain\Strategy\StrategyRegistry;
 use App\Domain\Support\Decimal;
+use App\Domain\Support\Symbol;
 use App\Http\Requests\PreviewBotRequest;
 use App\Http\Requests\StoreBotRequest;
 use App\Http\Requests\UpdateBotRequest;
@@ -59,7 +59,7 @@ class BotController extends Controller
 {
     use AuthorizesRequests;
 
-    public function index(Request $request, InventoryLedger $ledger): Response
+    public function index(Request $request, InventoryLedger $ledger, MarketDataResolver $markets): Response
     {
         $archived = $request->boolean('archived');
         $query = $request->user()->bots();
@@ -79,6 +79,7 @@ class BotController extends Controller
             $bot->unrealized_pnl = $mark === null
                 ? '0'
                 : $ledger->unrealizedPnl($bot, $mark)->toString();
+            $this->applyMarketPrecision($bot, $markets);
         }
 
         return Inertia::render('Bots/Index', [
@@ -219,6 +220,14 @@ class BotController extends Controller
         ];
     }
 
+    private function applyMarketPrecision(Bot $bot, MarketDataResolver $markets): void
+    {
+        $market = $markets->cached($bot->exchange, $bot->symbol);
+
+        $bot->setAttribute('price_precision', $market?->pricePrecision);
+        $bot->setAttribute('amount_precision', $market?->amountPrecision);
+    }
+
     /** @return array<string, mixed> */
     private function marketPayload(MarketData $market): array
     {
@@ -335,8 +344,11 @@ class BotController extends Controller
         InventoryLedger $ledger,
         RiskLimitService $riskLimits,
         EngineHeartbeat $heartbeat,
+        MarketDataResolver $markets,
     ): Response {
         $this->authorize('view', $bot);
+
+        $this->applyMarketPrecision($bot, $markets);
 
         $bot->load([
             'activeGrid.levels',
@@ -391,6 +403,7 @@ class BotController extends Controller
                 'price' => $fill->price,
                 'quantity' => $fill->quantity,
                 'fee' => $fill->fee,
+                'fee_currency' => $fill->fee_currency,
                 'filled_at' => $fill->filled_at?->toIso8601String(),
             ])->values(),
             'inventory' => [
@@ -434,6 +447,7 @@ class BotController extends Controller
         $config = $bot->strategyConfig()->first();
         $configuration = $config === null ? [] : $config->configuration;
         $market = $markets->cached($bot->exchange, $bot->symbol);
+        $this->applyMarketPrecision($bot, $markets);
         $limits = $riskLimits->effectiveForBot($bot);
 
         $plan = null;

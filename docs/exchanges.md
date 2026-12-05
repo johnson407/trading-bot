@@ -97,8 +97,11 @@ discovery permission never satisfies the live gate.
 
 Live-only capital prefill uses the selected symbol's quote asset and computes
 `max(0, free_quote * (1 - reserve_percent / 100) - reserve_min_quote)`. For
-example, 1000 free quote with a 2 percent reserve and a zero floor displays
-`980.00`; the untouched raw amount is submitted, not the rounded display. Paper
+example, 1000 free `USDT` with a 2 percent reserve and a zero floor displays
+`980.00`, while 0.05 free `BTC` for `BNB/BTC` displays `0.049` at BTC amount
+precision (and an exact computed `0.004923` shows as `0.004923`, not `0.00`).
+The untouched raw amount is submitted, not the rounded display. A missing or
+non-positive quote balance leaves the current value unchanged. Paper
 and backtest-derived capital never use exchange balances. A missing or
 non-positive quote balance leaves the current value unchanged. The Go plan
 evaluator and `LiveModeGuard` remain authoritative.
@@ -107,6 +110,17 @@ Feature tests: `tests/Feature/ExchangeAccountSnapshotEndpointTest.php`,
 `tests/Feature/ExchangeAccountSnapshotServiceTest.php`, and
 `tests/Feature/ExchangeAccountReaderTest.php`; JS helper coverage lives in
 `resources/js/Support/accountSnapshot.test.js`.
+
+## Fill fee currency
+
+Every fill records a fee currency derived from the traded pair. Paper fills use
+the bot's quote asset, so a `BNB/BTC` paper fill records its fee in `BTC`. Live
+fills preserve an asset reported by the exchange, including a third asset such
+as `BNB`, and use the bot's quote asset when the exchange reports a commission
+amount without an asset or omits the fill-level detail. When neither a reported
+fee asset nor a canonical bot symbol is available, mapping fails closed instead
+of assuming `USDT`. A fee is charged against quote inventory and realized P&L
+only when its currency matches the bot's quote asset.
 
 ## Testnet
 

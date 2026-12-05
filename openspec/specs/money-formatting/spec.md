@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Defines consistent presentation rules for monetary amounts and base-asset quantities so users see readable two-decimal money and precision-preserving quantities throughout the dashboard, bot, risk, and backtest surfaces.
+Defines consistent presentation rules for quote-aware, precision-aware monetary amounts and base-asset quantities throughout the dashboard, bot, risk, and backtest surfaces, so crypto-quoted prices, fees, P&L, balances, and inventory keep their meaning instead of collapsing to two decimals.
 
 ## Requirements
 

@@ -57,6 +57,17 @@ it('lets an owner edit account risk limits', function () {
         ->and($limit->daily_loss_limit)->toBe('250.0000000000000000');
 });
 
+it('keeps the account risk-limit form neutral and per-asset in its wording', function () {
+    $page = file_get_contents(resource_path('js/Pages/RiskLimits/Edit.vue'));
+
+    expect($page)
+        ->toContain("each bot's quote asset")
+        ->toContain('converted between assets')
+        ->toContain('formatQuantity(')
+        ->not->toContain('formatMoney(')
+        ->not->toContain('Maximum position notional (quote)');
+});
+
 it('validates and isolates risk limit updates', function () {
     $user = User::factory()->create();
     $other = User::factory()->create();

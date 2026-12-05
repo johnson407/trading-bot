@@ -76,5 +76,4 @@ class LiveModeGuard
 
         return Decimal::zero();
     }
-
 }

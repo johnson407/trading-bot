@@ -30,6 +30,17 @@ function restore(bot) {
         router.post(route('bots.restore', bot.id));
     }
 }
+
+function pnl(bot, value) {
+    if (!bot.quote_asset) {
+        return String(value ?? '');
+    }
+
+    return formatSignedMoney(value, {
+        quote: bot.quote_asset,
+        precision: bot.amount_precision,
+    });
+}
 </script>
 
 <template>
@@ -82,8 +93,8 @@ function restore(bot) {
                                 </td>
                                 <td class="px-6 py-4 text-sm text-slate-300">{{ bot.status }}</td>
                                 <td class="px-6 py-4 text-right text-sm text-slate-300">{{ bot.open_orders_count }}</td>
-                                <td class="px-6 py-4 text-right text-sm" :class="Number(bot.realized_pnl) < 0 ? 'text-red-300' : 'text-green-300'">{{ formatSignedMoney(bot.realized_pnl) }}</td>
-                                <td class="px-6 py-4 text-right text-sm" :class="Number(bot.unrealized_pnl) < 0 ? 'text-red-300' : 'text-green-300'">{{ formatSignedMoney(bot.unrealized_pnl) }}</td>
+                                <td class="px-6 py-4 text-right text-sm" :class="Number(bot.realized_pnl) < 0 ? 'text-red-300' : 'text-green-300'">{{ pnl(bot, bot.realized_pnl) }} <span class="text-xs text-slate-400">{{ bot.quote_asset }}</span></td>
+                                <td class="px-6 py-4 text-right text-sm" :class="Number(bot.unrealized_pnl) < 0 ? 'text-red-300' : 'text-green-300'">{{ pnl(bot, bot.unrealized_pnl) }} <span class="text-xs text-slate-400">{{ bot.quote_asset }}</span></td>
                                 <td class="px-6 py-4 text-sm text-slate-300">{{ timestamp(bot.last_tick_at) }}</td>
                                 <td v-if="archived" class="px-6 py-4 text-right text-sm">
                                     <button type="button" class="rounded-md border border-blue-400 px-3 py-1 text-xs font-semibold uppercase tracking-widest text-blue-200 hover:bg-blue-950" @click="restore(bot)">Restore</button>

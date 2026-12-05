@@ -54,6 +54,11 @@ class BotFactory extends Factory
         ];
     }
 
+    public function btcQuoted(): static
+    {
+        return $this->state(fn () => ['symbol' => 'BNB/BTC']);
+    }
+
     public function running(): static
     {
         return $this->state(fn () => ['status' => BotStatus::Running]);

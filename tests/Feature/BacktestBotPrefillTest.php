@@ -247,5 +247,5 @@ it('rejects a legacy snapshot with an empty symbol', function () {
     $snapshot = backtestToBotSnapshot('simple-grid', []);
     $snapshot['bot']['symbol'] = '';
 
-    expect(app(App\Services\Backtest\BacktestBotPrefill::class)->supports($snapshot))->toBeFalse();
+    expect(app(BacktestBotPrefill::class)->supports($snapshot))->toBeFalse();
 });

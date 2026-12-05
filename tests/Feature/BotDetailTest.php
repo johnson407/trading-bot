@@ -1,5 +1,6 @@
 <?php
 
+use App\Domain\Exchange\ValueObjects\MarketData;
 use App\Models\BacktestRun;
 use App\Models\Bot;
 use App\Models\Fill;
@@ -9,7 +10,9 @@ use App\Models\Order;
 use App\Models\RiskLimit;
 use App\Models\StrategyConfig;
 use App\Models\User;
+use App\Services\Exchange\MarketDataResolver;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\MessageBag;
 use Illuminate\Support\ViewErrorBag;
 use Inertia\Testing\AssertableInertia as Assert;
@@ -44,6 +47,51 @@ it('renders the bot detail with grid, orders, fills, inventory and pnl', functio
             ->where('pnl.realized', '20.0000000000000000')
             ->has('riskLimits', 2)
             ->etc());
+});
+
+it('labels a BNB/BTC bot with its quote asset and market precision', function () {
+    Cache::flush();
+
+    $user = User::factory()->create();
+    $bot = Bot::factory()->for($user)->btcQuoted()->create([
+        'name' => 'BTC-quoted grid',
+        'realized_pnl' => '0.000042',
+        'quote_inventory' => '0.5',
+        'base_inventory' => '2',
+        'average_entry_price' => '0.008',
+        'settings' => ['mark_price' => '0.01'],
+    ]);
+    Fill::factory()->for($bot)->create([
+        'price' => '0.008',
+        'quantity' => '1',
+        'fee' => '0.0000008',
+        'fee_currency' => 'BTC',
+    ]);
+
+    app(MarketDataResolver::class)->prime(
+        'binance',
+        MarketData::make('BNB/BTC', '0.008', pricePrecision: 6, amountPrecision: 8),
+    );
+
+    $this->actingAs($user)->get(route('bots.show', $bot))->assertOk()
+        ->assertInertia(fn (Assert $page) => $page
+            ->component('Bots/Show')
+            ->where('bot.quote_asset', 'BTC')
+            ->where('bot.price_precision', 6)
+            ->where('bot.amount_precision', 8)
+            ->where('recentFills.0.fee_currency', 'BTC')
+            ->etc());
+
+    $show = file_get_contents(resource_path('js/Pages/Bots/Show.vue'));
+
+    expect($show)
+        ->toContain("money(order.price, 'price')")
+        ->toContain('money(inventory.quote)')
+        ->toContain('signedMoney(pnl.realized)')
+        ->toContain('feeMoney(fill)')
+        ->toContain('{{ quote }}');
+
+    Cache::flush();
 });
 
 it('exposes the open order grid level so the ladder can show an opposite order side', function () {

@@ -25,6 +25,8 @@ const props = defineProps({
         default: 'money',
         validator: (value) => ['money', 'normalized'].includes(value),
     },
+    quote: { type: String, default: '' },
+    precision: { type: Number, default: null },
 });
 
 const colors = ['#60a5fa', '#34d399', '#fbbf24', '#f87171'];
@@ -34,7 +36,15 @@ function formatValue(value) {
         return '—';
     }
 
-    return props.format === 'money' ? formatMoney(value) : Number(value).toFixed(4);
+    if (props.format !== 'money') {
+        return Number(value).toFixed(4);
+    }
+
+    if (!props.quote) {
+        return String(value);
+    }
+
+    return formatMoney(value, { quote: props.quote, precision: props.precision });
 }
 
 const chartData = computed(() => ({

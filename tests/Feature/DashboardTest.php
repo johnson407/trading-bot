@@ -100,6 +100,52 @@ it('groups dashboard profit and loss by quote asset without a combined total', f
             ->etc());
 });
 
+it('renders one equity series per quote asset without a combined headline', function () {
+    $this->travelTo(Carbon::parse('2026-11-22 12:00:00'));
+
+    $user = User::factory()->create();
+
+    EquitySnapshot::factory()->for($user)->at('2026-11-20 12:00:00')->create([
+        'quote_asset' => 'USDT',
+        'equity' => '1000',
+    ]);
+    EquitySnapshot::factory()->for($user)->at('2026-11-21 12:00:00')->create([
+        'quote_asset' => 'USDT',
+        'equity' => '1100',
+    ]);
+    EquitySnapshot::factory()->for($user)->at('2026-11-20 12:00:00')->create([
+        'quote_asset' => 'BTC',
+        'equity' => '0.5',
+    ]);
+    EquitySnapshot::factory()->for($user)->at('2026-11-21 12:00:00')->create([
+        'quote_asset' => 'BTC',
+        'equity' => '0.4',
+    ]);
+
+    $this->actingAs($user)
+        ->get(route('dashboard'))
+        ->assertInertia(fn (Assert $page) => $page
+            ->component('Dashboard')
+            ->has('equityHistory.series', 2)
+            ->where('equityHistory.series.0.quote_asset', 'BTC')
+            ->where('equityHistory.series.0.latest.equity', '0.40000000')
+            ->where('equityHistory.series.1.quote_asset', 'USDT')
+            ->where('equityHistory.series.1.latest.equity', '1100.00000000')
+            ->where('equityHistory.points', [])
+            ->where('equityHistory.latest', null)
+            ->etc());
+
+    $page = file_get_contents(resource_path('js/Pages/Dashboard.vue'));
+
+    expect($page)
+        ->toContain('v-for="series in equitySeriesByQuote"')
+        ->toContain('Account equity ({{ series.quote_asset }})')
+        ->toContain('v-for="group in pnlByQuote"')
+        ->toContain('Realized P&amp;L ({{ group.quote_asset }})')
+        ->not->toContain('formatSignedMoney(summary.realized_pnl)')
+        ->not->toContain('formatMoney(equityHistory.latest.equity)');
+});
+
 it('shows an empty dashboard for a user without bots', function () {
     $user = User::factory()->create();
 
@@ -198,7 +244,7 @@ it('renders the equity history controls, metrics, and collecting state', functio
         ->toContain('60_000')
         ->toContain('router.get(')
         ->toContain("route('dashboard')")
-        ->toContain('equityHistory.metrics.period_return === null')
+        ->toContain('series.metrics.period_return === null')
         ->toContain('—');
 });
 
@@ -216,9 +262,9 @@ it('renders the compact portfolio and operations layout', function () {
     $page = file_get_contents(resource_path('js/Pages/Dashboard.vue'));
 
     expect($page)
-        ->toContain('equityHistory.latest')
+        ->toContain('series.latest')
         ->toContain('Account equity')
-        ->toContain('equityHistory.collecting && equityHistory.has_history')
+        ->toContain('series.collecting && series.has_history')
         ->toContain('All bots healthy')
         ->toContain('max-h-72')
         ->toContain('tabindex="0"')

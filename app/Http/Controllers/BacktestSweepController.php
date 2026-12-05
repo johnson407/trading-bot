@@ -5,11 +5,14 @@ namespace App\Http\Controllers;
 use App\Actions\CreateBacktestSweep;
 use App\Domain\Backtest\Enums\BacktestStatus;
 use App\Domain\Backtest\Enums\Timeframe;
+use App\Domain\Support\Symbol;
 use App\Http\Requests\StoreBacktestSweepRequest;
 use App\Http\Resources\BacktestSweepResource;
 use App\Http\Resources\BacktestSweepRunResource;
 use App\Models\BacktestSweep;
+use App\Models\Bot;
 use App\Services\Backtest\BacktestPeriodValidator;
+use App\Services\Exchange\MarketDataResolver;
 use DateTimeImmutable;
 use DateTimeZone;
 use Illuminate\Http\RedirectResponse;
@@ -20,14 +23,18 @@ use Inertia\Response;
 
 class BacktestSweepController extends Controller
 {
-    public function index(Request $request): Response
+    public function index(Request $request, MarketDataResolver $markets): Response
     {
         $sweeps = $request->user()->backtestSweeps()
-            ->with('bot:id,name')
+            ->with('bot:id,name,exchange')
             ->withCount($this->runCounts())
             ->latest('created_at')
             ->limit(100)
             ->get();
+
+        foreach ($sweeps as $sweep) {
+            $this->applyMarketPrecision($sweep, $markets);
+        }
 
         return Inertia::render('Backtests/Sweeps/Index', [
             'sweeps' => BacktestSweepResource::collection($sweeps)->resolve(),
@@ -35,7 +42,7 @@ class BacktestSweepController extends Controller
         ]);
     }
 
-    public function create(Request $request): Response
+    public function create(Request $request, MarketDataResolver $markets): Response
     {
         $bots = $request->user()->bots()
             ->with('strategyConfig')
@@ -43,16 +50,23 @@ class BacktestSweepController extends Controller
             ->orderBy('name')
             ->get()
             ->filter(fn ($bot) => $bot->strategyConfig !== null)
-            ->map(fn ($bot) => [
-                'id' => $bot->id,
-                'name' => $bot->name,
-                'exchange' => $bot->exchange,
-                'symbol' => $bot->symbol,
-                'strategy_key' => $bot->strategy_key,
-                'capital_allocation' => $bot->capital_allocation,
-                'fee_rate' => $bot->fee_rate,
-                'has_configuration' => true,
-            ])
+            ->map(function ($bot) use ($markets): array {
+                $market = $markets->cached($bot->exchange, $bot->symbol);
+
+                return [
+                    'id' => $bot->id,
+                    'name' => $bot->name,
+                    'exchange' => $bot->exchange,
+                    'symbol' => $bot->symbol,
+                    'quote_asset' => Symbol::quote($bot->symbol),
+                    'price_precision' => $market?->pricePrecision,
+                    'amount_precision' => $market?->amountPrecision,
+                    'strategy_key' => $bot->strategy_key,
+                    'capital_allocation' => $bot->capital_allocation,
+                    'fee_rate' => $bot->fee_rate,
+                    'has_configuration' => true,
+                ];
+            })
             ->values();
 
         $days = max(1, (int) config('backtest.default_days', 30));
@@ -75,14 +89,20 @@ class BacktestSweepController extends Controller
         ]);
     }
 
-    public function show(Request $request, BacktestSweep $sweep): Response
+    public function show(Request $request, BacktestSweep $sweep, MarketDataResolver $markets): Response
     {
         abort_unless($sweep->user_id === $request->user()->id, 404);
 
-        $sweep->load('bot:id,name', 'bot.strategyConfig');
+        $sweep->load('bot:id,name,exchange', 'bot.strategyConfig');
         $sweep->loadCount($this->runCounts());
+        $this->applyMarketPrecision($sweep, $markets);
 
         $runs = $sweep->runs()->latest('id')->get();
+
+        foreach ($runs as $run) {
+            $run->setAttribute('price_precision', $sweep->getAttribute('price_precision'));
+            $run->setAttribute('amount_precision', $sweep->getAttribute('amount_precision'));
+        }
 
         $spacingType = $runs->first()?->config_snapshot['strategy']['configuration']['spacing_type']
             ?? $sweep->bot?->strategyConfig?->configuration['spacing_type']
@@ -161,6 +181,19 @@ class BacktestSweepController extends Controller
         return redirect()
             ->route('backtest-sweeps.show', $sweep)
             ->with('status', 'Sweep queued. Each combination is running as a backtest.');
+    }
+
+    private function applyMarketPrecision(BacktestSweep $sweep, MarketDataResolver $markets): void
+    {
+        $bot = $sweep->getRelationValue('bot');
+        $exchange = $bot instanceof Bot && $bot->exchange !== null && $bot->exchange !== ''
+            ? $bot->exchange
+            : (string) config('trading.default_exchange', 'binance');
+
+        $market = $markets->cached($exchange, (string) $sweep->symbol);
+
+        $sweep->setAttribute('price_precision', $market?->pricePrecision);
+        $sweep->setAttribute('amount_precision', $market?->amountPrecision);
     }
 
     /** @return array<int|string, string|\Closure> */

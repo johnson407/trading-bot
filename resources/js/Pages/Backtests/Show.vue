@@ -41,6 +41,45 @@ watch(
 onUnmounted(stopPolling);
 
 const metrics = computed(() => props.run.metrics ?? null);
+const quote = computed(() => props.run.quote_asset ?? null);
+const pricePrecision = computed(() => props.run.price_precision ?? null);
+const amountPrecision = computed(() => props.run.amount_precision ?? null);
+const money = (value, precisionType = 'amount') => {
+    if (value === null || value === undefined || value === '') {
+        return '—';
+    }
+
+    if (!quote.value) {
+        return String(value);
+    }
+
+    return formatMoney(value, {
+        quote: quote.value,
+        precision: precisionType === 'price' ? pricePrecision.value : amountPrecision.value,
+        precisionType,
+    });
+};
+const signedMoney = (value) => {
+    if (value === null || value === undefined || value === '') {
+        return '—';
+    }
+
+    if (!quote.value) {
+        return String(value);
+    }
+
+    return formatSignedMoney(value, { quote: quote.value, precision: amountPrecision.value });
+};
+const feeMoney = (fill) => {
+    if (!fill.fee_currency) {
+        return money(fill.fee);
+    }
+
+    return formatMoney(fill.fee, {
+        quote: fill.fee_currency,
+        precision: fill.fee_currency === quote.value ? amountPrecision.value : null,
+    });
+};
 const curve = computed(() => props.run.equity_curve ?? []);
 const chartLabels = computed(() => curve.value.map((point) => new Date(point.at).toLocaleString()));
 const chartSeries = computed(() => [{ label: 'Equity', values: curve.value.map((point) => point.equity) }]);
@@ -131,8 +170,8 @@ function destroy() {
                     </div>
                     <div class="bg-slate-800 p-5 shadow sm:rounded-lg">
                         <p class="text-xs uppercase tracking-wide text-slate-400">Final equity</p>
-                        <p class="mt-2 text-2xl font-semibold text-slate-100">{{ metrics ? formatMoney(metrics.final_equity) : '—' }}</p>
-                        <p v-if="metrics" class="mt-1 text-sm" :class="Number(metrics.net_pnl) < 0 ? 'text-red-300' : 'text-green-300'">{{ formatSignedMoney(metrics.net_pnl) }} net</p>
+                        <p class="mt-2 text-2xl font-semibold text-slate-100">{{ metrics ? money(metrics.final_equity) : '—' }} {{ metrics ? quote : '' }}</p>
+                        <p v-if="metrics" class="mt-1 text-sm" :class="Number(metrics.net_pnl) < 0 ? 'text-red-300' : 'text-green-300'">{{ signedMoney(metrics.net_pnl) }} {{ quote }} net</p>
                     </div>
                     <div class="bg-slate-800 p-5 shadow sm:rounded-lg">
                         <p class="text-xs uppercase tracking-wide text-slate-400">Return</p>
@@ -144,7 +183,7 @@ function destroy() {
                     <div class="bg-slate-800 p-5 shadow sm:rounded-lg">
                         <p class="text-xs uppercase tracking-wide text-slate-400">Activity</p>
                         <p class="mt-2 text-2xl font-semibold text-slate-100">{{ metrics?.fill_count ?? 0 }} fills</p>
-                        <p v-if="metrics" class="mt-1 text-sm text-slate-400">Fees {{ formatMoney(metrics.fees) }} · {{ metrics.candles_processed }} candles</p>
+                        <p v-if="metrics" class="mt-1 text-sm text-slate-400">Fees {{ money(metrics.fees) }} {{ quote }} · {{ metrics.candles_processed }} candles</p>
                     </div>
                 </div>
 
@@ -152,7 +191,7 @@ function destroy() {
                     <div class="bg-slate-800 p-5 shadow sm:rounded-lg lg:col-span-2">
                         <h3 class="text-base font-semibold text-slate-100">Equity curve</h3>
                         <p class="mb-4 mt-1 text-xs text-slate-400">Sampled at candle close, capped at 1,000 points.</p>
-                        <EquityChart :labels="chartLabels" :series="chartSeries" format="money" />
+                        <EquityChart :labels="chartLabels" :series="chartSeries" format="money" :quote="quote" :precision="amountPrecision" />
                     </div>
 
                     <div class="bg-slate-800 p-5 shadow sm:rounded-lg">
@@ -160,12 +199,12 @@ function destroy() {
                         <dl class="mt-3 space-y-2 text-sm">
                             <div class="flex justify-between gap-4"><dt class="text-slate-400">Start</dt><dd class="text-right text-slate-200">{{ timestamp(run.start_at) }}</dd></div>
                             <div class="flex justify-between gap-4"><dt class="text-slate-400">End</dt><dd class="text-right text-slate-200">{{ timestamp(run.end_at) }}</dd></div>
-                            <div class="flex justify-between gap-4"><dt class="text-slate-400">Capital</dt><dd class="text-right text-slate-200">{{ formatMoney(run.capital_allocation) }}</dd></div>
+                            <div class="flex justify-between gap-4"><dt class="text-slate-400">Capital</dt><dd class="text-right text-slate-200">{{ money(run.capital_allocation) }} {{ quote }}</dd></div>
                             <div class="flex justify-between gap-4"><dt class="text-slate-400">Fee rate</dt><dd class="text-right text-slate-200">{{ run.fee_rate }}</dd></div>
-                            <div v-if="metrics" class="flex justify-between gap-4"><dt class="text-slate-400">Realized</dt><dd class="text-right text-slate-200">{{ formatSignedMoney(metrics.realized_pnl) }}</dd></div>
-                            <div v-if="metrics" class="flex justify-between gap-4"><dt class="text-slate-400">Unrealized</dt><dd class="text-right text-slate-200">{{ formatSignedMoney(metrics.unrealized_pnl) }}</dd></div>
+                            <div v-if="metrics" class="flex justify-between gap-4"><dt class="text-slate-400">Realized</dt><dd class="text-right text-slate-200">{{ signedMoney(metrics.realized_pnl) }} {{ quote }}</dd></div>
+                            <div v-if="metrics" class="flex justify-between gap-4"><dt class="text-slate-400">Unrealized</dt><dd class="text-right text-slate-200">{{ signedMoney(metrics.unrealized_pnl) }} {{ quote }}</dd></div>
                             <div v-if="metrics" class="flex justify-between gap-4"><dt class="text-slate-400">Final base</dt><dd class="text-right text-slate-200">{{ number(metrics.final_base_inventory, 6) }}</dd></div>
-                            <div v-if="metrics" class="flex justify-between gap-4"><dt class="text-slate-400">Final quote</dt><dd class="text-right text-slate-200">{{ formatMoney(metrics.final_quote_inventory) }}</dd></div>
+                            <div v-if="metrics" class="flex justify-between gap-4"><dt class="text-slate-400">Final quote</dt><dd class="text-right text-slate-200">{{ money(metrics.final_quote_inventory) }} {{ quote }}</dd></div>
                         </dl>
                     </div>
                 </div>
@@ -202,9 +241,9 @@ function destroy() {
                                     <td class="px-5 py-3 text-sm text-slate-300">{{ fill.sequence }}</td>
                                     <td class="px-5 py-3 text-sm text-slate-300">{{ timestamp(fill.filled_at) }}</td>
                                     <td class="px-5 py-3 text-sm capitalize" :class="fill.side === 'buy' ? 'text-green-300' : 'text-red-300'">{{ fill.side }}</td>
-                                    <td class="px-5 py-3 text-right text-sm text-slate-200">{{ formatMoney(fill.price) }}</td>
+                                    <td class="px-5 py-3 text-right text-sm text-slate-200">{{ money(fill.price, 'price') }}</td>
                                     <td class="px-5 py-3 text-right text-sm text-slate-200">{{ number(fill.quantity, 8) }}</td>
-                                    <td class="px-5 py-3 text-right text-sm text-slate-300">{{ formatMoney(fill.fee) }} {{ fill.fee_currency }}</td>
+                                    <td class="px-5 py-3 text-right text-sm text-slate-300">{{ feeMoney(fill) }} {{ fill.fee_currency }}</td>
                                     <td class="px-5 py-3 text-right text-sm text-slate-300">{{ fill.grid_level_sequence ?? '—' }}</td>
                                 </tr>
                                 <tr v-if="fills.length === 0">

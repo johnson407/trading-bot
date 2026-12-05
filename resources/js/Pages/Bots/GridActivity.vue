@@ -15,6 +15,8 @@ const showCancels = ref(true);
 const showGrid = ref(true);
 let timer = null;
 
+const quote = computed(() => props.bot.quote_asset ?? '');
+const pricePrecision = computed(() => props.bot.price_precision ?? null);
 const activity = computed(() => props.gridActivity);
 const activityPresent = computed(() => hasActivity(activity.value));
 const currentGrid = computed(() => activity.value.grids.find((grid) => grid.current) ?? null);
@@ -28,7 +30,7 @@ const spacingLabel = computed(() => {
 
     const value = type === 'geometric'
         ? `${(Number(spacing) * 100).toFixed(2)}%`
-        : formatPrice(spacing);
+        : formatPrice(spacing, { quote: quote, precision: pricePrecision });
 
     return `${type === 'geometric' ? 'Geometric' : type === 'dynamic' ? 'Dynamic' : 'Arithmetic'} · ${value}`;
 });
@@ -155,7 +157,7 @@ onUnmounted(() => {
                     No grids, fills, or cancels in this window.
                 </div>
                 <div v-else class="rounded-lg bg-slate-800 p-4 shadow">
-                    <GridActivityChart :activity="activity" :show-fills="showFills" :show-cancels="showCancels" :show-grid="showGrid" />
+                    <GridActivityChart :activity="activity" :show-fills="showFills" :show-cancels="showCancels" :show-grid="showGrid" :quote="quote" :price-precision="pricePrecision" />
                 </div>
             </div>
         </div>

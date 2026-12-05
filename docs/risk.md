@@ -17,11 +17,11 @@ Limits are resolved in this order:
 | Daily loss limit | `risk.defaults.daily_loss_limit` | 100 |
 | Loss window | UTC calendar day | midnight UTC |
 
-Position notional is projected as `abs(base_inventory) * price` plus the remaining notional of every pending, open, or partially-filled buy, then plus the new buy notional or minus the new sell notional, floored at zero. An order is blocked when the projection exceeds the notional limit, or when open orders plus the new order exceed the open-order limit.
+The maximum position notional and daily loss limit are quote-denominated scalars. Each bot compares its projected notional and daily loss in that bot's own quote asset against the limit; the value is never converted between assets. A `BNB/BTC` bot with a maximum position notional of `0.5` is capped at `0.5` BTC, not `0.5` USDT. Position notional is projected as `abs(base_inventory) * price` plus the remaining notional of every pending, open, or partially-filled buy, then plus the new buy notional or minus the new sell notional, floored at zero. An order is blocked when the projection exceeds the notional limit, or when open orders plus the new order exceed the open-order limit.
 
 A sell is blocked with `risk.insufficient_inventory` when its quantity exceeds the base inventory that is not already reserved by open sell orders. A quote-only bot therefore places only buys until a buy fills and funds the paired sell; paper mode never reaches the negative-inventory pause by design. Insufficient inventory is an expected deferral, not an incident, so the check records no risk event; it is re-evaluated on the next tick. The risk decision, existing-order lookup, and order creation run inside a transaction that holds the bot row lock, so two concurrent ticks cannot both reserve the same base inventory.
 
-New bots do not receive a bot-scope row, so the account-wide limits apply immediately. **Settings > Risk limits** (`risk-limits.edit`) edits the user-scope row; a bot-scope row, when one exists, still overrides it.
+New bots do not receive a bot-scope row, so the account-wide limits apply immediately. **Settings > Risk limits** (`risk-limits.edit`) edits the user-scope row; a bot-scope row, when one exists, still overrides it. The account-scope form stays neutral: it states that each numeric limit is applied separately in each bot's quote asset and does not display a single asset label or convert between assets. Per-bot risk summaries on the bot detail page label that bot's quote asset.
 
 ## Daily loss
 
@@ -120,7 +120,7 @@ Invalid orders are aggregated per placement attempt: one `risk.invalid_order` ev
 
 Every fill records a fee. For live fills, the runtime prorates the cumulative fee reported by the exchange across the fill delta, so partial syncs do not double-charge. When the exchange reports no fee, the bot's configured `fee_rate` is applied to the filled notional. An explicitly reported zero stays zero, and a negative fee is credited as a rebate.
 
-A fee charged in the quote asset reduces quote inventory, realized P&L, and increases `fees_paid`. A fee in the base asset or a third asset (for example BNB) is recorded with its currency on the fill, but the engine does not invent a quote conversion for it: it does not change quote inventory, realized P&L, or `fees_paid`. This keeps live accounting tied to balances the venue actually reports.
+A fee charged in the bot's quote asset reduces quote inventory, realized P&L, and increases `fees_paid` (for `BNB/BTC`, that asset is `BTC`). A fee in the base asset or a third asset (for example BNB) is recorded with its currency on the fill, but the engine does not invent a quote conversion for it: it does not change quote inventory, realized P&L, or `fees_paid`. This keeps live accounting tied to balances the venue actually reports.
 
 ## Balance synchronization
 

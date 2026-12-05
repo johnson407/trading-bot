@@ -15,8 +15,7 @@ readonly class FillData
         public Decimal $fee,
         public string $feeCurrency,
         public ?DateTimeImmutable $filledAt = null,
-    ) {
-    }
+    ) {}
 
     public static function make(
         string $exchange,

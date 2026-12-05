@@ -62,11 +62,11 @@ quick to advanced preserves the derived values.
 | --- | --- | --- |
 | **name** | required, max 120 chars | Label; also used in the live confirmation phrase. |
 | **exchange** | must be in `TRADING_EXCHANGES` (default `binance`) | Which CCXT exchange the bot talks to. |
-| **symbol** | regex `BASE/QUOTE` (e.g. `BTC/USDT`) | Trading pair. |
+| **symbol** | regex `BASE/QUOTE` (e.g. `BTC/USDT` or `BNB/BTC`) | Trading pair. The quote segment is the bot's accounting asset for inventory, P&L, fees, capital, and risk limits; nothing is converted to USDT. |
 | **strategy_key** | one of `simple-grid`, `trailing-grid`, `martingale-grid`, `dynamic-grid` | Selects the strategy class. Cannot be changed after creation. |
 | **mode** | `paper` (default) or `live` | Paper = simulated fills from public prices. Live = real orders, only if `TRADING_LIVE_ENABLED=true`. |
 | **live_confirmation** | must exactly equal `<name> on <exchange>` | Extra guard for live creation. Error text: "Type ... to confirm live trading." |
-| **capital_allocation** | decimal > 0, quote asset | Seeds `quote_inventory` at creation. Not a hard spending cap; the real exposure cap is the risk limit. For live starts it must be covered by the credential's free quote balance. |
+| **capital_allocation** | decimal > 0, in the symbol's quote asset | Seeds `quote_inventory` at creation. For `BNB/BTC` it is a BTC amount, not USDT. Not a hard spending cap; the real exposure cap is the risk limit. For live starts it must be covered by the credential's free quote balance. |
 | **fee_rate** | 0-0.1 (0%-10%) | Paper fill fee; live fills use the exchange-reported fee and fall back to this rate when the venue reports none. Paper default is `0`. |
 
 Live mode additionally requires a saved credential for that exchange and passes
@@ -83,7 +83,7 @@ These fields define the ladder:
 | **center_price** | decimal > 0 | Anchor price. Buys sit below it, sells above it. No order is placed at the center. |
 | **level_count** | integer 1-50 | Levels per side. Total orders = `2 x level_count`. Stored as `levels_per_side`. |
 | **spacing_type** | `arithmetic` or `geometric` | How gaps are measured. |
-| **spacing_value** | decimal > 0; for geometric must be < 1 | Arithmetic: absolute quote gap. Geometric: fractional gap, e.g. `0.01` = 1%. |
+| **spacing_value** | decimal > 0; for geometric must be < 1 | Arithmetic: absolute gap in the bot's quote asset. Geometric: fractional gap, e.g. `0.01` = 1%. |
 | **order_quantity** | decimal > 0 (base asset) | Quantity per order. Order notional = `quantity x price`. |
 
 Example: center `50000`, arithmetic spacing `100`, 3 levels per side:
@@ -144,7 +144,7 @@ engine evaluation endpoint:
 
 | Field | Constraint | Behavior |
 | --- | --- | --- |
-| **trailing_distance** | decimal > 0, required | Absolute quote distance. When `abs(market - center) >= distance`, the bot recenters on the current price; if the new levels differ, runtime cancels the existing ladder, stops the old grid, and places the new one. |
+| **trailing_distance** | decimal > 0, required | Absolute distance in the bot's quote asset. When `abs(market - center) >= distance`, the bot recenters on the current price; if the new levels differ, runtime cancels the existing ladder, stops the old grid, and places the new one. |
 
 It is a recentering trigger, not a stop-loss. Note it is an absolute price gap, not a percentage.
 
@@ -307,12 +307,15 @@ immediately.
 ## Practical example
 
 A paper bot: `BTC/USDT`, simple-grid, center `50000`, 6 levels/side, arithmetic spacing `100`,
-quantity `0.001`, capital `1000`.
+quantity `0.001`, capital `1000 USDT`.
 
-- 6 buys at 49,900 to 49,400 (~$299 notional total) and 6 sells at 50,100 to 50,600.
-- Initial quote inventory 1000 funds buys; base inventory 0 means all 6 sells are blocked by
+- 6 buys at 49,900 to 49,400 (~299 USDT notional total) and 6 sells at 50,100 to 50,600.
+- Initial quote inventory 1000 USDT funds buys; base inventory 0 means all 6 sells are blocked by
   `risk.insufficient_inventory` until buys fill. Each buy fill funds the adjacent sell. That
   sell can sit at a level whose ladder plan is still `buy`; the plan side is the center-based
   label, while the open order's side controls fills and inventory.
 - All 12 orders fit under the 20-order default; buy notional fits under 1000.
 - Tick interval 10s, fees 0.
+
+
+A `BNB/BTC` bot uses BTC throughout: a center price near `0.008`, arithmetic spacing measured in BTC, capital and inventory in BTC, fees in BTC, and risk limits compared against BTC notional. Prices around `0.008` and fees such as `0.0000008` keep their meaningful precision instead of collapsing to two decimals.

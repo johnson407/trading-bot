@@ -30,6 +30,22 @@ const series = computed(() => props.runs.map((run) => {
     };
 }));
 
+function runMoney(run, value) {
+    if (value === null || value === undefined || value === '') {
+        return '—';
+    }
+
+    return formatMoney(value, { quote: run.quote_asset, precision: run.amount_precision });
+}
+
+function runSignedMoney(run, value) {
+    if (value === null || value === undefined || value === '') {
+        return '—';
+    }
+
+    return formatSignedMoney(value, { quote: run.quote_asset, precision: run.amount_precision });
+}
+
 function number(value, digits = 2) {
     return Number(value ?? 0).toLocaleString(undefined, { minimumFractionDigits: digits, maximumFractionDigits: digits });
 }
@@ -91,10 +107,10 @@ function signed(value, digits = 2) {
                                     {{ run.metrics ? signed(run.metrics.return_percent) + '%' : '—' }}
                                 </td>
                                 <td class="px-5 py-4 text-right text-sm" :class="Number(run.metrics?.net_pnl ?? 0) < 0 ? 'text-red-300' : 'text-green-300'">
-                                    {{ run.metrics ? formatSignedMoney(run.metrics.net_pnl) : '—' }}
+                                    {{ run.metrics ? runSignedMoney(run, run.metrics.net_pnl) : '—' }} <span class="text-xs text-slate-400">{{ run.quote_asset }}</span>
                                 </td>
                                 <td class="px-5 py-4 text-right text-sm text-slate-300">{{ run.metrics ? number(run.metrics.max_drawdown_percent) + '%' : '—' }}</td>
-                                <td class="px-5 py-4 text-right text-sm text-slate-300">{{ run.metrics ? formatMoney(run.metrics.fees) : '—' }}</td>
+                                <td class="px-5 py-4 text-right text-sm text-slate-300">{{ run.metrics ? runMoney(run, run.metrics.fees) : '—' }} <span class="text-xs text-slate-400">{{ run.quote_asset }}</span></td>
                                 <td class="px-5 py-4 text-right text-sm text-slate-300">{{ run.metrics?.fill_count ?? '—' }}</td>
                             </tr>
                         </tbody>

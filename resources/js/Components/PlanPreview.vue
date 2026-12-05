@@ -9,12 +9,37 @@ const props = defineProps({
     plan: { type: Object, default: null },
     limits: { type: Object, default: null },
     market: { type: Object, default: null },
+    quote: { type: String, default: '' },
+    pricePrecision: { type: Number, default: null },
+    amountPrecision: { type: Number, default: null },
     loading: { type: Boolean, default: false },
 });
 
-const levels = computed(() => planLevels(props.plan));
-const summary = computed(() => planSummary(props.plan));
-const usage = computed(() => limitUsage(props.plan, props.limits));
+const money = (value, precisionType = 'amount') => {
+    if (!props.quote) {
+        return value;
+    }
+
+    return formatMoney(value, {
+        quote: props.quote,
+        precision: precisionType === 'price' ? props.pricePrecision : props.amountPrecision,
+        precisionType,
+    });
+};
+
+const levels = computed(() => planLevels(props.plan, {
+    quote: props.quote,
+    pricePrecision: props.pricePrecision,
+    amountPrecision: props.amountPrecision,
+}));
+const summary = computed(() => planSummary(props.plan, {
+    quote: props.quote,
+    amountPrecision: props.amountPrecision,
+}));
+const usage = computed(() => limitUsage(props.plan, props.limits, {
+    quote: props.quote,
+    amountPrecision: props.amountPrecision,
+}));
 const errors = computed(() => errorMessages(props.plan?.errors));
 const warnings = computed(() => warningItems(props.plan?.warnings));
 const limitWarningCodes = ['plan.max_open_orders', 'plan.max_position_notional'];
@@ -77,9 +102,9 @@ const limitWarningCodes = ['plan.max_open_orders', 'plan.max_position_notional']
             </p>
 
             <p v-if="market" class="mt-1 text-xs text-slate-400">
-                Market last {{ formatMoney(market.last) }} &middot;
+                Market last {{ money(market.last, 'price') }} &middot;
                 minimum order {{ market.min_amount }} &middot;
-                minimum notional {{ formatMoney(market.min_notional) }} &middot;
+                minimum notional {{ money(market.min_notional) }} &middot;
                 precision {{ market.price_precision }}/{{ market.amount_precision }}
             </p>
             <p v-else class="mt-1 text-xs text-amber-300">

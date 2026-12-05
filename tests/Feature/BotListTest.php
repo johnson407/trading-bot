@@ -34,6 +34,31 @@ it('returns bot summaries with state, mode, pnl and open order counts', function
         );
 });
 
+it('labels each row with its own quote asset', function () {
+    $user = User::factory()->create();
+    Bot::factory()->for($user)->create([
+        'name' => 'BTC-quoted bot',
+        'symbol' => 'BNB/BTC',
+        'realized_pnl' => '0.000042',
+    ]);
+
+    $this->actingAs($user)
+        ->get(route('bots.index'))
+        ->assertOk()
+        ->assertInertia(fn (Assert $page) => $page
+            ->component('Bots/Index')
+            ->where('bots.0.quote_asset', 'BTC')
+            ->where('bots.0.realized_pnl', '0.0000420000000000')
+            ->etc());
+
+    $index = file_get_contents(resource_path('js/Pages/Bots/Index.vue'));
+
+    expect($index)
+        ->toContain('formatSignedMoney(value')
+        ->toContain('precision: bot.amount_precision')
+        ->toContain('{{ bot.quote_asset }}');
+});
+
 it('does not expose another users bots', function () {
     $owner = User::factory()->create();
     $other = User::factory()->create();

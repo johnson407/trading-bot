@@ -19,7 +19,11 @@ const props = defineProps({
     showFills: { type: Boolean, default: true },
     showCancels: { type: Boolean, default: true },
     showGrid: { type: Boolean, default: true },
+    quote: { type: String, default: '' },
+    pricePrecision: { type: Number, default: null },
 });
+
+const price = (value) => formatPrice(value, { quote: props.quote, precision: props.pricePrecision });
 
 const chartData = computed(() => buildChartData(props.activity));
 
@@ -105,7 +109,7 @@ const chartOptions = computed(() => {
                 callbacks: {
                     title: (items) => (items.length ? formatDateTime(items[0].parsed.x) : ''),
                     label: (context) => {
-                        const value = formatPrice(context.parsed.y);
+                        const value = price(context.parsed.y);
 
                         return context.dataset.label === 'Price'
                             ? `Price: ${value}`
@@ -130,7 +134,7 @@ const chartOptions = computed(() => {
             y: {
                 suggestedMin: data.yMin === null ? undefined : data.yMin - padding,
                 suggestedMax: data.yMax === null ? undefined : data.yMax + padding,
-                ticks: { color: '#94a3b8', callback: (value) => formatPrice(value) },
+                ticks: { color: '#94a3b8', callback: (value) => price(value) },
                 grid: { color: '#334155' },
             },
         },
@@ -211,7 +215,7 @@ const gridLevelsPlugin = {
                             <td class="whitespace-nowrap px-3 py-2">{{ formatDateTime(row.time) }}</td>
                             <td class="px-3 py-2">{{ row.kind }}</td>
                             <td class="px-3 py-2">{{ row.side }}</td>
-                            <td class="px-3 py-2 text-right">{{ formatPrice(row.price) }}</td>
+                            <td class="px-3 py-2 text-right">{{ price(row.price) }}</td>
                             <td class="px-3 py-2 text-right">{{ row.detail }}</td>
                         </tr>
                     </tbody>

@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Domain\Backtest\Enums\BacktestStatus;
 use App\Domain\Backtest\Enums\Timeframe;
 use App\Domain\Support\Decimal;
+use App\Domain\Support\Symbol;
 use App\Http\Requests\StoreBacktestRequest;
 use App\Http\Resources\BacktestFillResource;
 use App\Http\Resources\BacktestRunResource;
@@ -12,6 +13,7 @@ use App\Models\BacktestRun;
 use App\Services\Backtest\BacktestPeriodValidator;
 use App\Services\Backtest\BacktestSnapshotBuilder;
 use App\Services\Engine\CommandPublisher;
+use App\Services\Exchange\MarketDataResolver;
 use DateTimeImmutable;
 use DateTimeZone;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
@@ -28,12 +30,16 @@ class BacktestController extends Controller
 {
     use AuthorizesRequests;
 
-    public function index(Request $request): Response
+    public function index(Request $request, MarketDataResolver $markets): Response
     {
         $runs = $request->user()->backtestRuns()
             ->latest('created_at')
             ->limit(100)
             ->get();
+
+        foreach ($runs as $run) {
+            $this->applyMarketPrecision($run, $markets);
+        }
 
         return Inertia::render('Backtests/Index', [
             'runs' => collect(BacktestRunResource::collection($runs)->resolve())
@@ -46,22 +52,29 @@ class BacktestController extends Controller
         ]);
     }
 
-    public function create(Request $request): Response
+    public function create(Request $request, MarketDataResolver $markets): Response
     {
         $bots = $request->user()->bots()
             ->with('strategyConfig')
             ->orderBy('name')
             ->get()
-            ->map(fn ($bot) => [
-                'id' => $bot->id,
-                'name' => $bot->name,
-                'exchange' => $bot->exchange,
-                'symbol' => $bot->symbol,
-                'strategy_key' => $bot->strategy_key,
-                'capital_allocation' => $bot->capital_allocation,
-                'fee_rate' => $bot->fee_rate,
-                'has_configuration' => $bot->strategyConfig !== null,
-            ])
+            ->map(function ($bot) use ($markets): array {
+                $market = $markets->cached($bot->exchange, $bot->symbol);
+
+                return [
+                    'id' => $bot->id,
+                    'name' => $bot->name,
+                    'exchange' => $bot->exchange,
+                    'symbol' => $bot->symbol,
+                    'quote_asset' => Symbol::quote($bot->symbol),
+                    'price_precision' => $market?->pricePrecision,
+                    'amount_precision' => $market?->amountPrecision,
+                    'strategy_key' => $bot->strategy_key,
+                    'capital_allocation' => $bot->capital_allocation,
+                    'fee_rate' => $bot->fee_rate,
+                    'has_configuration' => $bot->strategyConfig !== null,
+                ];
+            })
             ->values();
 
         $days = max(1, (int) config('backtest.default_days', 30));
@@ -153,10 +166,11 @@ class BacktestController extends Controller
             ->with('status', 'Backtest queued. Results will appear as the replay progresses.');
     }
 
-    public function show(BacktestRun $run): Response
+    public function show(BacktestRun $run, MarketDataResolver $markets): Response
     {
         $this->authorize('view', $run);
 
+        $this->applyMarketPrecision($run, $markets);
         $run->load(['fills' => fn ($query) => $query->orderBy('sequence')->limit(500)]);
 
         $compareIds = collect();
@@ -195,7 +209,7 @@ class BacktestController extends Controller
         ]);
     }
 
-    public function compare(Request $request): Response
+    public function compare(Request $request, MarketDataResolver $markets): Response
     {
         $validated = $request->validate([
             'ids' => ['required', 'array', 'min:2', 'max:4'],
@@ -231,7 +245,8 @@ class BacktestController extends Controller
         }
 
         return Inertia::render('Backtests/Compare', [
-            'runs' => $ordered->map(function (BacktestRun $run): array {
+            'runs' => $ordered->map(function (BacktestRun $run) use ($markets): array {
+                $this->applyMarketPrecision($run, $markets);
                 $resource = BacktestRunResource::make($run)->resolve();
                 $capital = Decimal::of($run->capital_allocation);
 
@@ -259,6 +274,14 @@ class BacktestController extends Controller
         return redirect()
             ->route('backtests.index')
             ->with('status', 'Backtest deleted.');
+    }
+
+    private function applyMarketPrecision(BacktestRun $run, MarketDataResolver $markets): void
+    {
+        $market = $markets->cached((string) $run->exchange, (string) $run->symbol);
+
+        $run->setAttribute('price_precision', $market?->pricePrecision);
+        $run->setAttribute('amount_precision', $market?->amountPrecision);
     }
 
     private function utc(string $value): DateTimeImmutable

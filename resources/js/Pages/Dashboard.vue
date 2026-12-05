@@ -45,14 +45,18 @@ const issueClass = (issue) =>
     issue === 'paused_by_engine'
         ? 'border-amber-500/40 bg-amber-950/40 text-amber-100'
         : 'border-red-500/40 bg-red-950/40 text-red-100';
-const pnlClass = (value) => {
-    const formatted = formatSignedMoney(value);
+const pnlClass = (value, quote) => {
+    if (!quote) {
+        return 'text-slate-100';
+    }
 
-    if (formatted.startsWith('-')) {
+    const formatted = formatSignedMoney(value, { quote });
+
+    if (formatted.startsWith('-') || formatted.startsWith('>')) {
         return 'text-rose-300';
     }
 
-    return formatted === '0.00' ? 'text-slate-100' : 'text-emerald-300';
+    return formatted === '0.00' || formatted === '0' ? 'text-slate-100' : 'text-emerald-300';
 };
 
 const isResuming = (id) => resuming.value.includes(id);
@@ -96,15 +100,18 @@ watch(
     { deep: true },
 );
 
-const equityLabels = computed(() =>
-    props.equityHistory.points.map((point) => new Date(point.at).toLocaleString()),
-);
-const equitySeries = computed(() => [
+const equitySeriesByQuote = computed(() => props.equityHistory.series ?? []);
+const pnlByQuote = computed(() => props.pnl_by_quote ?? []);
+const legacyCount = computed(() => props.equityHistory.legacy_count ?? 0);
+const equityLabels = (series) => series.points.map((point) => new Date(point.at).toLocaleString());
+const equitySeries = (series) => [
     {
-        label: 'Account equity',
-        values: props.equityHistory.points.map((point) => point.equity),
+        label: `${series.quote_asset} equity`,
+        values: series.points.map((point) => point.equity),
     },
-]);
+];
+const money = (value, quote) => (quote ? formatMoney(value, { quote }) : String(value ?? ''));
+const signedMoney = (value, quote) => (quote ? formatSignedMoney(value, { quote }) : String(value ?? ''));
 
 const selectRange = (range) => {
     router.get(
@@ -203,76 +210,83 @@ onBeforeUnmount(() => {
                             </div>
                         </div>
 
-                        <div class="px-4 pb-4 pt-4 sm:px-5 sm:pb-5">
-                            <div class="flex flex-wrap items-end justify-between gap-4">
-                                <div>
-                                    <p class="text-xs font-medium uppercase tracking-wide text-slate-400">Account equity</p>
-                                    <p class="mt-1 text-3xl font-semibold tabular-nums text-slate-100 sm:text-4xl">
-                                        {{ equityHistory.latest ? formatMoney(equityHistory.latest.equity) : '—' }}
-                                    </p>
-                                    <p class="mt-1 text-xs text-slate-400">
-                                        <template v-if="equityHistory.latest">Snapshot {{ timestamp(equityHistory.latest.at) }}</template>
-                                        <template v-else>No snapshot yet</template>
-                                    </p>
+                        <div class="space-y-5 px-4 pb-4 pt-4 sm:px-5 sm:pb-5">
+                            <dl v-if="pnlByQuote.length" class="grid gap-4 sm:grid-cols-2">
+                                <div v-for="group in pnlByQuote" :key="group.quote_asset">
+                                    <dt class="text-xs font-medium uppercase tracking-wide text-slate-400">Realized P&amp;L ({{ group.quote_asset }})</dt>
+                                    <dd class="mt-1 text-lg font-semibold tabular-nums" :class="pnlClass(group.realized_pnl, group.quote_asset)">
+                                        {{ signedMoney(group.realized_pnl, group.quote_asset) }}
+                                    </dd>
+                                    <dt class="mt-3 text-xs font-medium uppercase tracking-wide text-slate-400">Unrealized P&amp;L ({{ group.quote_asset }})</dt>
+                                    <dd class="mt-1 text-lg font-semibold tabular-nums" :class="pnlClass(group.unrealized_pnl, group.quote_asset)">
+                                        {{ signedMoney(group.unrealized_pnl, group.quote_asset) }}
+                                    </dd>
                                 </div>
-                                <dl class="grid grid-cols-2 gap-4 sm:gap-6">
-                                    <div>
-                                        <dt class="text-xs font-medium uppercase tracking-wide text-slate-400">Realized P&amp;L</dt>
-                                        <dd
-                                            class="mt-1 text-lg font-semibold tabular-nums"
-                                            :class="pnlClass(summary.realized_pnl)"
-                                        >
-                                            {{ formatSignedMoney(summary.realized_pnl) }}
-                                        </dd>
-                                    </div>
-                                    <div>
-                                        <dt class="text-xs font-medium uppercase tracking-wide text-slate-400">Unrealized P&amp;L</dt>
-                                        <dd
-                                            class="mt-1 text-lg font-semibold tabular-nums"
-                                            :class="pnlClass(summary.unrealized_pnl)"
-                                        >
-                                            {{ formatSignedMoney(summary.unrealized_pnl) }}
-                                        </dd>
-                                    </div>
-                                </dl>
-                            </div>
+                            </dl>
 
-                            <p v-if="equityHistory.collecting && equityHistory.has_history" class="mt-4 text-sm text-amber-200">
-                                Collecting history - at least two snapshots are needed for period metrics.
+                            <p v-if="legacyCount > 0" class="text-sm text-slate-400">
+                                {{ legacyCount }} legacy snapshot{{ legacyCount === 1 ? '' : 's' }} predate per-quote history and are not included in these series.
                             </p>
 
-                            <div v-if="!equityHistory.has_history" class="mt-4 rounded-md border border-dashed border-slate-700 px-4 py-6 text-center text-sm text-slate-300">
-                                <template v-if="equityHistory.latest">No equity samples in this range. Choose a wider range or check back after the next capture.</template>
-                                <template v-else>No equity history yet. Snapshots are collected on a schedule; check back after a few capture intervals.</template>
+                            <div v-if="!equitySeriesByQuote.length" class="rounded-md border border-dashed border-slate-700 px-4 py-6 text-center text-sm text-slate-300">
+                                No equity history yet. Snapshots are collected on a schedule; check back after a few capture intervals.
                             </div>
-                            <div v-else class="mt-4">
-                                <EquityChart :labels="equityLabels" :series="equitySeries" value-label="Account equity" format="money" height-class="h-56 sm:h-72 lg:h-80" />
-                            </div>
-                        </div>
 
-                        <div v-if="equityHistory.metrics" class="grid grid-cols-3 gap-3 border-t border-slate-700 px-4 py-3 sm:px-5">
-                            <div>
-                                <div class="text-xs text-slate-400">Period return</div>
-                                <div
-                                    class="mt-1 text-base font-semibold tabular-nums sm:text-lg"
-                                    :class="equityHistory.metrics.period_return === null ? 'text-slate-400' : Number(equityHistory.metrics.period_return) < 0 ? 'text-rose-300' : 'text-emerald-300'"
-                                >
-                                    {{ equityHistory.metrics.period_return === null ? '—' : signedPercent(equityHistory.metrics.period_return) }}
+                            <div
+                                v-for="series in equitySeriesByQuote"
+                                :key="series.quote_asset"
+                                class="border-t border-slate-700 pt-4 first:border-t-0 first:pt-0"
+                            >
+                                <div class="flex flex-wrap items-end justify-between gap-4">
+                                    <div>
+                                        <p class="text-xs font-medium uppercase tracking-wide text-slate-400">Account equity ({{ series.quote_asset }})</p>
+                                        <p class="mt-1 text-3xl font-semibold tabular-nums text-slate-100 sm:text-4xl">
+                                            {{ series.latest ? money(series.latest.equity, series.quote_asset) : '—' }}
+                                        </p>
+                                        <p class="mt-1 text-xs text-slate-400">
+                                            <template v-if="series.latest">Snapshot {{ timestamp(series.latest.at) }}</template>
+                                            <template v-else>No snapshot yet</template>
+                                        </p>
+                                    </div>
                                 </div>
-                            </div>
-                            <div>
-                                <div class="text-xs text-slate-400">Peak equity</div>
-                                <div class="mt-1 text-base font-semibold tabular-nums text-slate-100 sm:text-lg">
-                                    {{ formatMoney(equityHistory.metrics.peak_equity) }}
+
+                                <p v-if="series.collecting && series.has_history" class="mt-4 text-sm text-amber-200">
+                                    Collecting history - at least two snapshots are needed for period metrics in {{ series.quote_asset }}.
+                                </p>
+
+                                <div v-if="!series.has_history" class="mt-4 rounded-md border border-dashed border-slate-700 px-4 py-6 text-center text-sm text-slate-300">
+                                    <template v-if="series.latest">No equity samples in this range for {{ series.quote_asset }}. Choose a wider range or check back after the next capture.</template>
+                                    <template v-else>No equity history yet for {{ series.quote_asset }}. Snapshots are collected on a schedule; check back after a few capture intervals.</template>
                                 </div>
-                            </div>
-                            <div>
-                                <div class="text-xs text-slate-400">Maximum drawdown</div>
-                                <div
-                                    class="mt-1 text-base font-semibold tabular-nums sm:text-lg"
-                                    :class="Number(equityHistory.metrics.max_drawdown) > 0 ? 'text-rose-300' : 'text-slate-100'"
-                                >
-                                    {{ percent(equityHistory.metrics.max_drawdown) }}
+                                <div v-else class="mt-4">
+                                    <EquityChart :labels="equityLabels(series)" :series="equitySeries(series)" :quote="series.quote_asset" value-label="Account equity" format="money" height-class="h-56 sm:h-72 lg:h-80" />
+                                </div>
+
+                                <div v-if="series.metrics" class="mt-4 grid grid-cols-3 gap-3 border-t border-slate-700 pt-3">
+                                    <div>
+                                        <div class="text-xs text-slate-400">Period return</div>
+                                        <div
+                                            class="mt-1 text-base font-semibold tabular-nums sm:text-lg"
+                                            :class="series.metrics.period_return === null ? 'text-slate-400' : Number(series.metrics.period_return) < 0 ? 'text-rose-300' : 'text-emerald-300'"
+                                        >
+                                            {{ series.metrics.period_return === null ? '—' : signedPercent(series.metrics.period_return) }}
+                                        </div>
+                                    </div>
+                                    <div>
+                                        <div class="text-xs text-slate-400">Peak equity</div>
+                                        <div class="mt-1 text-base font-semibold tabular-nums text-slate-100 sm:text-lg">
+                                            {{ money(series.metrics.peak_equity, series.quote_asset) }}
+                                        </div>
+                                    </div>
+                                    <div>
+                                        <div class="text-xs text-slate-400">Maximum drawdown</div>
+                                        <div
+                                            class="mt-1 text-base font-semibold tabular-nums sm:text-lg"
+                                            :class="Number(series.metrics.max_drawdown) > 0 ? 'text-rose-300' : 'text-slate-100'"
+                                        >
+                                            {{ percent(series.metrics.max_drawdown) }}
+                                        </div>
+                                    </div>
                                 </div>
                             </div>
                         </div>
