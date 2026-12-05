@@ -121,7 +121,8 @@ it('documents the testnet drill phase, hard reset, and production bootstrap', fu
         ->toContain("! grep -q '^[^#].*deploy\\.sh'")
         ->toContain('rm -f .hold')
         ->toContain('chown johnson-admin .env')
-        ->toContain('ls -ln .env');
+        ->toContain('ls -ln .env')
+        ->toContain('app engine horizon scheduler nginx');
 
     $tagPosition = strpos($drill, 'IMAGE_TAG=sha-<commit>');
     $checkPosition = strpos($drill, 'docker compose -f docker-compose.prod.yml config');
@@ -185,6 +186,7 @@ it('documents the production enablement checks', function () {
         ->toContain('`latest` image blocks')
         ->toContain('wss://stream.binance.com:9443/ws')
         ->toContain('https://api.binance.com')
+        ->toContain('app engine horizon scheduler nginx')
         ->toContain('authoritative preflight record');
 });
 
@@ -307,6 +309,10 @@ it('documents manual flatten, restart reconciliation, rollback, and escalation',
         ->toContain('The named escalation owner is')
         ->toContain('@johnson407')
         ->toContain('### Evidence to preserve');
+
+    $rollback = liveTradingSection($docs, '## Rollback');
+
+    expect($rollback)->toContain('app engine horizon scheduler nginx');
 });
 
 it('links the runbook from the deployment and security docs', function () {
@@ -330,7 +336,8 @@ it('links the runbook from the deployment and security docs', function () {
         ->toContain('.deploy.lockfile')
         ->toContain('sha-<commit>')
         ->toContain('testnet = false')
-        ->toContain('TRADING_EXCHANGE_SANDBOX=false');
+        ->toContain('TRADING_EXCHANGE_SANDBOX=false')
+        ->toContain('scheduler`, and `nginx`');
 
     $liveSection = liveTradingSection($deployment, '## Live-trading preflight');
 

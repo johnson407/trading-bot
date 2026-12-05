@@ -246,8 +246,8 @@ TRADING_LIVE_ENABLED=true
 TRADING_EXCHANGE_SANDBOX=false
 ```
 
-Recreate `app`, `engine`, `horizon`, and `scheduler`, then verify the production
-boundary before the final check:
+Recreate `app`, `engine`, `horizon`, `scheduler`, and `nginx` (nginx caches the
+app container IP), then verify the production boundary before the final check:
 
 - Compose shows the canary `sha-<commit>` image tag, never `latest`, gate true,
   sandbox false, and production market-data endpoints.

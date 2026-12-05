@@ -194,11 +194,12 @@ ls -ln .env
 docker compose -f docker-compose.prod.yml config | \
     grep -E 'image:|TRADING_LIVE_ENABLED|TRADING_EXCHANGE_SANDBOX|ENGINE_MARKET_DATA'
 docker compose -f docker-compose.prod.yml up -d --force-recreate \
-    app engine horizon scheduler
+    app engine horizon scheduler nginx
 ```
 
-The `image:` line must match `.desired-tag`. Keep the redacted output for the
-drill evidence.
+Recreate `nginx` with the app: it caches the app container IP and otherwise
+returns 502 after the app is recreated. The `image:` line must match
+`.desired-tag`. Keep the redacted output for the drill evidence.
 
 ### Create the drill identity
 
@@ -687,7 +688,7 @@ canary cap, and the reason live trading is being enabled.
    ```sh
    cd /share/Docker/trading-bot
    docker compose -f docker-compose.prod.yml up -d --force-recreate \
-       app engine horizon scheduler
+       app engine horizon scheduler nginx
    ```
 
 4. Verify the production boundary before running the final preflight:
@@ -911,7 +912,7 @@ Perform the steps in this order.
    ```sh
    cd /share/Docker/trading-bot
    docker compose -f docker-compose.prod.yml up -d --force-recreate \
-       app engine horizon scheduler
+       app engine horizon scheduler nginx
    ```
 
 4. Verify both sides are closed. The application must print `false` and the
