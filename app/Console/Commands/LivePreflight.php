@@ -72,11 +72,22 @@ class LivePreflight extends Command
 
         $url = (string) config('app.url', '');
         $needsHttps = ! app()->environment(['local', 'testing']);
+        $host = parse_url($url, PHP_URL_HOST);
+        $isPrivateHost = is_string($host) && (
+            $host === 'localhost'
+            || str_ends_with($host, '.local')
+            || str_ends_with($host, '.lan')
+            || str_ends_with($host, '.home.arpa')
+            || (
+                filter_var($host, FILTER_VALIDATE_IP) !== false
+                && filter_var($host, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) === false
+            )
+        );
         $this->addCheck(
-            'HTTPS application URL',
-            ! $needsHttps || str_starts_with($url, 'https://'),
-            'APP_URL must use HTTPS outside local/testing.',
-            'Terminate TLS at the proxy and set APP_URL to the HTTPS origin.',
+            'Transport security',
+            ! $needsHttps || str_starts_with($url, 'https://') || $isPrivateHost,
+            'APP_URL must use HTTPS outside local/testing unless it points at a private LAN address.',
+            'Set APP_URL to the HTTPS origin, or use a private LAN address that is not exposed publicly.',
         );
 
         $this->addCheck(

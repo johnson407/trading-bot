@@ -121,15 +121,16 @@ Evidence: `tests/Feature/RateLimitTest.php`.
 
 ## Transport and deployment
 
-- [ ] TLS and HSTS termination are required before live trading. Terminate TLS
-  at the QNAP reverse proxy (or a dedicated proxy) in front of the published
-  Nginx port, redirect HTTP to HTTPS, and send
+- [ ] TLS and HSTS termination are required before live trading on any publicly
+  reachable deployment. Terminate TLS at the QNAP reverse proxy (or a dedicated
+  proxy) in front of the published Nginx port, redirect HTTP to HTTPS, and send
   `Strict-Transport-Security: max-age=31536000; includeSubDomains`. Set
-  `APP_URL` to the public `https://` URL. The live preflight blocks a non-HTTPS
-  URL outside local/testing.
-- [ ] Mail uses a non-log transport with a monitored from address before live
-  trading: set `MAIL_MAILER` to `smtp` (or another real transport) and
-  `MAIL_FROM_ADDRESS`. The live preflight blocks the `log` and `array` mailers.
+  `APP_URL` to the public `https://` URL. A private-LAN deployment may use
+  plain HTTP when `APP_URL` is a private or loopback address and the port is not
+  exposed publicly; the live preflight accepts that case and blocks public HTTP.
+- [ ] Critical alerts reach the operator through the external log watcher. The
+  watcher tails the application log for `AlertMail` output; `MAIL_MAILER=log` is
+  acceptable when that watcher is the alert channel. SMTP is optional.
 - [x] `docker/nginx/default.conf` proxies only the application and exposes the
   health endpoints. `GET /health/engine` reports the Go engine heartbeat as
   informational JSON (503 when stale); it never pauses bots or cancels orders.

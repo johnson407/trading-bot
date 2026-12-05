@@ -279,7 +279,7 @@ kill-switch row. Their output links to [docs/live-trading.md](live-trading.md).
 | Engine heartbeat freshness | Present and no older than the 10-second TTL |
 | Engine live flag | Matches the mode's expected value |
 | App/engine gate match | Heartbeat `live_trading` equals `config('trading.live_enabled')` |
-| HTTPS application URL | `APP_URL` starts with `https://` outside local/testing |
+| Transport security | `APP_URL` uses HTTPS outside local/testing, or a private/loopback LAN address not exposed publicly |
 | Horizon | `horizon:status` reports running |
 | Scheduler heartbeat | Present and no older than the three-minute grace |
 | Conflicting live credentials | No credential has more than one active live bot |
@@ -290,9 +290,12 @@ These deployment controls are required by the preflight and the
 [live-trading runbook](live-trading.md); their evidence is recorded with the
 go-live decision.
 
-- Terminate TLS in front of the published Nginx port, redirect HTTP to HTTPS, and
-  send HSTS (`Strict-Transport-Security: max-age=31536000; includeSubDomains`).
-  Set `APP_URL` to the public `https://` URL.
+- For any publicly reachable deployment, terminate TLS in front of the published
+  Nginx port, redirect HTTP to HTTPS, and send HSTS
+  (`Strict-Transport-Security: max-age=31536000; includeSubDomains`). Set
+  `APP_URL` to the public `https://` URL. A private-LAN deployment may use plain
+  HTTP when `APP_URL` is a private or loopback address and the port is not
+  exposed publicly; the preflight accepts that case.
 - Run an external log watcher that tails the application log for critical
   `AlertMail` output and notifies the operator. `MAIL_MAILER=log` is acceptable
   when that watcher is the alert channel; SMTP is optional.

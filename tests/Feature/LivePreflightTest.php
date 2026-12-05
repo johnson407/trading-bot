@@ -100,7 +100,18 @@ it('blocks a non-https application url outside local and testing', function () {
     [$exit, $output] = runLivePreflight();
 
     expect($exit)->toBe(1)
-        ->and($output)->toContain('HTTPS application URL');
+        ->and($output)->toContain('Transport security');
+});
+
+it('allows http on a private LAN address', function () {
+    $this->app['env'] = 'production';
+    config(['app.url' => 'http://192.168.1.10:8000']);
+
+    [$exit, $output] = runLivePreflight();
+
+    expect($exit)->toBe(0)
+        ->and($output)->toContain('Transport security')
+        ->and($output)->toContain('Live preflight passed.');
 });
 
 it('blocks when Horizon is not running', function () {

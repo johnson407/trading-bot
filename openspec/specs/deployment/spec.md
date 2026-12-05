@@ -342,7 +342,7 @@ Production SHALL source the application and engine live gate from the same `TRAD
 
 ### Requirement: Live readiness preflight
 
-The system SHALL provide a read-only `live:preflight` command. Required checks: application gate, engine heartbeat freshness and live flag, app/engine gate match, HTTPS URL outside local/testing, Horizon, scheduler heartbeat, and conflicting live credentials. Any failure SHALL exit non-zero with check and remediation. Output SHALL redact secrets. The command SHALL NOT change bot status, desired status, orders, credentials, or kill-switch state.
+The system SHALL provide a read-only `live:preflight` command. Required checks: app gate, engine heartbeat freshness and live flag, app/engine gate match, transport security outside local/testing (HTTPS, or private/loopback HTTP not public), Horizon, scheduler heartbeat, and conflicting live credentials. Any failure SHALL exit non-zero with check and remediation. Output SHALL redact secrets. The command SHALL NOT change bot status, desired status, orders, credentials, or kill-switch state.
 
 #### Scenario: Ready configuration passes
 
@@ -351,8 +351,13 @@ The system SHALL provide a read-only `live:preflight` command. Required checks: 
 
 #### Scenario: Each blocker exits non-zero
 
-- **WHEN** any blocking check fails, including a closed app gate, stale heartbeat, disabled engine live flag, non-HTTPS URL, inactive queue worker, stale scheduler, or conflicting live credential
+- **WHEN** any blocking check fails, including a closed app gate, stale heartbeat, disabled engine live flag, public non-HTTPS URL, inactive queue worker, stale scheduler, or conflicting live credential
 - **THEN** the command exits non-zero and names that check and its remediation
+
+#### Scenario: Private LAN HTTP passes transport security
+
+- **WHEN** `APP_URL` uses HTTP on a private or loopback address that is not publicly exposed
+- **THEN** the transport-security check passes
 
 #### Scenario: Engine live flag mismatch blocks
 

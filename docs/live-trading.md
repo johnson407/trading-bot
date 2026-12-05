@@ -44,6 +44,10 @@ Related documents: [deployment.md](deployment.md), [security.md](security.md),
   heartbeat alert must be running before the gate is enabled.
 - Only one live bot may use an exchange credential. Stop the old bot before
   starting a replacement.
+- Any publicly reachable deployment uses HTTPS and HSTS. A private-LAN
+  deployment may use plain HTTP only when `APP_URL` is a private or loopback
+  address and the port is not exposed publicly; `live:preflight` accepts that
+  case and blocks public HTTP.
 - The NAS `.env` is mode `600`. The local bind-mounted development stack uses
   `644`; never copy the local mode to the NAS. Production containers receive
   variables through `env_file`, so `www-data` does not need to read the file.
@@ -95,7 +99,7 @@ credential, or kill-switch row.
 | 2 | Engine heartbeat freshness | `engine:heartbeat` is present and no older than its 10-second TTL | Start or restart `engine`; check its logs and healthcheck |
 | 3 | Engine live flag | Heartbeat reports the live value this mode expects | Fix the engine's `TRADING_LIVE_ENABLED` source and recreate it |
 | 4 | App/engine gate match | Heartbeat `live_trading` equals `config('trading.live_enabled')` | Recreate app and engine from the same `.env`; never override one service |
-| 5 | HTTPS application URL | Outside local/testing, `APP_URL` starts with `https://` | Terminate TLS in front of Nginx and set the `https://` URL |
+| 5 | Transport security | Outside local/testing, `APP_URL` uses HTTPS, or a private/loopback LAN address that is not publicly exposed | Use an HTTPS origin for public access, or a private LAN address with no public port forwarding |
 | 6 | Horizon | `php artisan horizon:status` reports running | Start or restart `horizon` and check its logs |
 | 7 | Scheduler heartbeat | The scheduler heartbeat is present and no older than the three-minute grace | Start or restart `scheduler`; confirm `schedule:work` is the command |
 | 8 | Conflicting live credentials | No exchange credential has more than one active live bot | Stop or archive the other bot, then rerun the preflight |
@@ -530,7 +534,8 @@ treat it as a production baseline.
 ```dotenv
 IMAGE_TAG=sha-<commit>
 APP_ENV=production
-APP_URL=https://<production-host>
+APP_URL=http://<lan-host>:8000
+# Public deployment: replace with https://<public-host> and terminate TLS.
 TRADING_LIVE_ENABLED=false
 TRADING_EXCHANGE_SANDBOX=false
 ENGINE_MARKET_DATA_WS_URL=wss://stream.binance.com:9443/ws
@@ -621,7 +626,7 @@ exists, so its result belongs in the separate preflight record below.
 | Production sandbox | `false` |
 | Production market data | Actual `wss://stream.binance.com:9443/ws` and `https://api.binance.com` values |
 | `APP_ENV` | `production` |
-| `APP_URL` | Actual production HTTPS URL |
+| `APP_URL` | Actual production URL; HTTPS for public access, private-LAN HTTP allowed |
 | `IMAGE_TAG` / running image | `sha-<commit>` and the running image ID |
 | Alert watcher | External log watcher running; email delivery not required |
 | Notes | Any deviation |

@@ -83,7 +83,9 @@ it('documents the fail-safe, canary limits, and preflight modes', function () {
     expect($preflight)
         ->toContain('--pre-enable')
         ->toContain('| Pre-enablement |')
-        ->toContain('| Default |');
+        ->toContain('| Default |')
+        ->toContain('Transport security')
+        ->toContain('private/loopback LAN address');
 
     expect($canary)
         ->toContain('lesser of 1% of account equity and a USD 250 absolute cap')
@@ -155,7 +157,7 @@ it('documents the testnet drill phase, hard reset, and production bootstrap', fu
         ->toContain('wss://stream.binance.com:9443/ws')
         ->toContain('https://api.binance.com')
         ->toContain('APP_ENV=production')
-        ->toContain('APP_URL=https://<production-host>')
+        ->toContain('APP_URL=http://<lan-host>:8000')
         ->toContain('Alert watcher')
         ->toContain('Volumes removed')
         ->toContain('APP_KEY` rotated')
