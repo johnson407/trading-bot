@@ -18,8 +18,6 @@ beforeEach(function () {
 
     config([
         'trading.live_enabled' => true,
-        'mail.default' => 'smtp',
-        'mail.from.address' => 'alerts@trading-bot.test',
         'app.url' => 'https://bot.example.com',
     ]);
 
@@ -52,7 +50,8 @@ it('passes the final preflight with every required check green', function () {
 
     expect($exit)->toBe(0)
         ->and($output)->toContain('Live preflight passed.')
-        ->and($output)->toContain('Runbook: docs/live-trading.md');
+        ->and($output)->toContain('Runbook: docs/live-trading.md')
+        ->and($output)->not->toContain('Mailer delivery');
 });
 
 it('passes the pre-enablement preflight with the gate and engine closed', function () {
@@ -92,15 +91,6 @@ it('blocks when the application and engine gates differ', function () {
 
     expect($exit)->toBe(1)
         ->and($output)->toContain('Application and engine gate match');
-});
-
-it('blocks a log-only mailer', function () {
-    config(['mail.default' => 'log']);
-
-    [$exit, $output] = runLivePreflight();
-
-    expect($exit)->toBe(1)
-        ->and($output)->toContain('Mailer delivery');
 });
 
 it('blocks a non-https application url outside local and testing', function () {
@@ -170,8 +160,9 @@ it('does not change trading state while checking', function () {
 });
 
 it('does not print secret configuration values', function () {
+    $this->app['env'] = 'production';
     config([
-        'mail.default' => 'log',
+        'app.url' => 'http://bot.example.com',
         'mail.mailers.smtp.password' => 'super-secret-value',
     ]);
 
@@ -179,16 +170,6 @@ it('does not print secret configuration values', function () {
 
     expect($exit)->toBe(1)
         ->and($output)->not->toContain('super-secret-value');
-});
-
-it('blocks a placeholder mail from address', function () {
-    config(['mail.from.address' => 'alerts@example.com']);
-
-    [$exit, $output] = runLivePreflight();
-
-    expect($exit)->toBe(1)
-        ->and($output)->toContain('Mailer delivery')
-        ->and($output)->toContain('MAIL_FROM_ADDRESS');
 });
 
 it('blocks when the engine heartbeat is unavailable', function () {

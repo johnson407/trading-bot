@@ -95,11 +95,10 @@ credential, or kill-switch row.
 | 2 | Engine heartbeat freshness | `engine:heartbeat` is present and no older than its 10-second TTL | Start or restart `engine`; check its logs and healthcheck |
 | 3 | Engine live flag | Heartbeat reports the live value this mode expects | Fix the engine's `TRADING_LIVE_ENABLED` source and recreate it |
 | 4 | App/engine gate match | Heartbeat `live_trading` equals `config('trading.live_enabled')` | Recreate app and engine from the same `.env`; never override one service |
-| 5 | Mailer and from address | Mailer is not `log` or `array`, and `MAIL_FROM_ADDRESS` is set | Configure SMTP (or another real transport) and a monitored from address |
-| 6 | HTTPS application URL | Outside local/testing, `APP_URL` starts with `https://` | Terminate TLS in front of Nginx and set the public `https://` URL |
-| 7 | Horizon | `php artisan horizon:status` reports running | Start or restart `horizon` and check its logs |
-| 8 | Scheduler heartbeat | The scheduler heartbeat is present and no older than the three-minute grace | Start or restart `scheduler`; confirm `schedule:work` is the command |
-| 9 | Conflicting live credentials | No exchange credential has more than one active live bot | Stop or archive the other bot, then rerun the preflight |
+| 5 | HTTPS application URL | Outside local/testing, `APP_URL` starts with `https://` | Terminate TLS in front of Nginx and set the `https://` URL |
+| 6 | Horizon | `php artisan horizon:status` reports running | Start or restart `horizon` and check its logs |
+| 7 | Scheduler heartbeat | The scheduler heartbeat is present and no older than the three-minute grace | Start or restart `scheduler`; confirm `schedule:work` is the command |
+| 8 | Conflicting live credentials | No exchange credential has more than one active live bot | Stop or archive the other bot, then rerun the preflight |
 
 The command output also links to this runbook. Record the full output in the
 go-live evidence bundle. Do not enable the gate until every line passes. The
@@ -287,8 +286,11 @@ service.
       and the engine startup log.
 - [ ] Heartbeat is fresh and reports `"live_trading":true`.
 - [ ] `live:preflight --pre-enable` is not used to prove the open drill gate; the
-      alert-delivery scanner and scheduler heartbeat checks are verified with the
-      runbook's preflight and `alerts:check-engine-heartbeat` command.
+      scheduler heartbeat check is verified with the runbook's preflight and
+      `alerts:check-engine-heartbeat`.
+- [ ] An external log watcher is running and alerts the operator on critical
+      `AlertMail` output in the application log. Email delivery is not required;
+      the watched log is the alert channel.
 - [ ] The evidence bundle is outside the Compose project and volume path and has
       room for logs and exports (`df -h`).
 - [ ] `free -m` and `docker stats --no-stream` leave at least 1 GB free. Do not
@@ -522,8 +524,8 @@ drill data.
 
 Write from the maintained NAS production template, never from the drill `.env`.
 `.env.example` is only a key list when no maintained template exists; replace
-every local default (`APP_ENV=local`, `APP_URL=http://localhost`, log mailer,
-`example.com` from address) and do not treat it as a production baseline.
+every local default (`APP_ENV=local`, `APP_URL=http://localhost`) and do not
+treat it as a production baseline.
 
 ```dotenv
 IMAGE_TAG=sha-<commit>
@@ -535,10 +537,11 @@ ENGINE_MARKET_DATA_WS_URL=wss://stream.binance.com:9443/ws
 ENGINE_MARKET_DATA_REST_URL=https://api.binance.com
 ```
 
-Set the production database values, Redis values, engine internal token, and a
-real SMTP mailer with a monitored from address. Generate a new `APP_KEY` once
-with `openssl` on the NAS host; the stack is down, so `php artisan` is not
-available unless you run it in a temporary container:
+Set the production database values, Redis values, and engine internal token. The
+application may keep `MAIL_MAILER=log`; an external log watcher is the alert
+channel. Generate a new `APP_KEY` once with `openssl` on the NAS host; the stack
+is down, so `php artisan` is not available unless you run it in a temporary
+container:
 
 ```sh
 printf 'base64:%s\n' "$(openssl rand -base64 32)"
@@ -620,7 +623,7 @@ exists, so its result belongs in the separate preflight record below.
 | `APP_ENV` | `production` |
 | `APP_URL` | Actual production HTTPS URL |
 | `IMAGE_TAG` / running image | `sha-<commit>` and the running image ID |
-| Mailer | Actual non-log transport and monitored from address |
+| Alert watcher | External log watcher running; email delivery not required |
 | Notes | Any deviation |
 
 ### Production bootstrap

@@ -342,7 +342,7 @@ Production SHALL source the application and engine live gate from the same `TRAD
 
 ### Requirement: Live readiness preflight
 
-The system SHALL provide a read-only `live:preflight` command. Required checks: application gate, engine heartbeat freshness and live flag, app/engine gate match, mailer and from address, HTTPS URL outside local/testing, Horizon, scheduler heartbeat, and conflicting live credentials. Any failure SHALL exit non-zero with check and remediation. Output SHALL redact secrets. The command SHALL NOT change bot status, desired status, orders, credentials, or kill-switch state.
+The system SHALL provide a read-only `live:preflight` command. Required checks: application gate, engine heartbeat freshness and live flag, app/engine gate match, HTTPS URL outside local/testing, Horizon, scheduler heartbeat, and conflicting live credentials. Any failure SHALL exit non-zero with check and remediation. Output SHALL redact secrets. The command SHALL NOT change bot status, desired status, orders, credentials, or kill-switch state.
 
 #### Scenario: Ready configuration passes
 
@@ -351,7 +351,7 @@ The system SHALL provide a read-only `live:preflight` command. Required checks: 
 
 #### Scenario: Each blocker exits non-zero
 
-- **WHEN** any blocking check fails, including a closed app gate, stale heartbeat, disabled engine live flag, log-only mailer, non-HTTPS URL, inactive queue worker, stale scheduler, or conflicting live credential
+- **WHEN** any blocking check fails, including a closed app gate, stale heartbeat, disabled engine live flag, non-HTTPS URL, inactive queue worker, stale scheduler, or conflicting live credential
 - **THEN** the command exits non-zero and names that check and its remediation
 
 #### Scenario: Engine live flag mismatch blocks

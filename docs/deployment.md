@@ -217,8 +217,9 @@ PostgreSQL, Redis, and application-storage volumes and their database, remove
 the drill `.env` and any `.env.bak`, and write a fresh production `.env` from the
 maintained NAS production template (not a copy of the drill `.env`). Restore or
 omit every testnet override: production `ENGINE_MARKET_DATA_WS_URL` and
-`ENGINE_MARKET_DATA_REST_URL`, `APP_ENV=production`, production `APP_URL`, and
-production mailer values. Generate a new `APP_KEY` once, set the NAS `.env` to
+`ENGINE_MARKET_DATA_REST_URL`, `APP_ENV=production`, and production `APP_URL`.
+Email delivery is optional when an external log watcher is the alert channel.
+Generate a new `APP_KEY` once, set the NAS `.env` to
 mode `600`, owned by the SSH operator `johnson-admin` (the QTS `admin` poll must
 also be able to read it, as root or through an ACL), and set:
 
@@ -278,7 +279,6 @@ kill-switch row. Their output links to [docs/live-trading.md](live-trading.md).
 | Engine heartbeat freshness | Present and no older than the 10-second TTL |
 | Engine live flag | Matches the mode's expected value |
 | App/engine gate match | Heartbeat `live_trading` equals `config('trading.live_enabled')` |
-| Mailer and from address | Not `log` or `array`; `MAIL_FROM_ADDRESS` set |
 | HTTPS application URL | `APP_URL` starts with `https://` outside local/testing |
 | Horizon | `horizon:status` reports running |
 | Scheduler heartbeat | Present and no older than the three-minute grace |
@@ -293,7 +293,9 @@ go-live decision.
 - Terminate TLS in front of the published Nginx port, redirect HTTP to HTTPS, and
   send HSTS (`Strict-Transport-Security: max-age=31536000; includeSubDomains`).
   Set `APP_URL` to the public `https://` URL.
-- Use a non-log mailer with a monitored `MAIL_FROM_ADDRESS`.
+- Run an external log watcher that tails the application log for critical
+  `AlertMail` output and notifies the operator. `MAIL_MAILER=log` is acceptable
+  when that watcher is the alert channel; SMTP is optional.
 - Create exchange keys for spot trading only, with withdrawals disabled.
 - Add an exchange-side IP allowlist for the NAS egress address.
 - Keep the NAS `.env` at mode `600`; mode `644` is only for the local Docker
@@ -466,10 +468,10 @@ Nginx so public uploads work.
        tail -n 50 storage/logs/laravel.log
    ```
 
-   The `log` mailer is acceptable only while live trading is disabled; the
-   verification link stays in the container log. Before the gate is enabled,
-   configure a non-log mailer and a monitored `MAIL_FROM_ADDRESS`; the live
-   preflight blocks `log` and `array` mailers.
+   The `log` mailer is acceptable while live trading is enabled when an external
+   log watcher tails the application log and alerts the operator on critical
+   `AlertMail` output. SMTP is optional. Keep the watcher running before the
+   gate is enabled.
 
    Alternatively, create a verified account explicitly:
 

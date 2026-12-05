@@ -156,7 +156,7 @@ it('documents the testnet drill phase, hard reset, and production bootstrap', fu
         ->toContain('https://api.binance.com')
         ->toContain('APP_ENV=production')
         ->toContain('APP_URL=https://<production-host>')
-        ->toContain('Mailer')
+        ->toContain('Alert watcher')
         ->toContain('Volumes removed')
         ->toContain('APP_KEY` rotated')
         ->toContain('Empty-state counts')

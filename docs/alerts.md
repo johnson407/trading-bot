@@ -135,8 +135,10 @@ owner through the queued `SendAlertEmail` job; warnings stay in-app only.
   with a warning log.
 
 **`MAIL_MAILER=log` does not deliver email.** It writes the message to the
-application log, which is the default in many local environments. Configure a real
-mailer for production alerts; the in-app inbox works regardless.
+application log, which is the default in many local environments. That is
+acceptable when an external log watcher tails the application log for critical
+`AlertMail` output and notifies the operator. Configure a real mailer if you want
+email delivery instead; the in-app inbox works regardless.
 
 Alert messages and context are sanitized before storage. Credential-like keys
 (`api_key`, `api_secret`, `password`, `token`, and similar) are removed from
