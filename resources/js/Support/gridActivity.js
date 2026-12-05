@@ -1,3 +1,5 @@
+import { formatMoney } from './money.js';
+
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 const RANGE_LABELS = {
@@ -35,21 +37,32 @@ export function formatDateTime(value) {
     return `${MONTHS[date.getUTCMonth()]} ${date.getUTCDate()} ${formatTime(value)}`;
 }
 
-export function formatPrice(value) {
+export function formatPrice(value, { quote, precision = null } = {}) {
     if (value === null || value === undefined || value === '') {
         return '—';
     }
 
-    const number = Number(value);
-
-    if (!Number.isFinite(number)) {
+    if (!Number.isFinite(Number(value))) {
         return '—';
     }
 
-    const magnitude = Math.abs(number);
-    const maximumFractionDigits = magnitude >= 1000 ? 2 : magnitude >= 1 ? 4 : 8;
+    if (typeof quote !== 'string' || quote.trim() === '') {
+        return String(value);
+    }
 
-    return new Intl.NumberFormat('en-US', { maximumFractionDigits }).format(number);
+    const formatted = formatMoney(value, { quote, precision, precisionType: 'price' });
+
+    if (formatted.startsWith('<') || formatted.startsWith('>')) {
+        return formatted;
+    }
+
+    const negative = formatted.startsWith('-');
+    const unsigned = negative ? formatted.slice(1) : formatted;
+    const [integer, fraction = ''] = unsigned.split('.');
+    const grouped = integer.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+    const trimmed = fraction.replace(/0+$/, '');
+
+    return `${negative ? '-' : ''}${grouped}${trimmed === '' ? '' : `.${trimmed}`}`;
 }
 
 export function formatDuration(seconds) {

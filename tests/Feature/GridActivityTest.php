@@ -1,5 +1,6 @@
 <?php
 
+use App\Domain\Exchange\ValueObjects\MarketData;
 use App\Domain\Grid\Enums\GridStatus;
 use App\Domain\Order\Enums\OrderStatus;
 use App\Models\Bot;
@@ -8,6 +9,7 @@ use App\Models\Grid;
 use App\Models\Order;
 use App\Models\User;
 use App\Services\Exchange\ExchangeClientFactory;
+use App\Services\Exchange\MarketDataResolver;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Inertia\Testing\AssertableInertia as Assert;
 use Tests\Fixtures\FakeExchangeClient;
@@ -33,6 +35,32 @@ function bindGridActivityExchange(?FakeExchangeClient $fake = null): FakeExchang
 
     return $fake;
 }
+
+it('shares resolved market precision on the grid activity page', function () {
+    $bot = gridActivityBot();
+    bindGridActivityExchange();
+
+    app(MarketDataResolver::class)->prime(
+        $bot->exchange,
+        MarketData::make($bot->symbol, '0.008', pricePrecision: 6, amountPrecision: 8),
+    );
+
+    $this->actingAs($bot->user)
+        ->get(route('bots.grid-activity', $bot))
+        ->assertOk()
+        ->assertInertia(fn (Assert $page) => $page
+            ->component('Bots/GridActivity')
+            ->where('bot.price_precision', 6)
+            ->where('bot.amount_precision', 8));
+});
+
+it('unwraps computed quote refs when formatting the grid activity spacing', function () {
+    $page = file_get_contents(resource_path('js/Pages/Bots/GridActivity.vue'));
+
+    expect($page)
+        ->toContain('quote: quote.value, precision: pricePrecision.value')
+        ->not->toContain('quote: quote, precision: pricePrecision');
+});
 
 it('renders the owner grid activity payload', function () {
     $bot = gridActivityBot();

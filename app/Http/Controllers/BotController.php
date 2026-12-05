@@ -27,6 +27,7 @@ use App\Domain\Risk\RiskLimitService;
 use App\Domain\Risk\ValueObjects\LiveStartConfirmation;
 use App\Domain\Strategy\StrategyRegistry;
 use App\Domain\Support\Decimal;
+use App\Domain\Support\Symbol;
 use App\Http\Requests\PreviewBotRequest;
 use App\Http\Requests\StoreBotRequest;
 use App\Http\Requests\UpdateBotRequest;
@@ -58,7 +59,7 @@ class BotController extends Controller
 {
     use AuthorizesRequests;
 
-    public function index(Request $request, InventoryLedger $ledger): Response
+    public function index(Request $request, InventoryLedger $ledger, MarketDataResolver $markets): Response
     {
         $archived = $request->boolean('archived');
         $query = $request->user()->bots();
@@ -78,6 +79,7 @@ class BotController extends Controller
             $bot->unrealized_pnl = $mark === null
                 ? '0'
                 : $ledger->unrealizedPnl($bot, $mark)->toString();
+            $this->applyMarketPrecision($bot, $markets);
         }
 
         return Inertia::render('Bots/Index', [
@@ -184,9 +186,20 @@ class BotController extends Controller
 
     public function marketData(Request $request, MarketDataResolver $markets): JsonResponse
     {
+        $request->merge(['symbol' => strtoupper(trim((string) $request->input('symbol')))]);
+
         $data = $request->validate([
             'exchange' => ['required', 'string', 'in:'.implode(',', config('trading.exchanges', ['binance']))],
-            'symbol' => ['required', 'string', 'regex:/^[A-Z0-9]{2,12}\/[A-Z0-9]{2,12}$/'],
+            'symbol' => [
+                'required',
+                'string',
+                'regex:/^[A-Z0-9]{2,12}\/[A-Z0-9]{2,12}$/',
+                function (string $attribute, mixed $value, \Closure $fail): void {
+                    if (! Symbol::isValid((string) $value)) {
+                        $fail('The symbol must be two different assets in BASE/QUOTE format.');
+                    }
+                },
+            ],
         ]);
 
         $market = $markets->resolve((string) $data['exchange'], (string) $data['symbol']);
@@ -205,6 +218,14 @@ class BotController extends Controller
             'max_open_orders' => $limits['max_open_orders'],
             'daily_loss_limit' => $limits['daily_loss_limit']->toString(),
         ];
+    }
+
+    private function applyMarketPrecision(Bot $bot, MarketDataResolver $markets): void
+    {
+        $market = $markets->cached($bot->exchange, $bot->symbol);
+
+        $bot->setAttribute('price_precision', $market?->pricePrecision);
+        $bot->setAttribute('amount_precision', $market?->amountPrecision);
     }
 
     /** @return array<string, mixed> */
@@ -323,8 +344,11 @@ class BotController extends Controller
         InventoryLedger $ledger,
         RiskLimitService $riskLimits,
         EngineHeartbeat $heartbeat,
+        MarketDataResolver $markets,
     ): Response {
         $this->authorize('view', $bot);
+
+        $this->applyMarketPrecision($bot, $markets);
 
         $bot->load([
             'activeGrid.levels',
@@ -379,6 +403,7 @@ class BotController extends Controller
                 'price' => $fill->price,
                 'quantity' => $fill->quantity,
                 'fee' => $fill->fee,
+                'fee_currency' => $fill->fee_currency,
                 'filled_at' => $fill->filled_at?->toIso8601String(),
             ])->values(),
             'inventory' => [
@@ -422,6 +447,7 @@ class BotController extends Controller
         $config = $bot->strategyConfig()->first();
         $configuration = $config === null ? [] : $config->configuration;
         $market = $markets->cached($bot->exchange, $bot->symbol);
+        $this->applyMarketPrecision($bot, $markets);
         $limits = $riskLimits->effectiveForBot($bot);
 
         $plan = null;
@@ -528,12 +554,13 @@ class BotController extends Controller
         }
     }
 
-    public function gridActivity(Bot $bot, Request $request, GridActivityService $activity): Response
+    public function gridActivity(Bot $bot, Request $request, GridActivityService $activity, MarketDataResolver $markets): Response
     {
         $this->authorize('view', $bot);
 
         $range = $request->query('range');
         $bot->loadMissing('strategyConfig');
+        $this->applyMarketPrecision($bot, $markets);
 
         return Inertia::render('Bots/GridActivity', [
             'bot' => BotSummaryResource::make($bot)->resolve(),

@@ -33,6 +33,18 @@ class BacktestSweepFactory extends Factory
         ];
     }
 
+    public function btcQuoted(): static
+    {
+        return $this->state(fn (): array => [
+            'symbol' => 'BNB/BTC',
+            'parameters' => [
+                'center_prices' => ['0.008', '0.009'],
+                'spacing_values' => ['0.0001'],
+                'level_counts' => [6],
+            ],
+        ]);
+    }
+
     public function forBot(Bot $bot): static
     {
         return $this->state(fn () => [

@@ -7,6 +7,7 @@ import {
     computeReserveCapital,
     liveCapitalPrefill,
     quoteAsset,
+    reconcilePrefill,
     restorePaperCapital,
     shouldApplyPrefill,
     snapshotMatchesCredential,
@@ -72,6 +73,35 @@ test('uses the quote asset of the selected symbol', () => {
     assert.equal(prefill.display, '1.96');
 });
 
+test('formats a small BTC prefill at the quote amount precision', () => {
+    const result = snapshotResult();
+    result.snapshot.balances[0].free = '0.05';
+
+    const prefill = liveCapitalPrefill({
+        result,
+        symbol: 'ETH/BTC',
+        amountPrecision: 8,
+    });
+
+    assert.equal(prefill.quote, 'BTC');
+    assert.equal(prefill.raw, '0.049');
+    assert.equal(prefill.display, '0.049');
+});
+
+test('keeps the exact BTC prefill amount when the display is untouched', () => {
+    const result = snapshotResult();
+    result.snapshot.balances[0].free = '0.00502347';
+
+    const prefill = liveCapitalPrefill({
+        result,
+        symbol: 'ETH/BTC',
+        amountPrecision: 6,
+    });
+
+    assert.equal(prefill.display, '0.004923');
+    assert.equal(submittedMoney(prefill.display, prefill.display, prefill.raw), prefill.raw);
+});
+
 test('subtracts the absolute reserve floor and refuses exhausted balances', () => {
     const result = snapshotResult();
     result.snapshot.balances[1].free = '100';
@@ -124,6 +154,37 @@ test('restores paper capital on live to paper only while untouched', () => {
     assert.equal(
         restorePaperCapital({ capital: '980.00', capitalTouched: false, prefill: null, paperCapital: '1000' }),
         '980.00',
+    );
+});
+
+test('drops a prefill that belongs to the previous quote asset', () => {
+    const usdtPrefill = { quote: 'USDT', raw: '980', display: '980.00' };
+
+    assert.deepEqual(
+        reconcilePrefill({
+            prefill: usdtPrefill,
+            symbol: 'ETH/BTC',
+            capital: '980.00',
+        }),
+        { prefill: null, capital: '' },
+    );
+
+    assert.deepEqual(
+        reconcilePrefill({
+            prefill: usdtPrefill,
+            symbol: 'ETH/BTC',
+            capital: '1200.00',
+        }),
+        { prefill: null, capital: '1200.00' },
+    );
+
+    assert.deepEqual(
+        reconcilePrefill({
+            prefill: usdtPrefill,
+            symbol: 'ETH/USDT',
+            capital: '980.00',
+        }),
+        { prefill: usdtPrefill, capital: '980.00' },
     );
 });
 

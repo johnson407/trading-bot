@@ -15,8 +15,7 @@ final readonly class BotSnapshot
         public Decimal $realizedPnl,
         public Decimal $capitalAllocation,
         public array $openOrders = [],
-    ) {
-    }
+    ) {}
 
     /** @param list<OpenOrderSnapshot> $openOrders */
     public static function make(

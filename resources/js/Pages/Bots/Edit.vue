@@ -21,8 +21,22 @@ const props = defineProps({
     diff: { type: Array, default: () => [] },
 });
 
+const quote = computed(() => props.bot.quote_asset ?? null);
+const pricePrecision = computed(() => props.bot.price_precision ?? null);
+const amountPrecision = computed(() => props.bot.amount_precision ?? null);
+const money = (value, precisionType = 'amount') => {
+    if (!quote.value) {
+        return String(value ?? '');
+    }
+
+    return formatMoney(value, {
+        quote: quote.value,
+        precision: precisionType === 'price' ? pricePrecision.value : amountPrecision.value,
+        precisionType,
+    });
+};
 const rawCapitalAllocation = props.bot.capital_allocation;
-const displayCapitalAllocation = formatMoney(rawCapitalAllocation);
+const displayCapitalAllocation = money(rawCapitalAllocation);
 const form = useForm({
     name: props.bot.name,
     capital_allocation: displayCapitalAllocation,
@@ -157,7 +171,7 @@ function diffValue(change, value) {
         return '—';
     }
 
-    return change.type === 'money' ? formatMoney(String(value)) : String(value);
+    return change.type === 'money' ? money(String(value)) : String(value);
 }
 
 const submit = () => form
@@ -341,6 +355,9 @@ const submit = () => form
                     :plan="preview?.plan"
                     :limits="preview?.limits"
                     :market="preview?.market"
+                    :quote="quote"
+                    :price-precision="pricePrecision"
+                    :amount-precision="amountPrecision"
                     :loading="previewLoading"
                 />
 

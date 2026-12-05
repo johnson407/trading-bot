@@ -408,3 +408,82 @@ func TestMAXAdapterUsesFakeHTTPForPlaceAndCancel(t *testing.T) {
 		t.Errorf("paths = %v", paths)
 	}
 }
+
+func TestBinanceOrderWithoutFillsUsesQuoteAsset(t *testing.T) {
+	order, err := orderFromMap(map[string]any{
+		"orderId":             float64(1),
+		"clientOrderId":       "client-1",
+		"status":              "NEW",
+		"side":                "BUY",
+		"price":               "0.008",
+		"origQty":             "1",
+		"executedQty":         "0",
+		"avgPrice":            "0",
+		"cummulativeQuoteQty": "0",
+	}, "BNB/BTC")
+	if err != nil {
+		t.Fatalf("orderFromMap: %v", err)
+	}
+	if order.FeeCurrency != "BTC" {
+		t.Fatalf("FeeCurrency = %q, want BTC", order.FeeCurrency)
+	}
+}
+
+func TestBinanceReportedFeeAssetWins(t *testing.T) {
+	order, err := orderFromMap(map[string]any{
+		"orderId":             float64(1),
+		"clientOrderId":       "client-1",
+		"status":              "NEW",
+		"side":                "BUY",
+		"price":               "0.008",
+		"origQty":             "1",
+		"executedQty":         "0",
+		"avgPrice":            "0",
+		"cummulativeQuoteQty": "0",
+		"fills": []any{
+			map[string]any{"commission": "0.001", "commissionAsset": "BNB"},
+		},
+	}, "BNB/BTC")
+	if err != nil {
+		t.Fatalf("orderFromMap: %v", err)
+	}
+	if order.FeeCurrency != "BNB" {
+		t.Fatalf("FeeCurrency = %q, want BNB", order.FeeCurrency)
+	}
+}
+
+func TestMAXOrderWithoutFeeUsesQuoteAsset(t *testing.T) {
+	order, err := orderFromMAXMap(map[string]any{
+		"id":              float64(1),
+		"client_oid":      "client-1",
+		"state":           "wait",
+		"side":            "buy",
+		"price":           "0.008",
+		"volume":          "1",
+		"executed_volume": "0",
+		"avg_price":       "0",
+	}, "BNB/BTC")
+	if err != nil {
+		t.Fatalf("orderFromMAXMap: %v", err)
+	}
+	if order.FeeCurrency != "BTC" {
+		t.Fatalf("FeeCurrency = %q, want BTC", order.FeeCurrency)
+	}
+}
+
+func TestOrderRejectsMalformedSymbol(t *testing.T) {
+	_, err := orderFromMap(map[string]any{
+		"orderId":             float64(1),
+		"clientOrderId":       "client-1",
+		"status":              "NEW",
+		"side":                "BUY",
+		"price":               "0.008",
+		"origQty":             "1",
+		"executedQty":         "0",
+		"avgPrice":            "0",
+		"cummulativeQuoteQty": "0",
+	}, "BNBBTC")
+	if err == nil {
+		t.Fatal("expected malformed symbol error")
+	}
+}

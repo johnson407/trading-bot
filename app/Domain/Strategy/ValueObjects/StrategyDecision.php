@@ -17,8 +17,7 @@ final readonly class StrategyDecision
         public bool $stop = false,
         public array $events = [],
         public array $cancelClientOrderIds = [],
-    ) {
-    }
+    ) {}
 
     public static function idle(StrategyState $state): self
     {

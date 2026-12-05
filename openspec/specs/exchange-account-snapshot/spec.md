@@ -86,12 +86,22 @@ Snapshots SHALL be stored for 300 seconds and fresh for 30 seconds. After freshn
 
 ### Requirement: Live-mode capital prefill
 
-Capital prefill SHALL apply only when creating a live bot. It SHALL use the selected symbol's quote asset free balance and compute `max(0, free_quote * (1 - reserve_percent / 100) - reserve_min_quote)`. It SHALL display two decimals and submit the exact raw amount. Paper and backtest-derived capital SHALL NOT use exchange balance. Missing or non-positive balance SHALL keep the current value and show no free quote. User-edited or source-run capital SHALL not be overwritten.
+Capital prefill SHALL apply only when creating a live bot. It SHALL use the selected symbol's quote asset free balance and compute `max(0, free_quote * (1 - reserve_percent / 100) - reserve_min_quote)`. It SHALL display the result at the quote asset's amount precision and submit the exact raw amount. Paper and backtest-derived capital SHALL NOT use exchange balance. Missing or non-positive balance SHALL keep the current value. User-edited or source-run capital SHALL not be overwritten.
 
 #### Scenario: Live prefill applies the reserve
 
-- **WHEN** live creation has 1000 free quote, a 2 percent reserve, and a zero absolute floor
+- **WHEN** live creation has `1000` free `USDT`, a 2 percent reserve, and a zero absolute floor
 - **THEN** the displayed prefill is `980.00` and the submitted value preserves the exact computed amount
+
+#### Scenario: BTC-quoted prefill keeps its precision
+
+- **WHEN** live creation for `BNB/BTC` has `0.05` free `BTC`, a 2 percent reserve, and a zero absolute floor
+- **THEN** the displayed prefill is `0.049` and the submitted value preserves the exact computed amount
+
+#### Scenario: Tiny BTC-quoted prefill is not zero
+
+- **WHEN** the computed prefill is `0.004923` BTC
+- **THEN** the field shows `0.004923` rather than `0.00`
 
 #### Scenario: Paper creation is not seeded from the exchange
 
@@ -116,7 +126,7 @@ Capital prefill SHALL apply only when creating a live bot. It SHALL use the sele
 #### Scenario: Display and submit preserve precision
 
 - **WHEN** the prefill is displayed
-- **THEN** it uses the money formatter to two decimals and submits the untouched raw value rather than the rounded display value
+- **THEN** it uses the quote-aware monetary formatter with the quote asset's amount precision and submits the untouched raw value rather than the rounded display value
 
 ### Requirement: Create-page symbol assistance and fallbacks
 

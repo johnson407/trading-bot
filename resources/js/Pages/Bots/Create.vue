@@ -5,11 +5,20 @@ import InputLabel from '@/Components/InputLabel.vue';
 import PlanPreview from '@/Components/PlanPreview.vue';
 import PrimaryButton from '@/Components/PrimaryButton.vue';
 import TextInput from '@/Components/TextInput.vue';
-import { hiddenFields, marketNotice, mergeDerivedValues, previewPayload } from '@/Support/botSetup.js';
+import {
+    hiddenFields,
+    marketAnchoringPending,
+    marketNotice,
+    mergeDerivedValues,
+    previewPayload,
+    reanchorForSymbol,
+} from '@/Support/botSetup.js';
 import {
     balanceContext,
     capturedAtLabel,
+    isPositiveDecimal,
     liveCapitalPrefill,
+    reconcilePrefill,
     restorePaperCapital,
     shouldApplyPrefill,
     snapshotMatchesCredential,
@@ -18,10 +27,11 @@ import {
     unavailableMessage,
 } from '@/Support/accountSnapshot.js';
 import { formatMoney, submittedMoney } from '@/Support/money.js';
+import { quoteAsset } from '@/Support/symbol.js';
 import { strategyOptions } from '@/Support/strategies.js';
 import { Head, Link, useForm } from '@inertiajs/vue3';
 import axios from 'axios';
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 
 const props = defineProps({
     strategies: { type: Array, default: () => [] },
@@ -45,7 +55,13 @@ const previewLoading = ref(false);
 const previewError = ref('');
 const marketLoading = ref(false);
 const marketAvailable = ref(true);
+const marketAmountPrecision = ref(null);
 const applyingValues = ref(false);
+const symbolWatcherReady = ref(false);
+const priceReady = computed(() => isPositiveDecimal(form.center_price));
+const previewQuote = computed(() => quoteAsset(form.symbol));
+const previewPricePrecision = computed(() => preview.value?.market?.price_precision ?? null);
+const previewAmountPrecision = computed(() => preview.value?.market?.amount_precision ?? null);
 const initial = props.initial ?? {};
 
 const form = useForm({
@@ -56,17 +72,17 @@ const form = useForm({
     mode: 'paper',
     capital_allocation: '1000',
     fee_rate: props.feeRate ?? '0',
-    center_price: '50000',
+    center_price: '',
     level_count: 6,
     spacing_type: 'arithmetic',
-    spacing_value: '100',
-    order_quantity: '0.001',
-    trailing_distance: '200',
+    spacing_value: '',
+    order_quantity: '',
+    trailing_distance: '',
     size_multiplier: '2',
-    max_order_quantity: '0.01',
+    max_order_quantity: '',
     max_increases: 3,
-    min_spacing: '50',
-    max_spacing: '500',
+    min_spacing: '',
+    max_spacing: '',
     initial_spacing: '',
     volatility_multiplier: '1',
     recalculation_interval_seconds: 60,
@@ -79,6 +95,16 @@ const form = useForm({
     range_high: initial.range_high ?? '',
     live_confirmation: '',
 });
+
+// Symbol whose market geometry is currently anchored in the form. While this
+// lags form.symbol, preview and save stay blocked so a slow or failed market
+// fetch cannot submit the previous symbol's center, spacing, or order size.
+const anchoredSymbol = ref(sourceMode.value ? form.symbol : null);
+const marketPending = computed(() => marketAnchoringPending({
+    loading: marketLoading.value,
+    anchoredSymbol: anchoredSymbol.value,
+    symbol: form.symbol,
+}));
 
 const accountSnapshot = ref(props.snapshot ?? null);
 const snapshotLoading = ref(false);
@@ -122,8 +148,21 @@ function schedulePreview() {
     previewTimer = setTimeout(fetchPreview, 250);
 }
 
+function resetPreview() {
+    clearTimeout(previewTimer);
+    previewRequest++;
+    preview.value = null;
+    previewError.value = '';
+    previewLoading.value = false;
+}
+
 async function fetchPreview() {
+    if (!priceReady.value || marketPending.value) {
+        return;
+    }
+
     const requestId = ++previewRequest;
+    const requestSymbol = form.symbol;
     previewLoading.value = true;
 
     try {
@@ -132,7 +171,7 @@ async function fetchPreview() {
             previewPayload({ setupMode: setupMode.value, form, presetKey: presetKey.value }),
         );
 
-        if (requestId !== previewRequest) {
+        if (requestId !== previewRequest || requestSymbol !== form.symbol) {
             return;
         }
 
@@ -144,10 +183,11 @@ async function fetchPreview() {
             applyValues(data.values);
         }
     } catch (error) {
-        if (requestId !== previewRequest) {
+        if (requestId !== previewRequest || requestSymbol !== form.symbol) {
             return;
         }
 
+        preview.value = null;
         previewError.value = error?.response?.data?.message ?? 'Preview is unavailable right now.';
     } finally {
         if (requestId === previewRequest) {
@@ -173,24 +213,74 @@ function applyValues(values) {
     });
 }
 
-async function useMarketPrice() {
+let marketRequest = 0;
+
+async function fetchMarketForSymbol(symbol, { previousSymbol = null, force = false, centerOnly = false } = {}) {
+    const requestId = ++marketRequest;
     marketLoading.value = true;
 
     try {
         const { data } = await axios.get(route('bots.market-data'), {
-            params: { exchange: form.exchange, symbol: form.symbol },
+            params: { exchange: form.exchange, symbol },
         });
 
-        marketAvailable.value = data.available;
-
-        if (data.available) {
-            form.center_price = data.market.last;
+        if (requestId !== marketRequest) {
+            return;
         }
+
+        marketAvailable.value = data.available;
+        marketAmountPrecision.value = data.available ? (data.market?.amount_precision ?? null) : null;
+        anchoredSymbol.value = symbol;
+        applyLiveCapitalPrefill();
+
+        applyMarketAnchoring({
+            previousSymbol,
+            force,
+            centerOnly,
+            market: data.available ? data.market : null,
+        });
     } catch {
+        if (requestId !== marketRequest) {
+            return;
+        }
+
         marketAvailable.value = false;
+        marketAmountPrecision.value = null;
+        anchoredSymbol.value = symbol;
+        applyLiveCapitalPrefill();
+        applyMarketAnchoring({ previousSymbol, force, centerOnly, market: null });
     } finally {
-        marketLoading.value = false;
+        if (requestId === marketRequest) {
+            marketLoading.value = false;
+        }
     }
+}
+
+function applyMarketAnchoring({ previousSymbol, force, centerOnly = false, market }) {
+    const next = reanchorForSymbol({
+        previousSymbol,
+        nextSymbol: form.symbol,
+        form,
+        market,
+        spacingType: form.spacing_type,
+        force,
+        centerOnly,
+    });
+
+    applyingValues.value = true;
+    Object.assign(form, next);
+
+    nextTick(() => {
+        applyingValues.value = false;
+
+        if (priceReady.value) {
+            schedulePreview();
+        }
+    });
+}
+
+async function useMarketPrice() {
+    await fetchMarketForSymbol(form.symbol, { previousSymbol: form.symbol, force: true, centerOnly: true });
 }
 
 async function loadAccountSnapshot() {
@@ -290,14 +380,28 @@ function applyLiveCapitalPrefill() {
         return;
     }
 
+    const reconciled = reconcilePrefill({
+        prefill: capitalPrefill.value,
+        symbol: form.symbol,
+        capital: form.capital_allocation,
+        capitalTouched: capitalTouched.value,
+    });
+    capitalPrefill.value = reconciled.prefill;
+
+    if (reconciled.capital !== form.capital_allocation) {
+        form.capital_allocation = reconciled.capital;
+    }
+
     const next = liveCapitalPrefill({
         result: accountSnapshot.value,
         symbol: form.symbol,
         reservePercent: props.capitalReservePercent,
         reserveMinQuote: props.capitalReserveMinQuote,
+        amountPrecision: marketAmountPrecision.value,
     });
 
     if (next === null) {
+        capitalPrefill.value = null;
         livePrefillHint.value =
             accountSnapshot.value === null || snapshotLoading.value
                 ? ''
@@ -352,6 +456,26 @@ watch(
 
 watch(() => form.symbol, applyLiveCapitalPrefill);
 
+watch(
+    () => form.symbol,
+    (next, previous) => {
+        if (!symbolWatcherReady.value || sourceMode.value) {
+            return;
+        }
+
+        resetPreview();
+        void fetchMarketForSymbol(next, { previousSymbol: previous, force: false });
+    },
+);
+
+onMounted(() => {
+    symbolWatcherReady.value = true;
+
+    if (!sourceMode.value) {
+        void fetchMarketForSymbol(form.symbol, { previousSymbol: '', force: true });
+    }
+});
+
 void loadAccountSnapshot();
 
 watch(
@@ -375,7 +499,7 @@ watch(
         form.spacing_hysteresis_percent,
     ],
     () => {
-        if (!applyingValues.value) {
+        if (!applyingValues.value && priceReady.value && !marketPending.value) {
             schedulePreview();
         }
     },
@@ -385,6 +509,10 @@ watch(
 onBeforeUnmount(() => clearTimeout(previewTimer));
 
 const submit = () => {
+    if (!priceReady.value || marketPending.value) {
+        return;
+    }
+
     form.transform((data) => {
         const payload = { ...data };
 
@@ -392,6 +520,7 @@ const submit = () => {
             !sourceMode.value &&
             form.mode === 'live' &&
             capitalPrefill.value !== null &&
+            capitalPrefill.value.quote === previewQuote.value &&
             !capitalTouched.value
         ) {
             // The untouched field shows the two-decimal presentation, but the
@@ -510,6 +639,7 @@ const submit = () => {
                                 placeholder="BTC/USDT"
                                 required
                                 :readonly="sourceMode"
+                                @blur="form.symbol = form.symbol.trim().toUpperCase()"
                                 :list="!sourceMode && snapshotMarkets.length ? 'snapshot-symbols' : undefined"
                             />
                             <datalist v-if="!sourceMode && snapshotMarkets.length" id="snapshot-symbols">
@@ -606,8 +736,8 @@ const submit = () => {
                             </p>
                             <ul v-if="snapshotBalances.length" class="mt-2 grid gap-1 text-xs sm:grid-cols-2">
                                 <li v-for="balance in snapshotBalances" :key="balance.asset" class="font-mono">
-                                    {{ balance.asset }} free {{ formatMoney(balance.free) }} · used
-                                    {{ formatMoney(balance.used) }} · total {{ formatMoney(balance.total) }}
+                                    {{ balance.asset }} free {{ formatMoney(balance.free, { quote: balance.asset }) }} · used
+                                    {{ formatMoney(balance.used, { quote: balance.asset }) }} · total {{ formatMoney(balance.total, { quote: balance.asset }) }}
                                 </li>
                             </ul>
                             <p v-else-if="snapshotPartial" class="mt-2 text-xs text-amber-300">
@@ -676,7 +806,7 @@ const submit = () => {
                                 <div>
                                     <InputLabel for="center_price" value="Center price" />
                                     <div class="mt-1 flex gap-2">
-                                        <TextInput id="center_price" v-model="form.center_price" class="block w-full" required :readonly="sourceMode" />
+                                        <TextInput id="center_price" v-model="form.center_price" class="block w-full" placeholder="50000" required :readonly="sourceMode" />
                                         <button
                                             v-if="!sourceMode"
                                             type="button"
@@ -748,7 +878,7 @@ const submit = () => {
                                 <div>
                                     <InputLabel for="center_price" value="Center price" />
                                     <div class="mt-1 flex gap-2">
-                                        <TextInput id="center_price" v-model="form.center_price" class="block w-full" required :readonly="sourceMode" />
+                                        <TextInput id="center_price" v-model="form.center_price" class="block w-full" placeholder="50000" required :readonly="sourceMode" />
                                         <button
                                             v-if="!sourceMode"
                                             type="button"
@@ -793,7 +923,7 @@ const submit = () => {
 
                                     <div>
                                         <InputLabel for="spacing_value" value="Spacing value" />
-                                        <TextInput id="spacing_value" v-model="form.spacing_value" class="mt-1 block w-full" required :readonly="sourceMode" />
+                                        <TextInput id="spacing_value" v-model="form.spacing_value" class="mt-1 block w-full" placeholder="100" required :readonly="sourceMode" />
                                         <InputError class="mt-2" :message="form.errors.spacing_value" />
                                     </div>
                                 </template>
@@ -875,6 +1005,9 @@ const submit = () => {
                         :plan="preview?.plan"
                         :limits="preview?.limits"
                         :market="preview?.market"
+                        :quote="previewQuote"
+                        :price-precision="previewPricePrecision"
+                        :amount-precision="previewAmountPrecision"
                         :loading="previewLoading"
                     />
 
@@ -890,7 +1023,7 @@ const submit = () => {
 
                     <div class="flex items-center justify-end gap-4">
                         <Link :href="route('bots.index')" class="text-sm text-slate-300 underline">Cancel</Link>
-                        <PrimaryButton :disabled="form.processing">Create bot</PrimaryButton>
+                        <PrimaryButton :disabled="form.processing || !priceReady || marketPending">Create bot</PrimaryButton>
                     </div>
                 </form>
             </div>

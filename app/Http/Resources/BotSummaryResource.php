@@ -2,9 +2,11 @@
 
 namespace App\Http\Resources;
 
+use App\Domain\Support\Symbol;
 use App\Models\Bot;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
+use InvalidArgumentException;
 
 /** @mixin Bot */
 class BotSummaryResource extends JsonResource
@@ -14,12 +16,21 @@ class BotSummaryResource extends JsonResource
      */
     public function toArray(Request $request): array
     {
+        try {
+            $quoteAsset = Symbol::quote((string) $this->symbol);
+        } catch (InvalidArgumentException) {
+            $quoteAsset = null;
+        }
+
         return [
             'id' => $this->id,
             'source_backtest_run_id' => $this->source_backtest_run_id,
             'name' => $this->name,
             'exchange' => $this->exchange,
             'symbol' => $this->symbol,
+            'quote_asset' => $quoteAsset,
+            'price_precision' => $this->resource->getAttribute('price_precision'),
+            'amount_precision' => $this->resource->getAttribute('amount_precision'),
             'strategy_key' => $this->strategy_key,
             'mode' => $this->mode->value,
             'status' => $this->status->value,

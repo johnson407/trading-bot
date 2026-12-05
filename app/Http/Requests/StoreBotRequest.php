@@ -9,6 +9,7 @@ use App\Domain\Grid\ValueObjects\GridPlanRequest;
 use App\Domain\Risk\RiskLimitService;
 use App\Domain\Strategy\StrategyRegistry;
 use App\Domain\Support\Decimal;
+use App\Domain\Support\Symbol;
 use App\Http\Requests\Concerns\BuildsStrategyConfiguration;
 use App\Http\Requests\Concerns\PreparesSourceBacktestBot;
 use App\Services\Engine\GridPlanClient;
@@ -33,6 +34,8 @@ class StoreBotRequest extends FormRequest
      */
     protected function prepareForValidation(): void
     {
+        $this->merge(['symbol' => strtoupper(trim((string) $this->input('symbol')))]);
+
         if ($this->prepareSourceBacktestBot()) {
             return;
         }
@@ -71,7 +74,16 @@ class StoreBotRequest extends FormRequest
             'source_backtest_run_id' => ['nullable', 'integer', 'min:1'],
             'preset_key' => ['nullable', 'string', Rule::in(app(PresetResolver::class)->keys())],
             'exchange' => ['required', 'string', Rule::in(config('trading.exchanges', ['binance']))],
-            'symbol' => ['required', 'string', 'regex:/^[A-Z0-9]{2,12}\/[A-Z0-9]{2,12}$/'],
+            'symbol' => [
+                'required',
+                'string',
+                'regex:/^[A-Z0-9]{2,12}\/[A-Z0-9]{2,12}$/',
+                function (string $attribute, mixed $value, \Closure $fail): void {
+                    if (! Symbol::isValid((string) $value)) {
+                        $fail('The symbol must be two different assets in BASE/QUOTE format.');
+                    }
+                },
+            ],
             'strategy_key' => ['required', 'string', Rule::in($strategies)],
             'mode' => ['nullable', Rule::in(['paper', 'live'])],
             'capital_allocation' => ['required', 'regex:/^\d+(\.\d+)?$/', 'gt:0'],

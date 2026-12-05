@@ -36,10 +36,10 @@ it('serves captured account history on the dashboard and isolates other owners',
             ->where('equityHistory.has_history', true)
             ->where('equityHistory.collecting', false)
             ->has('equityHistory.points', 2)
-            ->where('equityHistory.points.0.equity', '1110.00000000')
-            ->where('equityHistory.points.1.equity', '1120.00000000')
+            ->where('equityHistory.points.0.equity', '1110.0000000000000000')
+            ->where('equityHistory.points.1.equity', '1120.0000000000000000')
             ->where('equityHistory.metrics.period_return', '0.90')
-            ->where('equityHistory.metrics.peak_equity', '1120.00000000')
+            ->where('equityHistory.metrics.peak_equity', '1120.0000000000000000')
             ->where('equityHistory.metrics.max_drawdown', '0.00'));
 
     $other = User::factory()->create();

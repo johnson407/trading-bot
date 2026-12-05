@@ -10,6 +10,11 @@ class BacktestFillFactory extends Factory
 {
     protected $model = BacktestFill::class;
 
+    public function btcFee(): static
+    {
+        return $this->state(fn (): array => ['fee_currency' => 'BTC']);
+    }
+
     public function definition(): array
     {
         return [

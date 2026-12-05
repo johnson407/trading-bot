@@ -7,13 +7,16 @@ use App\Domain\Bot\BotHealth;
 use App\Domain\Portfolio\InventoryLedger;
 use App\Domain\Portfolio\MarkPrice;
 use App\Domain\Support\Decimal;
+use App\Domain\Support\Symbol;
 use App\Models\ActivityLog;
 use App\Models\Bot;
 use App\Services\Engine\EngineHeartbeat;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Log;
 use Inertia\Inertia;
 use Inertia\Response;
+use InvalidArgumentException;
 
 class DashboardController extends Controller
 {
@@ -32,8 +35,8 @@ class DashboardController extends Controller
             'stopped' => 0,
         ];
 
-        $realized = Decimal::zero();
-        $unrealized = Decimal::zero();
+        /** @var array<string, array{realized: Decimal, unrealized: Decimal}> $pnlByQuote */
+        $pnlByQuote = [];
 
         foreach ($bots as $bot) {
             if (! $bot->trashed()) {
@@ -42,13 +45,45 @@ class DashboardController extends Controller
                 $counts[$status] = ($counts[$status] ?? 0) + 1;
             }
 
-            $realized = $realized->add($bot->realized_pnl);
+            try {
+                $quoteAsset = Symbol::quote((string) $bot->symbol);
+            } catch (InvalidArgumentException $exception) {
+                Log::warning('Skipping dashboard P&L for a bot with an invalid symbol.', [
+                    'user_id' => $user->id,
+                    'bot_id' => $bot->id,
+                    'symbol' => $bot->symbol,
+                    'error' => $exception->getMessage(),
+                ]);
+
+                continue;
+            }
+
+            $pnlByQuote[$quoteAsset] ??= [
+                'realized' => Decimal::zero(),
+                'unrealized' => Decimal::zero(),
+            ];
+
+            $pnlByQuote[$quoteAsset]['realized'] = $pnlByQuote[$quoteAsset]['realized']->add($bot->realized_pnl);
 
             $mark = MarkPrice::for($bot);
 
             if ($mark !== null) {
-                $unrealized = $unrealized->add($ledger->unrealizedPnl($bot, $mark));
+                $pnlByQuote[$quoteAsset]['unrealized'] = $pnlByQuote[$quoteAsset]['unrealized']->add($ledger->unrealizedPnl($bot, $mark));
             }
+        }
+
+        ksort($pnlByQuote);
+
+        $pnlPayload = [];
+        $singlePnl = count($pnlByQuote) === 1 ? reset($pnlByQuote) : null;
+        $empty = $pnlByQuote === [];
+
+        foreach ($pnlByQuote as $quoteAsset => $values) {
+            $pnlPayload[] = [
+                'quote_asset' => $quoteAsset,
+                'realized_pnl' => $values['realized']->toString(),
+                'unrealized_pnl' => $values['unrealized']->toString(),
+            ];
         }
 
         $activity = ActivityLog::query()
@@ -79,9 +114,10 @@ class DashboardController extends Controller
         return Inertia::render('Dashboard', [
             'summary' => [
                 ...$counts,
-                'realized_pnl' => $realized->toString(),
-                'unrealized_pnl' => $unrealized->toString(),
+                'realized_pnl' => $singlePnl === null ? ($empty ? '0' : null) : $singlePnl['realized']->toString(),
+                'unrealized_pnl' => $singlePnl === null ? ($empty ? '0' : null) : $singlePnl['unrealized']->toString(),
             ],
+            'pnl_by_quote' => $pnlPayload,
             'recentActivity' => $activity,
             'equityHistory' => fn () => $history->forUser($user, $rangeDays),
             'botHealth' => $botHealth->forBots($bots, $engine),

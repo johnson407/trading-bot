@@ -4,6 +4,7 @@ use App\Domain\Exchange\ValueObjects\MarketData;
 use App\Http\Requests\StoreBotRequest;
 use App\Models\Bot;
 use App\Models\ExchangeCredential;
+use App\Models\Order;
 use App\Models\StrategyConfig;
 use App\Models\User;
 use App\Services\Engine\GridPlanClient;
@@ -478,6 +479,47 @@ it('accepts an allowlisted non-default exchange', function () {
     expect(Bot::where('user_id', $user->id)->firstOrFail()->exchange)->toBe('kraken');
 });
 
+it('normalizes a lowercase and whitespace-padded symbol before validation', function () {
+    $user = User::factory()->create();
+
+    try {
+        app(MarketDataResolver::class)->prime(
+            'binance',
+            MarketData::make('BNB/BTC', '0.008', pricePrecision: 8, amountPrecision: 8),
+        );
+
+        $this->actingAs($user)
+            ->post(route('bots.store'), botPayload([
+                'name' => 'My BNB grid',
+                'symbol' => ' bnb/btc ',
+                'center_price' => '0.008',
+                'spacing_value' => '0.0001',
+                'order_quantity' => '0.001',
+            ]))
+            ->assertSessionHasNoErrors()
+            ->assertRedirect(route('bots.index'));
+
+        expect(Bot::where('user_id', $user->id)->firstOrFail()->symbol)->toBe('BNB/BTC');
+    } finally {
+        Cache::flush();
+    }
+});
+
+it('rejects an invalid symbol after normalization', function (string $symbol) {
+    $user = User::factory()->create();
+
+    $this->actingAs($user)
+        ->post(route('bots.store'), botPayload(['symbol' => $symbol]))
+        ->assertSessionHasErrors('symbol');
+
+    expect(Bot::count())->toBe(0);
+})->with([
+    'identical assets' => ['BTC/BTC'],
+    'wrong separator' => ['BNB-BTC'],
+    'extra segment' => ['BNB/BTC/USDT'],
+    'missing quote' => ['BNB'],
+]);
+
 it('offers only allowlisted exchanges on the create page', function () {
     config(['trading.exchanges' => ['binance', 'kraken']]);
     $user = User::factory()->create();
@@ -525,4 +567,146 @@ it('rejects a default exchange that is not on the allowlist', function () {
         ->assertSessionHasErrors('exchange');
 
     expect(Bot::count())->toBe(0);
+});
+
+it('keeps a BNB/BTC symbol through the plan and order attribution', function () {
+    $user = User::factory()->create();
+    $payload = botPayload([
+        'name' => 'BNB grid',
+        'symbol' => 'BNB/BTC',
+        'center_price' => '0.008',
+        'spacing_value' => '0.0001',
+        'order_quantity' => '0.001',
+    ]);
+
+    try {
+        app(MarketDataResolver::class)->prime(
+            'binance',
+            MarketData::make('BNB/BTC', '0.008', pricePrecision: 8, amountPrecision: 8),
+        );
+
+        $this->actingAs($user)
+            ->post(route('bots.store'), $payload)
+            ->assertSessionHasNoErrors()
+            ->assertRedirect(route('bots.index'));
+
+        $bot = Bot::where('user_id', $user->id)->firstOrFail();
+        $request = StoreBotRequest::create(route('bots.store'), 'POST', $payload);
+        $request->setUserResolver(fn () => $user);
+        $order = Order::factory()->for($bot)->create(['price' => '0.008']);
+
+        expect($bot->symbol)->toBe('BNB/BTC')
+            ->and($request->gridPlanRequest()->symbol)->toBe('BNB/BTC')
+            ->and($order->bot->symbol)->toBe('BNB/BTC');
+    } finally {
+        Cache::flush();
+    }
+});
+
+it('previews a BNB/BTC setup with its own market precision', function () {
+    $user = User::factory()->create();
+
+    try {
+        app(MarketDataResolver::class)->prime(
+            'binance',
+            MarketData::make('BNB/BTC', '0.008', pricePrecision: 8, amountPrecision: 8),
+        );
+
+        $this->actingAs($user)
+            ->postJson(route('bots.preview'), botPayload([
+                'name' => 'BNB grid',
+                'symbol' => 'BNB/BTC',
+                'center_price' => '0.008',
+                'spacing_value' => '0.0001',
+                'order_quantity' => '0.001',
+            ]))
+            ->assertOk()
+            ->assertJsonPath('market.last', '0.008')
+            ->assertJsonPath('market.price_precision', 8)
+            ->assertJsonPath('market.amount_precision', 8)
+            ->assertJsonPath('plan.center_price', '0.008')
+            ->assertJsonPath('plan.errors', []);
+    } finally {
+        Cache::flush();
+    }
+});
+
+it('rejects a cleared stale center price on the server', function () {
+    $user = User::factory()->create();
+
+    try {
+        app(MarketDataResolver::class)->prime(
+            'binance',
+            MarketData::make('BNB/BTC', '0.008', pricePrecision: 8, amountPrecision: 8),
+        );
+
+        $this->actingAs($user)
+            ->postJson(route('bots.preview'), botPayload([
+                'symbol' => 'BNB/BTC',
+                'center_price' => '',
+            ]))
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('center_price');
+    } finally {
+        Cache::flush();
+    }
+});
+
+it('surfaces a stale center price from another symbol as an advisory', function () {
+    $user = User::factory()->create();
+
+    try {
+        app(MarketDataResolver::class)->prime(
+            'binance',
+            MarketData::make('BNB/BTC', '0.008', pricePrecision: 8, amountPrecision: 8),
+        );
+
+        $response = $this->actingAs($user)->postJson(route('bots.preview'), botPayload([
+            'name' => 'Stale center',
+            'symbol' => 'BNB/BTC',
+        ]));
+
+        $response->assertOk();
+
+        expect(array_column($response->json('warnings'), 'code'))->toContain('plan.center_price_band');
+    } finally {
+        Cache::flush();
+    }
+});
+
+it('re-anchors the create form instead of submitting the fixed BTC/USDT placeholders', function () {
+    $user = User::factory()->create();
+
+    $this->actingAs($user)
+        ->get(route('bots.create'))
+        ->assertOk();
+
+    $page = file_get_contents(resource_path('js/Pages/Bots/Create.vue'));
+
+    expect($page)
+        ->toContain("center_price: ''")
+        ->toContain("spacing_value: ''")
+        ->toContain("order_quantity: ''")
+        ->toContain('placeholder="50000"')
+        ->toContain('placeholder="100"')
+        ->toContain('reanchorForSymbol')
+        ->toContain('fetchMarketForSymbol')
+        ->toContain('previousSymbol')
+        ->toContain('!symbolWatcherReady.value || sourceMode.value')
+        ->toContain('marketAnchoringPending')
+        ->toContain('const marketPending = computed')
+        ->toContain('resetPreview()')
+        ->toContain(':disabled="form.processing || !priceReady || marketPending"')
+        ->not->toContain("center_price: '50000'");
+});
+
+it('shares money configuration with the create page', function () {
+    $user = User::factory()->create();
+
+    $this->actingAs($user)
+        ->get(route('bots.create'))
+        ->assertInertia(fn (Assert $page) => $page
+            ->where('money.usd_like_quotes', config('money.usd_like_quotes'))
+            ->where('money.max_fraction_digits', config('money.max_fraction_digits'))
+            ->where('money.default_price_fraction_digits', config('money.default_price_fraction_digits')));
 });

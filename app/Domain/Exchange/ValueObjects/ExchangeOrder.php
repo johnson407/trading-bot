@@ -19,8 +19,8 @@ readonly class ExchangeOrder
         public Decimal $filledQuantity,
         public Decimal $averagePrice,
         public ?Decimal $fee,
+        public string $feeCurrency,
         public ?DateTimeImmutable $updatedAt = null,
-        public string $feeCurrency = 'USDT',
     ) {}
 
     public static function make(
@@ -30,11 +30,11 @@ readonly class ExchangeOrder
         OrderSide $side,
         Decimal|string $price,
         Decimal|string $quantity,
+        string $feeCurrency,
         Decimal|string $filledQuantity = '0',
         Decimal|string|null $averagePrice = null,
         ?DateTimeImmutable $updatedAt = null,
         Decimal|string|null $fee = null,
-        string $feeCurrency = 'USDT',
     ): self {
         $price = Decimal::of($price);
         $quantity = Decimal::of($quantity);
@@ -50,8 +50,8 @@ readonly class ExchangeOrder
             $filled,
             $averagePrice === null ? Decimal::zero() : Decimal::of($averagePrice),
             $fee === null ? null : Decimal::of($fee),
-            $updatedAt,
             $feeCurrency,
+            $updatedAt,
         );
     }
 }

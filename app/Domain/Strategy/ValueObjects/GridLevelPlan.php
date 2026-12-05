@@ -11,8 +11,7 @@ final readonly class GridLevelPlan
         public int $sequence,
         public Decimal $price,
         public OrderSide $side,
-    ) {
-    }
+    ) {}
 
     public static function make(int $sequence, string|Decimal $price, OrderSide|string $side): self
     {

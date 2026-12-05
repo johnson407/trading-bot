@@ -2,10 +2,12 @@
 
 namespace App\Http\Resources;
 
+use App\Domain\Support\Symbol;
 use App\Http\Resources\Concerns\CanCreateBacktestBot;
 use App\Models\BacktestRun;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
+use InvalidArgumentException;
 
 /** @mixin BacktestRun */
 class BacktestRunResource extends JsonResource
@@ -15,6 +17,12 @@ class BacktestRunResource extends JsonResource
     /** @return array<string, mixed> */
     public function toArray(Request $request): array
     {
+        try {
+            $quoteAsset = Symbol::quote((string) $this->symbol);
+        } catch (InvalidArgumentException) {
+            $quoteAsset = null;
+        }
+
         return [
             'id' => $this->id,
             'can_create_bot' => $this->canCreateBot($request),
@@ -22,6 +30,9 @@ class BacktestRunResource extends JsonResource
             'name' => $this->name,
             'exchange' => $this->exchange,
             'symbol' => $this->symbol,
+            'quote_asset' => $quoteAsset,
+            'price_precision' => $this->resource->getAttribute('price_precision'),
+            'amount_precision' => $this->resource->getAttribute('amount_precision'),
             'strategy_key' => $this->strategy_key,
             'timeframe' => $this->timeframe,
             'start_at' => $this->start_at?->toIso8601String(),

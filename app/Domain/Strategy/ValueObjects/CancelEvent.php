@@ -8,6 +8,5 @@ final readonly class CancelEvent
         public string $clientOrderId,
         public ?int $gridLevelSequence = null,
         public string $reason = 'canceled',
-    ) {
-    }
+    ) {}
 }

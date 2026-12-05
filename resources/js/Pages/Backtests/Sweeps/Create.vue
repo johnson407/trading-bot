@@ -31,6 +31,20 @@ const form = useForm({
 });
 
 const selectedBot = computed(() => props.bots.find((bot) => bot.id === form.bot_id));
+const selectedBotCapital = computed(() => {
+    if (!selectedBot.value) {
+        return '';
+    }
+
+    if (!selectedBot.value.quote_asset) {
+        return String(selectedBot.value.capital_allocation ?? '');
+    }
+
+    return formatMoney(selectedBot.value.capital_allocation, {
+        quote: selectedBot.value.quote_asset,
+        precision: selectedBot.value.amount_precision,
+    });
+});
 
 function splitValues(value) {
     return String(value ?? '')
@@ -115,7 +129,7 @@ const submit = () => {
                             </option>
                         </select>
                         <p v-if="selectedBot" class="mt-1 text-xs text-slate-400">
-                            {{ selectedBot.exchange }} · {{ selectedBot.symbol }} · capital {{ formatMoney(selectedBot.capital_allocation) }} · fee {{ selectedBot.fee_rate }}
+                            {{ selectedBot.exchange }} · {{ selectedBot.symbol }} · capital {{ selectedBotCapital }} {{ selectedBot.quote_asset }} · fee {{ selectedBot.fee_rate }}
                         </p>
                         <p v-if="bots.length === 0" class="mt-2 text-sm text-amber-300">
                             Create and configure a grid bot before running a sweep.

@@ -242,3 +242,17 @@ it('rejects runs that are not completed', function () {
 
     app(BacktestBotPrefill::class)->fromRun($run);
 })->throws(InvalidArgumentException::class);
+
+it('rejects a legacy snapshot with an empty symbol', function () {
+    $snapshot = backtestToBotSnapshot('simple-grid', []);
+    $snapshot['bot']['symbol'] = '';
+
+    expect(app(BacktestBotPrefill::class)->supports($snapshot))->toBeFalse();
+});
+
+it('rejects a snapshot whose base and quote assets are identical', function () {
+    $snapshot = backtestToBotSnapshot('simple-grid', backtestToBotSimpleConfiguration());
+    $snapshot['bot']['symbol'] = 'BTC/BTC';
+
+    expect(app(BacktestBotPrefill::class)->supports($snapshot))->toBeFalse();
+});

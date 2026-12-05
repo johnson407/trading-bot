@@ -2,10 +2,12 @@
 
 namespace App\Http\Resources;
 
+use App\Domain\Support\Symbol;
 use App\Http\Resources\Concerns\CanCreateBacktestBot;
 use App\Models\BacktestRun;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
+use InvalidArgumentException;
 
 /** @mixin BacktestRun */
 class BacktestSweepRunResource extends JsonResource
@@ -17,10 +19,20 @@ class BacktestSweepRunResource extends JsonResource
     {
         $configuration = $this->config_snapshot['strategy']['configuration'] ?? [];
 
+        try {
+            $quoteAsset = Symbol::quote((string) $this->symbol);
+        } catch (InvalidArgumentException) {
+            $quoteAsset = null;
+        }
+
         return [
             'id' => $this->id,
             'can_create_bot' => $this->canCreateBot($request),
             'name' => $this->name,
+            'symbol' => $this->symbol,
+            'quote_asset' => $quoteAsset,
+            'price_precision' => $this->resource->getAttribute('price_precision'),
+            'amount_precision' => $this->resource->getAttribute('amount_precision'),
             'status' => $this->status->value,
             'progress' => $this->progress,
             'candles_processed' => $this->candles_processed,

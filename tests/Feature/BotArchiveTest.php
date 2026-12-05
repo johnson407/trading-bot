@@ -190,11 +190,11 @@ it('captures equity for an all-archived user including residual inventory', func
     $snapshot = EquitySnapshot::query()->sole();
 
     expect($snapshot->user_id)->toBe($user->id)
-        ->and($snapshot->quote_value)->toBe('500.00000000')
-        ->and($snapshot->base_value)->toBe('300.00000000')
-        ->and($snapshot->equity)->toBe('800.00000000')
-        ->and($snapshot->realized_pnl)->toBe('25.00000000')
-        ->and($snapshot->unrealized_pnl)->toBe('100.00000000')
+        ->and($snapshot->quote_value)->toBe('500.0000000000000000')
+        ->and($snapshot->base_value)->toBe('300.0000000000000000')
+        ->and($snapshot->equity)->toBe('800.0000000000000000')
+        ->and($snapshot->realized_pnl)->toBe('25.0000000000000000')
+        ->and($snapshot->unrealized_pnl)->toBe('100.0000000000000000')
         ->and($snapshot->bot_count)->toBe(1);
 });
 

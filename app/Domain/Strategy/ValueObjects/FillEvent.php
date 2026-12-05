@@ -15,8 +15,7 @@ final readonly class FillEvent
         public Decimal $fee,
         public ?string $clientOrderId = null,
         public ?int $gridLevelSequence = null,
-    ) {
-    }
+    ) {}
 
     public static function make(
         string $exchangeFillId,

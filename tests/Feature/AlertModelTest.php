@@ -4,6 +4,7 @@ use App\Models\Alert;
 use App\Models\Bot;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
 
 uses(RefreshDatabase::class);
 
@@ -25,7 +26,7 @@ it('creates an alert with casts and owner and bot relationships', function () {
     expect($fresh->user->is($user))->toBeTrue()
         ->and($fresh->bot->is($bot))->toBeTrue()
         ->and($fresh->context)->toBe(['loss' => '150', 'limit' => '100'])
-        ->and($fresh->created_at)->toBeInstanceOf(\Illuminate\Support\Carbon::class)
+        ->and($fresh->created_at)->toBeInstanceOf(Carbon::class)
         ->and($fresh->read_at)->toBeNull();
 });
 

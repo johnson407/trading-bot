@@ -4,6 +4,7 @@ namespace App\Domain\Exchange;
 
 use App\Domain\Exchange\ValueObjects\ExchangeOrder;
 use App\Domain\Support\Decimal;
+use App\Domain\Support\Symbol;
 use App\Models\Bot;
 
 final class FeeResolver
@@ -44,6 +45,6 @@ final class FeeResolver
 
     public static function quoteCurrency(Bot $bot): string
     {
-        return explode('/', $bot->symbol)[1] ?? 'USDT';
+        return Symbol::quote($bot->symbol);
     }
 }

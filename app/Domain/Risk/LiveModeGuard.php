@@ -9,6 +9,7 @@ use App\Domain\Risk\Exceptions\LiveConfirmationRequiredException;
 use App\Domain\Risk\Exceptions\LiveTradingDisabledException;
 use App\Domain\Risk\ValueObjects\LiveStartConfirmation;
 use App\Domain\Support\Decimal;
+use App\Domain\Support\Symbol;
 use App\Models\Bot;
 use App\Services\Exchange\ExchangeClientFactory;
 
@@ -38,7 +39,7 @@ class LiveModeGuard
         }
 
         $balances = $exchange->balances($bot);
-        $asset = $this->quoteAsset($bot->symbol);
+        $asset = Symbol::quote($bot->symbol);
         $available = $this->available($balances, $asset);
         $required = Decimal::of($bot->capital_allocation);
 
@@ -74,12 +75,5 @@ class LiveModeGuard
         }
 
         return Decimal::zero();
-    }
-
-    private function quoteAsset(string $symbol): string
-    {
-        $parts = explode('/', $symbol);
-
-        return $parts[1] ?? 'USDT';
     }
 }

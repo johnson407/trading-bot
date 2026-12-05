@@ -118,6 +118,7 @@ class FakeExchangeClient implements ExchangeClient
             $side,
             $price,
             $quantity,
+            feeCurrency: 'USDT',
         );
 
         if ($this->timeoutAfterAccept) {
@@ -159,7 +160,8 @@ class FakeExchangeClient implements ExchangeClient
             $order->side,
             $order->price,
             $order->quantity,
-            $order->filledQuantity,
+            filledQuantity: $order->filledQuantity,
+            feeCurrency: $order->feeCurrency,
         );
     }
 
@@ -210,8 +212,8 @@ class FakeExchangeClient implements ExchangeClient
             $order->side,
             $order->price,
             $order->quantity,
-            $quantity,
-            $price,
+            filledQuantity: $quantity,
+            averagePrice: $price,
             fee: $fee,
             feeCurrency: $feeCurrency,
         );

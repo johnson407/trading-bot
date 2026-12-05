@@ -13,6 +13,7 @@ import (
 
 	"github.com/johnson407/trading-bot/engine/internal/decimal"
 	"github.com/johnson407/trading-bot/engine/internal/execution"
+	symbolpkg "github.com/johnson407/trading-bot/engine/internal/symbol"
 )
 
 // Timeframe mirrors App\Domain\Backtest\Enums\Timeframe.
@@ -157,8 +158,8 @@ func configurationFromSnapshot(snapshot Snapshot) (Configuration, error) {
 	if bot.Exchange == "" {
 		bot.Exchange = "binance"
 	}
-	if bot.Symbol == "" {
-		bot.Symbol = "BTC/USDT"
+	if _, err := symbolpkg.Parse(bot.Symbol); err != nil {
+		return Configuration{}, fmt.Errorf("backtest snapshot has invalid symbol %q: %w", bot.Symbol, err)
 	}
 
 	strategyKey := snapshot.Strategy.Key

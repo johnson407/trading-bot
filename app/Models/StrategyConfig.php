@@ -5,6 +5,7 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Support\Carbon;
 
 /**
  * @property int $id
@@ -13,9 +14,10 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property array<array-key, mixed> $configuration
  * @property array<array-key, mixed>|null $state
  * @property int $state_version
- * @property \Illuminate\Support\Carbon|null $created_at
- * @property \Illuminate\Support\Carbon|null $updated_at
- * @property-read \App\Models\Bot $bot
+ * @property Carbon|null $created_at
+ * @property Carbon|null $updated_at
+ * @property-read Bot $bot
+ *
  * @method static \Database\Factories\StrategyConfigFactory factory($count = null, $state = [])
  * @method static \Illuminate\Database\Eloquent\Builder<static>|StrategyConfig newModelQuery()
  * @method static \Illuminate\Database\Eloquent\Builder<static>|StrategyConfig newQuery()
@@ -28,6 +30,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @method static \Illuminate\Database\Eloquent\Builder<static>|StrategyConfig whereStateVersion($value)
  * @method static \Illuminate\Database\Eloquent\Builder<static>|StrategyConfig whereStrategyKey($value)
  * @method static \Illuminate\Database\Eloquent\Builder<static>|StrategyConfig whereUpdatedAt($value)
+ *
  * @mixin \Eloquent
  */
 class StrategyConfig extends Model

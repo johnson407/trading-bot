@@ -15,8 +15,7 @@ final readonly class MarketSnapshot
         public ?Decimal $ask = null,
         public array $recentPrices = [],
         public ?DateTimeImmutable $timestamp = null,
-    ) {
-    }
+    ) {}
 
     /** @param list<string|Decimal> $recentPrices */
     public static function make(

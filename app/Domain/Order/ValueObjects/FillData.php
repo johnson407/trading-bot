@@ -13,18 +13,17 @@ readonly class FillData
         public Decimal $price,
         public Decimal $quantity,
         public Decimal $fee,
-        public string $feeCurrency = 'USDT',
+        public string $feeCurrency,
         public ?DateTimeImmutable $filledAt = null,
-    ) {
-    }
+    ) {}
 
     public static function make(
         string $exchange,
         string $exchangeFillId,
         Decimal|string $price,
         Decimal|string $quantity,
+        string $feeCurrency,
         Decimal|string $fee = '0',
-        string $feeCurrency = 'USDT',
         ?DateTimeImmutable $filledAt = null,
     ): self {
         $price = Decimal::of($price);

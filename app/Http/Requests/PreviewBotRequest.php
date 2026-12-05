@@ -7,6 +7,7 @@ use App\Domain\Grid\PresetResolver;
 use App\Domain\Grid\ValueObjects\GridPlanRequest;
 use App\Domain\Risk\RiskLimitService;
 use App\Domain\Strategy\StrategyRegistry;
+use App\Domain\Support\Symbol;
 use App\Http\Requests\Concerns\BuildsStrategyConfiguration;
 use App\Http\Requests\Concerns\PreparesSourceBacktestBot;
 use App\Models\Bot;
@@ -31,6 +32,8 @@ class PreviewBotRequest extends FormRequest
      */
     protected function prepareForValidation(): void
     {
+        $this->merge(['symbol' => strtoupper(trim((string) $this->input('symbol')))]);
+
         if ($this->prepareSourceBacktestBot(preview: true)) {
             return;
         }
@@ -73,7 +76,16 @@ class PreviewBotRequest extends FormRequest
             'fee_rate' => ['nullable', 'numeric', 'min:0', 'max:0.1'],
             'tick_interval_seconds' => ['sometimes', 'integer', 'min:1', 'max:3600'],
             'exchange' => ['required', 'string', Rule::in(config('trading.exchanges', ['binance']))],
-            'symbol' => ['required', 'string', 'regex:/^[A-Z0-9]{2,12}\/[A-Z0-9]{2,12}$/'],
+            'symbol' => [
+                'required',
+                'string',
+                'regex:/^[A-Z0-9]{2,12}\/[A-Z0-9]{2,12}$/',
+                function (string $attribute, mixed $value, \Closure $fail): void {
+                    if (! Symbol::isValid((string) $value)) {
+                        $fail('The symbol must be two different assets in BASE/QUOTE format.');
+                    }
+                },
+            ],
             'strategy_key' => ['required_without:preset_key', 'string', Rule::in($strategies)],
             'capital_allocation' => ['required', 'regex:/^\d+(\.\d+)?$/', 'gt:0'],
             'center_price' => ['required', 'regex:/^\d+(\.\d+)?$/', 'gt:0'],

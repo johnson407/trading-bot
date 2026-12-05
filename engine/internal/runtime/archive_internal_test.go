@@ -55,6 +55,7 @@ func TestArchivedBotIgnoresInFlightWrites(t *testing.T) {
 	bot := &Bot{
 		ID:      botID,
 		UserID:  userID,
+		Symbol:  "BTC/USDT",
 		Quote:   decimal.MustParse("1000"),
 		FeeRate: decimal.Zero(),
 		Settings: map[string]any{

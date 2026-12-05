@@ -13,8 +13,7 @@ final readonly class OpenOrderSnapshot
         public Decimal $price,
         public Decimal $quantity,
         public ?int $gridLevelSequence = null,
-    ) {
-    }
+    ) {}
 
     public static function make(
         string $clientOrderId,

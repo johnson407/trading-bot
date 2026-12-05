@@ -209,7 +209,7 @@ Trailing and martingale strategies SHALL accept only arithmetic or geometric spa
 
 ### Requirement: Dynamic grid strategy
 
-The Dynamic strategy SHALL compute a candidate spacing from recent volatility, clamp it to the configured minimum and maximum, and recalculate no more often than the configured interval. A due recalculation SHALL adopt the candidate only when it differs from the current spacing by at least the hysteresis percentage (default 20, range 0-90), relative to the current spacing; zero disables hysteresis. The engine SHALL supply a rolling window of recent prices. With fewer than two prices, spacing SHALL use `initial_spacing` when present, otherwise `min_spacing`, clamped to the configured bounds.
+The Dynamic strategy SHALL compute a candidate spacing from recent volatility, clamp it to the configured bounds, and recalculate no more often than the configured interval. A due recalculation SHALL adopt the candidate only when it differs from the current spacing by at least the hysteresis percentage; zero disables hysteresis. With fewer than two recent prices, spacing SHALL use `initial_spacing` when present, otherwise `min_spacing`, clamped to the configured bounds.
 
 #### Scenario: Volatility widens spacing
 

@@ -65,6 +65,92 @@ it('exposes bot counts, aggregate profit and loss, and recent activity on the da
             ->etc());
 });
 
+it('groups dashboard profit and loss by quote asset without a combined total', function () {
+    $user = User::factory()->create();
+
+    Bot::factory()->for($user)->running()->create([
+        'symbol' => 'BTC/USDT',
+        'realized_pnl' => '10',
+        'base_inventory' => '1',
+        'average_entry_price' => '100',
+        'settings' => ['mark_price' => '120'],
+    ]);
+
+    Bot::factory()->for($user)->running()->create([
+        'symbol' => 'BNB/BTC',
+        'realized_pnl' => '0.000042',
+        'base_inventory' => '2',
+        'average_entry_price' => '0.008',
+        'settings' => ['mark_price' => '0.01'],
+    ]);
+
+    $this->actingAs($user)
+        ->get(route('dashboard'))
+        ->assertInertia(fn (Assert $page) => $page
+            ->component('Dashboard')
+            ->where('summary.realized_pnl', null)
+            ->where('summary.unrealized_pnl', null)
+            ->has('pnl_by_quote', 2)
+            ->where('pnl_by_quote.0.quote_asset', 'BTC')
+            ->where('pnl_by_quote.0.realized_pnl', '0.000042')
+            ->where('pnl_by_quote.0.unrealized_pnl', '0.004')
+            ->where('pnl_by_quote.1.quote_asset', 'USDT')
+            ->where('pnl_by_quote.1.realized_pnl', '10')
+            ->where('pnl_by_quote.1.unrealized_pnl', '20')
+            ->etc());
+});
+
+it('renders one equity series per quote asset without a combined headline', function () {
+    $this->travelTo(Carbon::parse('2026-11-22 12:00:00'));
+
+    $user = User::factory()->create();
+
+    EquitySnapshot::factory()->for($user)->at('2026-11-20 12:00:00')->create([
+        'quote_asset' => 'USDT',
+        'equity' => '1000',
+    ]);
+    EquitySnapshot::factory()->for($user)->at('2026-11-21 12:00:00')->create([
+        'quote_asset' => 'USDT',
+        'equity' => '1100',
+    ]);
+    EquitySnapshot::factory()->for($user)->at('2026-11-20 12:00:00')->create([
+        'quote_asset' => 'BTC',
+        'equity' => '0.5',
+    ]);
+    EquitySnapshot::factory()->for($user)->at('2026-11-21 12:00:00')->create([
+        'quote_asset' => 'BTC',
+        'equity' => '0.4',
+    ]);
+
+    $this->actingAs($user)
+        ->get(route('dashboard'))
+        ->assertInertia(fn (Assert $page) => $page
+            ->component('Dashboard')
+            ->has('equityHistory.series', 2)
+            ->where('equityHistory.series.0.quote_asset', 'BTC')
+            ->where('equityHistory.series.0.latest.equity', '0.4000000000000000')
+            ->where('equityHistory.series.1.quote_asset', 'USDT')
+            ->where('equityHistory.series.1.latest.equity', '1100.0000000000000000')
+            ->where('equityHistory.points', [])
+            ->where('equityHistory.latest', null)
+            ->etc());
+
+    $page = file_get_contents(resource_path('js/Pages/Dashboard.vue'));
+
+    expect($page)
+        ->toContain('v-for="series in equitySeriesByQuote"')
+        ->toContain('Account equity ({{ series.quote_asset }})')
+        ->toContain('v-if="pnlByQuote.length"')
+        ->toContain('v-for="group in pnlByQuote"')
+        ->toContain('pnl_by_quote:')
+        ->toContain('props.pnl_by_quote')
+        ->toContain('Realized P&amp;L ({{ group.quote_asset }})')
+        ->toContain('signedMoney(group.realized_pnl, group.quote_asset)')
+        ->toContain("only: ['summary', 'recentActivity', 'botHealth', 'engine', 'pnl_by_quote']")
+        ->not->toContain('formatSignedMoney(summary.realized_pnl)')
+        ->not->toContain('formatMoney(equityHistory.latest.equity)');
+});
+
 it('shows an empty dashboard for a user without bots', function () {
     $user = User::factory()->create();
 
@@ -100,12 +186,12 @@ it('shares equity history for the default range with period metrics', function (
             ->where('equityHistory.has_history', true)
             ->where('equityHistory.collecting', false)
             ->has('equityHistory.points', 2)
-            ->where('equityHistory.points.0.equity', '1000.00000000')
-            ->where('equityHistory.points.1.equity', '1200.00000000')
+            ->where('equityHistory.points.0.equity', '1000.0000000000000000')
+            ->where('equityHistory.points.1.equity', '1200.0000000000000000')
             ->where('equityHistory.metrics.period_return', '20.00')
-            ->where('equityHistory.metrics.peak_equity', '1200.00000000')
+            ->where('equityHistory.metrics.peak_equity', '1200.0000000000000000')
             ->where('equityHistory.metrics.max_drawdown', '0.00')
-            ->where('equityHistory.latest.equity', '1200.00000000')
+            ->where('equityHistory.latest.equity', '1200.0000000000000000')
             ->etc());
 });
 
@@ -163,7 +249,7 @@ it('renders the equity history controls, metrics, and collecting state', functio
         ->toContain('60_000')
         ->toContain('router.get(')
         ->toContain("route('dashboard')")
-        ->toContain('equityHistory.metrics.period_return === null')
+        ->toContain('series.metrics.period_return === null')
         ->toContain('—');
 });
 
@@ -181,9 +267,9 @@ it('renders the compact portfolio and operations layout', function () {
     $page = file_get_contents(resource_path('js/Pages/Dashboard.vue'));
 
     expect($page)
-        ->toContain('equityHistory.latest')
+        ->toContain('series.latest')
         ->toContain('Account equity')
-        ->toContain('equityHistory.collecting && equityHistory.has_history')
+        ->toContain('series.collecting && series.has_history')
         ->toContain('All bots healthy')
         ->toContain('max-h-72')
         ->toContain('tabindex="0"')
@@ -233,7 +319,7 @@ it('omits the period return when the starting equity is not positive', function 
         ->get(route('dashboard'))
         ->assertInertia(fn (Assert $page) => $page
             ->where('equityHistory.metrics.period_return', null)
-            ->where('equityHistory.metrics.peak_equity', '100.00000000')
+            ->where('equityHistory.metrics.peak_equity', '100.0000000000000000')
             ->where('equityHistory.metrics.max_drawdown', '0.00')
             ->etc());
 });
@@ -401,6 +487,34 @@ it('shares bot health in a partial reload', function () {
 
     expect($response->json('props.botHealth'))->toHaveCount(1)
         ->and($response->json('props.botHealth.0.id'))->toBe($bot->id);
+});
+
+it('shares profit and loss by quote in a partial reload', function () {
+    $user = User::factory()->create();
+
+    Bot::factory()->for($user)->running()->create([
+        'symbol' => 'BNB/BTC',
+        'realized_pnl' => '0.000042',
+        'base_inventory' => '2',
+        'average_entry_price' => '0.008',
+        'settings' => ['mark_price' => '0.01'],
+    ]);
+
+    $response = $this->actingAs($user)
+        ->withHeaders([
+            'X-Inertia' => 'true',
+            'X-Inertia-Partial-Component' => 'Dashboard',
+            'X-Inertia-Partial-Data' => 'summary,pnl_by_quote',
+            'X-Inertia-Version' => app(HandleInertiaRequests::class)->version(request()),
+        ])
+        ->get(route('dashboard'));
+
+    $response->assertOk();
+
+    expect($response->json('props.pnl_by_quote'))->toHaveCount(1)
+        ->and($response->json('props.pnl_by_quote.0.quote_asset'))->toBe('BTC')
+        ->and($response->json('props.pnl_by_quote.0.realized_pnl'))->toBe('0.000042')
+        ->and($response->json('props.pnl_by_quote.0.unrealized_pnl'))->toBe('0.004');
 });
 
 it('surfaces a failed resume on the dashboard', function () {

@@ -11,6 +11,7 @@ use Illuminate\Support\Carbon;
  * @property int $id
  * @property int $user_id
  * @property Carbon $captured_at
+ * @property string|null $quote_asset
  * @property string $equity
  * @property string $quote_value
  * @property string $base_value
@@ -32,6 +33,7 @@ use Illuminate\Support\Carbon;
  * @method static \Illuminate\Database\Eloquent\Builder<static>|EquitySnapshot whereEquity($value)
  * @method static \Illuminate\Database\Eloquent\Builder<static>|EquitySnapshot whereFeesPaid($value)
  * @method static \Illuminate\Database\Eloquent\Builder<static>|EquitySnapshot whereId($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|EquitySnapshot whereQuoteAsset($value)
  * @method static \Illuminate\Database\Eloquent\Builder<static>|EquitySnapshot whereQuoteValue($value)
  * @method static \Illuminate\Database\Eloquent\Builder<static>|EquitySnapshot whereRealizedPnl($value)
  * @method static \Illuminate\Database\Eloquent\Builder<static>|EquitySnapshot whereUnrealizedPnl($value)
@@ -47,6 +49,7 @@ class EquitySnapshot extends Model
     protected $fillable = [
         'user_id',
         'captured_at',
+        'quote_asset',
         'equity',
         'quote_value',
         'base_value',
@@ -60,12 +63,12 @@ class EquitySnapshot extends Model
     {
         return [
             'captured_at' => 'datetime',
-            'equity' => 'decimal:8',
-            'quote_value' => 'decimal:8',
-            'base_value' => 'decimal:8',
-            'realized_pnl' => 'decimal:8',
-            'unrealized_pnl' => 'decimal:8',
-            'fees_paid' => 'decimal:8',
+            'equity' => 'decimal:16',
+            'quote_value' => 'decimal:16',
+            'base_value' => 'decimal:16',
+            'realized_pnl' => 'decimal:16',
+            'unrealized_pnl' => 'decimal:16',
+            'fees_paid' => 'decimal:16',
             'bot_count' => 'integer',
         ];
     }

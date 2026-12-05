@@ -1,3 +1,224 @@
+const DECIMAL_PATTERN = /^([+-]?)(\d+)(?:\.(\d+))?$/;
+const DECIMAL_SCALE = 18;
+const DECIMAL_FACTOR = 10n ** BigInt(DECIMAL_SCALE);
+const DEFAULT_UTILIZATION = 8n;
+const DEFAULT_UTILIZATION_FACTOR = 10n;
+
+function parseDecimal(value) {
+    if (typeof value === 'number') {
+        if (!Number.isFinite(value)) {
+            return null;
+        }
+
+        value = String(value);
+    }
+
+    if (typeof value !== 'string') {
+        return null;
+    }
+
+    const match = DECIMAL_PATTERN.exec(value.trim());
+
+    if (match === null) {
+        return null;
+    }
+
+    return {
+        negative: match[1] === '-',
+        integer: match[2],
+        fraction: match[3] ?? '',
+    };
+}
+
+function toScaled(value) {
+    const parsed = parseDecimal(value);
+
+    if (parsed === null) {
+        return null;
+    }
+
+    const fraction = parsed.fraction.slice(0, DECIMAL_SCALE).padEnd(DECIMAL_SCALE, '0');
+    const digits = BigInt(parsed.integer + fraction);
+
+    return parsed.negative && digits !== 0n ? -digits : digits;
+}
+
+function fromScaled(value) {
+    const negative = value < 0n;
+    const digits = (negative ? -value : value).toString().padStart(DECIMAL_SCALE + 1, '0');
+    const integer = digits.slice(0, -DECIMAL_SCALE).replace(/^0+(?=\d)/, '');
+    const fraction = digits.slice(-DECIMAL_SCALE).replace(/0+$/, '');
+
+    return `${negative ? '-' : ''}${integer}${fraction === '' ? '' : `.${fraction}`}`;
+}
+
+function isPositive(value) {
+    const scaled = toScaled(value);
+
+    return scaled !== null && scaled > 0n;
+}
+
+function divideScaled(left, right) {
+    if (right === 0n) {
+        return null;
+    }
+
+    return (left * DECIMAL_FACTOR) / right;
+}
+
+function scaleValue(value, ratio) {
+    const scaled = toScaled(value);
+
+    if (scaled === null || scaled <= 0n || ratio === null) {
+        return '';
+    }
+
+    return fromScaled((scaled * ratio) / DECIMAL_FACTOR);
+}
+
+function truncateToPrecision(value, precision) {
+    const scaled = toScaled(value);
+
+    if (scaled === null) {
+        return '';
+    }
+
+    // A missing precision means the venue did not report one; keep the full
+    // value instead of truncating to zero decimals.
+    if (precision === null || precision === undefined) {
+        return fromScaled(scaled);
+    }
+
+    const digits = Number(precision);
+
+    if (!Number.isInteger(digits) || digits < 0 || digits >= DECIMAL_SCALE) {
+        return fromScaled(scaled);
+    }
+
+    const quantum = 10n ** BigInt(DECIMAL_SCALE - digits);
+
+    return fromScaled((scaled / quantum) * quantum);
+}
+
+function deriveOrderQuantity({ capital, levels, center, amountPrecision }) {
+    const capitalScaled = toScaled(capital);
+    const centerScaled = toScaled(center);
+    const levelCount = Number(levels);
+
+    if (capitalScaled === null || capitalScaled <= 0n
+        || centerScaled === null || centerScaled <= 0n
+        || !Number.isInteger(levelCount) || levelCount < 1) {
+        return '';
+    }
+
+    const allocated = (capitalScaled * DEFAULT_UTILIZATION) / DEFAULT_UTILIZATION_FACTOR;
+
+    if (allocated <= 0n) {
+        return '';
+    }
+
+    const quantity = divideScaled(allocated / BigInt(levelCount), centerScaled);
+
+    if (quantity === null || quantity <= 0n) {
+        return '';
+    }
+
+    return truncateToPrecision(fromScaled(quantity), amountPrecision);
+}
+
+/**
+ * Re-anchor price-dependent setup values when the user changes the symbol.
+ *
+ * Arithmetic spacing and absolute distances scale by the new-to-old center
+ * ratio, geometric spacing fractions stay unchanged, and the order size is
+ * re-derived from capital, level count, and the new center. A missing market
+ * price clears the stale price-dependent values instead of inventing one.
+ */
+export function reanchorForSymbol({
+    previousSymbol,
+    nextSymbol,
+    form,
+    market,
+    spacingType = form?.spacing_type ?? 'arithmetic',
+    force = false,
+    centerOnly = false,
+} = {}) {
+    const current = { ...form };
+
+    if (!force && previousSymbol === nextSymbol) {
+        return current;
+    }
+
+    const last = market?.last;
+    const center = isPositive(last) ? String(last).trim() : '';
+    const previousCenter = isPositive(current.center_price) ? toScaled(current.center_price) : null;
+    const nextCenter = isPositive(center) ? toScaled(center) : null;
+    const ratio = previousCenter !== null && nextCenter !== null
+        ? (nextCenter * DECIMAL_FACTOR) / previousCenter
+        : null;
+    const amountPrecision = market?.amount_precision ?? null;
+
+    current.center_price = center;
+
+    if (center === '') {
+        current.order_quantity = '';
+        current.trailing_distance = '';
+        current.min_spacing = '';
+        current.max_spacing = '';
+        current.initial_spacing = '';
+        current.max_order_quantity = '';
+
+        if (spacingType !== 'geometric') {
+            current.spacing_value = '';
+        }
+
+        return current;
+    }
+
+    // "Use current price" replaces only the center. The symbol did not change,
+    // so the user's spacing model and order size must stay untouched.
+    if (centerOnly) {
+        return current;
+    }
+
+    if (spacingType === 'geometric') {
+        current.spacing_value = current.spacing_value ?? '';
+    } else {
+        current.spacing_value = scaleValue(current.spacing_value, ratio);
+    }
+
+    current.trailing_distance = scaleValue(current.trailing_distance, ratio);
+    current.min_spacing = scaleValue(current.min_spacing, ratio);
+    current.max_spacing = scaleValue(current.max_spacing, ratio);
+    current.initial_spacing = scaleValue(current.initial_spacing, ratio);
+
+    const orderQuantity = deriveOrderQuantity({
+        capital: current.capital_allocation,
+        levels: current.level_count,
+        center,
+        amountPrecision,
+    });
+
+    current.order_quantity = orderQuantity;
+
+    const previousOrder = isPositive(form?.order_quantity) ? toScaled(form.order_quantity) : null;
+    const nextOrder = isPositive(orderQuantity) ? toScaled(orderQuantity) : null;
+    const previousMax = isPositive(form?.max_order_quantity) ? toScaled(form.max_order_quantity) : null;
+
+    if (nextOrder === null) {
+        current.max_order_quantity = '';
+    } else if (previousOrder !== null && previousMax !== null) {
+        current.max_order_quantity = truncateToPrecision(
+            fromScaled((previousMax * nextOrder) / previousOrder),
+            amountPrecision,
+        );
+    } else {
+        current.max_order_quantity = orderQuantity;
+    }
+
+    return current;
+}
+
 /**
  * Merge values derived by the preview endpoint into the form. User-entered
  * fields such as name and capital are left untouched, and the existing values
@@ -56,6 +277,15 @@ export function previewPayload({ setupMode, form, presetKey }) {
         recalculation_interval_seconds: form.recalculation_interval_seconds,
         spacing_hysteresis_percent: form.spacing_hysteresis_percent,
     };
+}
+
+/**
+ * True while the form's price-dependent geometry still belongs to a previous
+ * symbol. Preview and save must wait until market anchoring completes for the
+ * current symbol, otherwise a slow or failed fetch can submit stale values.
+ */
+export function marketAnchoringPending({ loading = false, anchoredSymbol = null, symbol } = {}) {
+    return loading === true || anchoredSymbol !== symbol;
 }
 
 export function hiddenFields(strategyKey) {

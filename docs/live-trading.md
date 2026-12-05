@@ -779,8 +779,11 @@ canary_cap = min(0.01 * account_equity_usdt, 250 USDT)
 bot_capital_allocation <= canary_cap
 ```
 
-If equity is unknown or the computed cap is below the exchange minimum order
-notional, do not start the canary.
+The cap is denominated in `USDT` because it comes from the account valuation.
+The canary bot's own capital allocation, inventory, fees, P&L, and risk limits
+remain in that bot's quote asset; the system does not convert the bot's units to
+USDT for display or accounting. If equity is unknown or the computed cap is
+below the exchange minimum order notional, do not start the canary.
 
 ### Observation window
 

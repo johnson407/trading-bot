@@ -4,10 +4,12 @@ namespace App\Models;
 
 use App\Domain\Grid\Enums\GridSpacingType;
 use App\Domain\Grid\Enums\GridStatus;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Carbon;
 
 /**
  * @property int $id
@@ -17,13 +19,14 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property int $level_count
  * @property numeric $spacing_value
  * @property GridStatus $status
- * @property \Illuminate\Support\Carbon|null $created_at
- * @property \Illuminate\Support\Carbon|null $updated_at
- * @property-read \App\Models\Bot $bot
- * @property-read \Illuminate\Database\Eloquent\Collection<int, \App\Models\GridLevel> $levels
+ * @property Carbon|null $created_at
+ * @property Carbon|null $updated_at
+ * @property-read Bot $bot
+ * @property-read Collection<int, GridLevel> $levels
  * @property-read int|null $levels_count
- * @property-read \Illuminate\Database\Eloquent\Collection<int, \App\Models\Order> $orders
+ * @property-read Collection<int, Order> $orders
  * @property-read int|null $orders_count
+ *
  * @method static \Database\Factories\GridFactory factory($count = null, $state = [])
  * @method static \Illuminate\Database\Eloquent\Builder<static>|Grid newModelQuery()
  * @method static \Illuminate\Database\Eloquent\Builder<static>|Grid newQuery()
@@ -37,6 +40,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @method static \Illuminate\Database\Eloquent\Builder<static>|Grid whereSpacingValue($value)
  * @method static \Illuminate\Database\Eloquent\Builder<static>|Grid whereStatus($value)
  * @method static \Illuminate\Database\Eloquent\Builder<static>|Grid whereUpdatedAt($value)
+ *
  * @mixin \Eloquent
  */
 class Grid extends Model

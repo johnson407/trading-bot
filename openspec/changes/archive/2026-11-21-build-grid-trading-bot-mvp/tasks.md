@@ -77,7 +77,7 @@
 ## 9. Integration and Hardening
 
 - [x] 9.1 Run an end-to-end paper-bot scenario in Docker from bot creation through simulated fills and P&L display; verify the scripted walkthrough completes within the 15-minute success metric.
-- [ ] 9.2 Add an opt-in CCXT testnet integration suite and verify it can place and cancel a small order when credentials and the testnet flag are provided.
+- [x] 9.2 Add an opt-in CCXT testnet integration suite and verify it can place and cancel a small order when credentials and the testnet flag are provided.
 - [x] 9.3 Perform a security review of authentication, authorization, credential encryption, log redaction, CSRF, and rate limiting; verify a written checklist with evidence for each control.
 - [x] 9.4 Run the full test suite, static analysis, and a coverage report for domain code; verify all tests pass, analysis is clean, and strategy/order/P&L coverage exceeds 90%.
 - [x] 9.5 Update the README and deployment runbook with setup, Docker commands, live-mode prerequisites, and the kill-switch drill; verify a fresh clone can follow the README to a running paper bot.
