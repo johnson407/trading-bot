@@ -129,33 +129,43 @@ UPDATE bots
 ## Live-trading preflight
 
 Live trading is disabled by default. The production gate, the pre-deploy rule,
-the read-only preflight, and the separate post-deploy enablement procedure are
-below. The complete go-live, canary, kill-switch, manual-flatten,
-restart-with-resting-orders, rollback, and escalation procedure is the
-[live-trading runbook](live-trading.md); complete it before enabling real money.
+the read-only preflight, the pre-live drill phase, the hard reset, and the
+separate post-deploy enablement procedure are below. The complete go-live,
+canary, kill-switch, manual-flatten, restart-with-resting-orders, rollback, and
+escalation procedure is the [live-trading runbook](live-trading.md); complete it
+before enabling real money.
 
 ### One live-gate source
 
-`TRADING_LIVE_ENABLED` in the NAS `.env` is the only gate. The application reads
-it as `config('trading.live_enabled')`, and the engine reads the same value and
-reports it in the heartbeat as `live_trading`. `docker-compose.prod.yml` passes
-`${TRADING_LIVE_ENABLED:-false}` to the engine, and the app, engine, Horizon, and
-scheduler share the same `.env`, so no service can see a different value. Never
-hardcode the gate in Compose and never add a second engine-only variable.
+`TRADING_LIVE_ENABLED` in the NAS `.env` is the only production gate. The
+application reads it as `config('trading.live_enabled')`, and the engine reads
+the same value and reports it in the heartbeat as `live_trading`.
+`docker-compose.prod.yml` passes `${TRADING_LIVE_ENABLED:-false}` to the engine,
+and the app, engine, Horizon, and scheduler share the same `.env`, so no service
+can see a different value.
+
+During the documented pre-live drill phase, that same NAS `.env` is the only
+drill gate source and is true for the phase only. The hard reset returns it to
+false for the production baseline. There is no second gate, no per-service
+override, and no Compose edit. Never hardcode the gate in Compose.
 
 ### Pre-deploy rule
 
-Production must be false during every deployment:
+Except during the documented pre-live drill phase, production must be false
+during every deployment:
 
 1. Before pulling or activating an image, confirm
    `grep '^TRADING_LIVE_ENABLED=' .env` reports `TRADING_LIVE_ENABLED=false` (or
-   the key is absent, which also defaults to false). Record the value.
+   the key is absent, which also defaults to false). Record the value. A true
+   value is allowed only while the stack is the pre-live testnet drill
+   environment; it must return to false at the hard reset.
 2. Deploy with the gate false, including parity, credential-policy, preflight,
    and runbook changes.
 3. After the stack is healthy, confirm the application config and the engine
-   heartbeat both report false:
+   heartbeat report the same value:
    `php artisan tinker --execute="echo config('trading.live_enabled') ? 'true' : 'false';"`
-   and `GET /health/engine` (`"live_trading":false`).
+   and `GET /health/engine` (`"live_trading":false` for the production
+   baseline).
 
 Enabling live trading is a separate action, never part of a deployment.
 
@@ -173,11 +183,79 @@ matching false engine heartbeat as expected and still blocks on every other
 check. It exits non-zero and names the failing check and remediation. Resolve
 every non-gate blocker, then complete the testnet evidence in the runbook.
 
+Run this mode twice: once on the pre-drill baseline, and again after the hard
+reset, production identity, real credential, canary bot, and risk limits exist.
+The second run is the authoritative one because it sees the populated production
+baseline.
+
+### Pre-live drill phase and hard reset
+
+The existing NAS stack may serve as the testnet drill environment only while it
+holds no real-money exchange credentials, no real exchange account, and no
+real-money portfolio. Paper bots and the operator login do not count. If a real
+credential, account, or portfolio exists, use a dedicated non-production stack
+instead.
+
+During the drill phase:
+
+- run the exact canary image tag, not `latest`;
+- suspend the automatic five-minute `deploy.sh` poll and clear `.hold` before
+  changing the gate, so a poll cannot redeploy, restart, or roll back the stack
+  mid-drill;
+- use testnet-only credentials with `testnet = true`;
+- set `TRADING_LIVE_ENABLED=true` and `TRADING_EXCHANGE_SANDBOX=true`;
+- keep `IMAGE_TAG=sha-<commit>` in the same `.env` because direct
+  `docker compose` commands do not inherit `deploy.sh`'s exported tag and
+  otherwise fall back to `latest`;
+- keep the NAS `.env` at mode `600`, owned by the SSH operator `johnson-admin`;
+  the QTS `admin` poll must also be able to read it (root or an ACL);
+- point public market data at Binance testnet; and
+- complete all 11 drills and their evidence in the runbook.
+
+The drill phase ends with a destructive hard reset: stop the stack, remove the
+PostgreSQL, Redis, and application-storage volumes and their database, remove
+the drill `.env` and any `.env.bak`, and write a fresh production `.env` from the
+maintained NAS production template (not a copy of the drill `.env`). Restore or
+omit every testnet override: production `ENGINE_MARKET_DATA_WS_URL` and
+`ENGINE_MARKET_DATA_REST_URL`, `APP_ENV=production`, production `APP_URL`, and
+production mailer values. Generate a new `APP_KEY` once, set the NAS `.env` to
+mode `600`, owned by the SSH operator `johnson-admin` (the QTS `admin` poll must
+also be able to read it, as root or through an ACL), and set:
+
+```dotenv
+TRADING_LIVE_ENABLED=false
+TRADING_EXCHANGE_SANDBOX=false
+```
+
+Set `IMAGE_TAG=sha-<commit>` in the fresh production `.env` as well; a direct
+`docker compose` start otherwise uses `latest`. Start the fresh baseline and
+verify the empty state, the production boundary, and the canary image tag with
+`docker compose -f docker-compose.prod.yml config`. Then create the production
+owner account, the real credential with `testnet = false`, the funded balance,
+the canary bot in live mode, and the risk limits. Do not start the bot. Run the
+authoritative `live:preflight --pre-enable` on that populated baseline. Re-enable
+the automatic deploy poll only after the fresh baseline is verified.
+
 ### Default mode and post-deploy enablement
 
-When the testnet evidence is recorded, the named operator enables the gate by
-setting `TRADING_LIVE_ENABLED=true` once in `.env`, recreating `app`, `engine`,
-`horizon`, and `scheduler`, and then running the final check:
+When the authoritative preflight passes and the named operator records the
+go-live decision, enable the gate by setting both values once in `.env`:
+
+```dotenv
+TRADING_LIVE_ENABLED=true
+TRADING_EXCHANGE_SANDBOX=false
+```
+
+Recreate `app`, `engine`, `horizon`, and `scheduler`, then verify the production
+boundary before the final check:
+
+- Compose shows the canary `sha-<commit>` image tag, never `latest`, gate true,
+  sandbox false, and production market-data endpoints.
+- The application config prints gate true and sandbox false.
+- The engine startup log shows `exchange_sandbox=false`.
+- The canary credential has `testnet = false`.
+
+Then run the final check:
 
 ```sh
 docker compose -f docker-compose.prod.yml exec app php artisan live:preflight
@@ -185,8 +263,9 @@ docker compose -f docker-compose.prod.yml exec app php artisan live:preflight
 
 Default mode requires both the application gate and the engine heartbeat to be
 enabled and equal; it exits non-zero on a closed or mismatched gate or any other
-blocker. If this final preflight fails, set `TRADING_LIVE_ENABLED=false`
-immediately and stop. Only after it passes may the operator start the canary.
+blocker. It does not inspect the sandbox, so the checks above are required. If
+this final preflight fails, set `TRADING_LIVE_ENABLED=false` immediately and stop.
+Only after it passes may the operator start the canary.
 
 Both modes are read-only. They never change a bot, order, credential, or
 kill-switch row. Their output links to [docs/live-trading.md](live-trading.md).
@@ -460,13 +539,46 @@ images; tagged images and named volumes are preserved.
 | `.desired-tag` | Tag to deploy. Absent means `latest`. A SHA pin survives polls and reboots. |
 | `.last-good` | First line: last fully healthy tag. Second line: application image ID. Third line: Nginx image ID. Fourth line: engine image ID. |
 | `.hold` | Application image ID that failed health checks. The same image is skipped until a different image is desired or the hold is cleared. |
+| `.env` | Runtime environment. `IMAGE_TAG` must match `.desired-tag` after a pin, rollback, or `--use-latest`, because direct Compose commands read it. |
+| `deploy.log`, `.deploy.lockfile` | Poll log and single-instance lock. Once the poll has run, these and the other state files may be root-owned. |
 
 ```sh
-./deploy.sh sha-<commit>   # pin and deploy an immutable tag
-./deploy.sh --use-latest   # clear the pin and hold, deploy latest
-./deploy.sh --clear-hold   # retry the currently desired tag after a failure
-./deploy.sh --rollback     # deploy the last fully healthy tag
-DRY_RUN=1 ./deploy.sh      # print commands only
+sudo ./deploy.sh sha-<commit>   # pin and deploy an immutable tag
+sudo ./deploy.sh --use-latest   # clear the pin and hold, deploy latest
+sudo ./deploy.sh --clear-hold   # retry the currently desired tag after a failure
+sudo ./deploy.sh --rollback     # deploy the last fully healthy tag
+DRY_RUN=1 ./deploy.sh           # before the first poll; print commands only
+```
+
+After the first poll runs, manual `deploy.sh` commands must use the poll/root
+identity, for example `sudo ./deploy.sh sha-<commit>`, because `deploy.log`,
+`.desired-tag`, `.last-good`, `.hold`, and `.deploy.lockfile` may be root-owned.
+Manual `docker compose` commands still run as `johnson-admin` and read the
+operator-owned `.env`.
+
+During the pre-live drill phase and hard reset, suspend the five-minute poll and
+clear the hold:
+
+```sh
+sudo sed -i '/deploy\.sh/ s/^/# /' /etc/config/crontab
+sudo cp /etc/config/crontab /tmp/cron/crontabs/admin
+sudo chown 0:0 /tmp/cron/crontabs/admin
+sudo chmod 600 /tmp/cron/crontabs/admin
+sudo /etc/init.d/crond.sh restart
+! grep -q '^[^#].*deploy\.sh' /tmp/cron/crontabs/admin
+rm -f .hold
+test ! -e .hold
+```
+
+Re-enable the poll only after the fresh production baseline is verified:
+
+```sh
+sudo sed -i '/deploy\.sh/ s/^# //' /etc/config/crontab
+sudo cp /etc/config/crontab /tmp/cron/crontabs/admin
+sudo chown 0:0 /tmp/cron/crontabs/admin
+sudo chmod 600 /tmp/cron/crontabs/admin
+sudo /etc/init.d/crond.sh restart
+grep -q '^[^#].*deploy\.sh' /tmp/cron/crontabs/admin
 ```
 
 A deployment is successful only when all seven services are healthy within 180
@@ -521,9 +633,9 @@ storage or raise `max-size`/`max-file` together with the host disk budget.
 | Symptom | Action |
 | --- | --- |
 | Pull denied or unauthorized | Run `docker login ghcr.io` with a token that has `read:packages`; check token expiry. |
-| `image ... is held after a previous failure` | Inspect the failure, then deploy a new image or run `./deploy.sh --clear-hold`. |
+| `image ... is held after a previous failure` | Inspect the failure, then deploy a new image or run `sudo ./deploy.sh --clear-hold`. |
 | `infrastructure failure` | Check PostgreSQL/Redis health and disk space. Images were not changed; the next poll retries. |
-| Application unhealthy after activation | Check `app` logs and `.hold`; use `./deploy.sh --rollback` if needed. |
+| Application unhealthy after activation | Check `app` logs and `.hold`; use `sudo ./deploy.sh --rollback` if needed. |
 | Rollback cannot find images | The previous image was pruned. Deploy a known-good SHA pin and rebuild if necessary. |
 | Compose v1 only | The script automatically uses `docker-compose`; confirm the file syntax is compatible. |
 | Cron does not run | Check `crontab -l`, the QTS scheduled-task UI, and `deploy.log`; ensure the account can access Docker. |
@@ -544,10 +656,30 @@ exchange credentials in the compose file or an image.
 - [ ] The production database contains no development rows.
 - [ ] The first account can log in.
 - [ ] `crontab -l` shows the five-minute poll and survives a reboot.
+- [ ] After the first poll, manual `deploy.sh` commands use the poll/root
+      identity (`sudo ./deploy.sh ...`), so root-owned state files and
+      `.deploy.lockfile` remain writable.
 - [ ] A green `main` push deploys within one polling interval.
-- [ ] `TRADING_LIVE_ENABLED=false` is confirmed before deploy, and the app config
-      and engine heartbeat are both false after deploy.
-- [ ] `php artisan live:preflight --pre-enable` exits zero before enablement.
+- [ ] The NAS `.env` is mode `600` and owned by the SSH operator `johnson-admin`
+      (`ls -ln .env`), and the QTS `admin` poll can read it (root or an ACL).
+- [ ] The canary image tag is pinned as `sha-<commit>`, and `IMAGE_TAG` is in
+      both the drill and production `.env`; the drill, reset, and canary all use
+      that same tag and never `latest`.
+- [ ] The automatic `deploy.sh` poll is suspended and `.hold` is clear during the
+      drill and reset, then re-enabled only after the fresh baseline is verified.
+- [ ] `TRADING_LIVE_ENABLED=false` is confirmed before deploy and after the hard
+      reset; the app config and engine heartbeat match. A true gate is allowed
+      only during the pre-live testnet drill phase.
+- [ ] `TRADING_EXCHANGE_SANDBOX=false` and production
+      `ENGINE_MARKET_DATA_WS_URL`/`ENGINE_MARKET_DATA_REST_URL` are confirmed
+      after the reset and on the enabled engine.
+- [ ] The pre-live drill phase has evidence for all 11 testnet drills, the hard
+      reset record is complete, and the authoritative preflight record is
+      attached.
+- [ ] The production owner can log in, the canary credential has
+      `testnet = false`, and the stopped canary bot and risk limits exist.
+- [ ] `php artisan live:preflight --pre-enable` exits zero on the populated
+      production baseline after the reset and bootstrap.
 - [ ] The [live-trading runbook](live-trading.md) sequence is complete before the
       gate is enabled; a failing final `live:preflight` sets the gate false and
       stops the rollout.

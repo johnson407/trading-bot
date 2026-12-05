@@ -77,7 +77,7 @@ To add a strategy, implement `strategy.Strategy` in `engine/internal/strategy`, 
 
 ## Safety constraints
 
-- Never set `TRADING_LIVE_ENABLED=true` in local/test work, and never bypass the live gate, credential check, balance check, or the exact `<bot name> on <exchange>` confirmation.
+- Never set `TRADING_LIVE_ENABLED=true` in local development, automated tests, or the production stack before the named go-live decision. The only exception is the pre-live drill phase in `docs/live-trading.md`: the NAS stack may set the gate true only while it holds no real-money exchange credentials, no real exchange account, and no real-money portfolio, uses testnet-only credentials with `TRADING_EXCHANGE_SANDBOX=true`, and will be hard-reset to a fresh production baseline (fresh database/volumes, new app key, production market data and URLs, gate false, sandbox false) before any real credentials are added. The exception ends at that reset. Never bypass the live gate, credential check, balance check, or the exact `<bot name> on <exchange>` confirmation.
 - Risk breaches and the kill switch pause bots and cancel orders; safety pauses never resume automatically. Only a paper Binance stale-tick pause may be auto-resumed once at engine startup.
 - Keep the queue/Horizon path intact: bot ticks and backtests are queued, not executed inline in HTTP requests.
 

@@ -5,6 +5,13 @@ trading is the default and needs none of these steps. Live trading is off unless
 an operator deliberately enables the single production gate and then completes
 the sequence below.
 
+The go-live sequence uses the existing NAS stack as a **pre-live testnet drill
+environment**, then destroys it and creates a fresh production baseline. The
+drill phase is not production: it must hold no real-money exchange credentials,
+no real exchange account, and no real-money portfolio. Paper bots and the
+operator login do not count as real. If any real credential, account, or
+portfolio exists, stop and use a dedicated non-production stack instead.
+
 The named escalation owner for every canary, live safety pause, and rollback is
 the repository owner, GitHub `@johnson407`. Do not enable live trading when that
 owner is unavailable.
@@ -14,13 +21,21 @@ Related documents: [deployment.md](deployment.md), [security.md](security.md),
 
 ## Non-negotiable rules
 
-- `TRADING_LIVE_ENABLED` in the production `.env` is the only live-gate source.
-  The application reads `config('trading.live_enabled')`; the engine reads the
-  same environment value and reports it in the heartbeat as `live_trading`.
-  There is no second switch and no per-service override.
-- Production stays at `TRADING_LIVE_ENABLED=false` during every deployment.
-  Enabling live trading is a separate, named, post-deploy action.
-- Deployment and code changes never set the gate true in a checked-in file.
+- The production `.env` is the only production live-gate source. The application
+  reads `config('trading.live_enabled')`; the engine reads the same environment
+  value and reports it in the heartbeat as `live_trading`.
+- During the pre-live drill phase, the same NAS `.env` is the only drill gate
+  source and is set true for that phase only. There is no separate gate and no
+  per-service override. The production baseline returns it to false.
+- Production stays at `TRADING_LIVE_ENABLED=false` during every deployment and
+  after the hard reset. The only gate-true periods are the documented drill
+  phase and the post-decision canary period.
+- Deployment and code changes never set the gate or sandbox true in a checked-in
+  file. Never edit `docker-compose.prod.yml` to enable live trading.
+- `TRADING_EXCHANGE_SANDBOX` is a global engine switch, not a per-credential
+  switch. It is true for the drill phase and false for the production baseline
+  and canary. A credential marked `testnet` still routes to testnet even when the
+  sandbox is false, so the canary credential must also have `testnet = false`.
 - Safety pauses cancel pending, open, and partially filled orders and never
   submit a market or liquidation order. Inventory is left for the operator.
 - Manual flattening is the only liquidation policy. The engine never does it
@@ -29,21 +44,29 @@ Related documents: [deployment.md](deployment.md), [security.md](security.md),
   heartbeat alert must be running before the gate is enabled.
 - Only one live bot may use an exchange credential. Stop the old bot before
   starting a replacement.
+- The NAS `.env` is mode `600`. The local bind-mounted development stack uses
+  `644`; never copy the local mode to the NAS. Production containers receive
+  variables through `env_file`, so `www-data` does not need to read the file.
 
 ## Go-live sequence
 
 Complete these steps in order. Do not skip ahead and do not start a second live
 bot while the canary is running.
 
-1. Confirm the production gate is false, deploy this change with live still
-   disabled, and run `php artisan live:preflight --pre-enable` until it exits
-   zero. Resolve every non-gate blocker before continuing.
-2. Complete the **Testnet evidence** record for every drill in
-   [the drill matrix](#binance-testnet-drill-matrix). Evidence is mandatory.
-3. **Enable the gate** as a named operator decision, recording who decided,
-   when, and which evidence supports it.
-4. Run **Default `php artisan live:preflight`** with the gate enabled.
-5. **Start the canary** inside the numeric cap and observe it for the full
+1. Confirm the production gate is false, deploy the canary image with live still
+   disabled using the same `sudo ./deploy.sh sha-<commit>` as the drill section,
+   and run `php artisan live:preflight --pre-enable` until it exits zero.
+   Resolve every non-gate blocker before continuing.
+2. Open the same NAS stack as the **pre-live testnet drill phase** and complete
+   every drill in [the drill matrix](#binance-testnet-drill-matrix) with evidence.
+3. **Hard reset** the stack to a fresh production baseline and complete the
+   reset record. The reset removes all drill state and testnet overrides.
+4. **Bootstrap production** with the owner account, real credential, canary bot,
+   and risk limits, then run the authoritative `live:preflight --pre-enable` on
+   that populated baseline.
+5. **Enable the gate** as a named operator decision, set sandbox false, recreate
+   the gate-reading services, and run the default preflight.
+6. **Start the canary** inside the numeric cap and observe it for the full
    window.
 
 **Fail-safe:** If the final default `live:preflight` fails after you enable the
@@ -79,22 +102,211 @@ credential, or kill-switch row.
 | 9 | Conflicting live credentials | No exchange credential has more than one active live bot | Stop or archive the other bot, then rerun the preflight |
 
 The command output also links to this runbook. Record the full output in the
-go-live evidence bundle. Do not enable the gate until every line passes.
+go-live evidence bundle. Do not enable the gate until every line passes. The
+preflight run on the **populated production baseline after the hard reset** is
+the authoritative one; the pre-drill run only validates the deployment.
 
 ### Both preflight modes
 
 | Mode | Command | Gate expectation | Use |
 | --- | --- | --- | --- |
-| Pre-enablement | `php artisan live:preflight --pre-enable` | Application gate false and matching engine heartbeat false are expected; all other checks must pass | Immediately after deployment and before any gate change |
+| Pre-enablement | `php artisan live:preflight --pre-enable` | Application gate false and matching engine heartbeat false are expected; all other checks must pass | Immediately after deployment, after the hard reset, and before any gate change |
 | Default | `php artisan live:preflight` | Requires both the application gate and the engine heartbeat enabled and matching; exits non-zero otherwise | After the named enablement decision and immediately before starting the canary |
 
-## 2. Testnet evidence
+## 2. Pre-live testnet drill phase
+
+### Eligibility and safety boundary
+
+The NAS stack may run this phase only while it holds:
+
+- no real-money exchange credentials;
+- no real exchange account; and
+- no real-money portfolio.
+
+Paper bots and the operator login are not real. If any of the three appears
+before the reset, stop the drill phase, close the gate, and use a dedicated
+non-production stack instead. Do not continue with real credentials present.
+
+During the phase the stack runs the exact image tag intended for the canary,
+uses testnet-only credentials, sets the live gate true, and sets the sandbox
+true. No production key is present. The phase ends at the hard reset in
+[Hard reset and production baseline](#3-hard-reset-and-production-baseline).
+
+### Pin the image and prepare the drill `.env`
+
+Pin the stack to the exact canary image. Do not drill on `latest`.
+
+```sh
+cd /share/Docker/trading-bot
+sudo ./deploy.sh sha-<commit>
+sudo cat .desired-tag
+```
+
+`.desired-tag` must show the same `sha-<commit>` that will run the canary. Run
+manual `deploy.sh` commands as the poll/root identity with `sudo`, because the
+poll owns `deploy.log`, `.desired-tag`, `.last-good`, `.hold`, and
+`.deploy.lockfile`. Manual `docker compose` commands still run as
+`johnson-admin` and read the operator-owned `.env`.
+
+Suspend the automatic five-minute `deploy.sh` poll (cron or QTS task) before
+changing the gate, and clear any `.hold` file. A poll can redeploy, restart, or
+roll back the stack mid-drill and invalidate the evidence. Keep it suspended
+through the hard reset; re-enable it only after the fresh production baseline is
+verified. On the QTS cron path:
+
+```sh
+sudo sed -i '/deploy\.sh/ s/^/# /' /etc/config/crontab
+sudo cp /etc/config/crontab /tmp/cron/crontabs/admin
+sudo chown 0:0 /tmp/cron/crontabs/admin
+sudo chmod 600 /tmp/cron/crontabs/admin
+sudo /etc/init.d/crond.sh restart
+! grep -q '^[^#].*deploy\.sh' /tmp/cron/crontabs/admin
+rm -f .hold
+test ! -e .hold
+```
+
+`deploy.sh` exports `IMAGE_TAG` only for its own Compose command; direct
+`docker compose` commands fall back to `latest` unless the same tag is in the
+`.env`. Set the drill values in the NAS `.env`, including the exact image tag,
+before running any direct Compose command:
+
+```dotenv
+IMAGE_TAG=sha-<commit>
+TRADING_LIVE_ENABLED=true
+TRADING_EXCHANGE_SANDBOX=true
+ENGINE_MARKET_DATA_WS_URL=wss://stream.testnet.binance.vision/ws
+ENGINE_MARKET_DATA_REST_URL=https://testnet.binance.vision
+```
+
+Keep the file at mode `600`, owned by the SSH operator `johnson-admin` so the
+manual Compose commands can read it. The QTS `admin` poll must be able to read
+the same file; it runs as root on the tested NAS. If it does not, grant read
+access with an ACL, for example `sudo setfacl -m u:admin:r .env`; if ACLs are
+unavailable, run the poll as `johnson-admin` or root, or use a group with read
+access. Verify Compose sees the image tag and drill values, then recreate the
+gate-reading services:
+
+```sh
+sudo chown johnson-admin .env
+chmod 600 .env
+ls -ln .env
+# If the poll account is not root: sudo setfacl -m u:admin:r .env
+docker compose -f docker-compose.prod.yml config | \
+    grep -E 'image:|TRADING_LIVE_ENABLED|TRADING_EXCHANGE_SANDBOX|ENGINE_MARKET_DATA'
+docker compose -f docker-compose.prod.yml up -d --force-recreate \
+    app engine horizon scheduler
+```
+
+The `image:` line must match `.desired-tag`. Keep the redacted output for the
+drill evidence.
+
+### Create the drill identity
+
+Through the normal UI, using testnet values only:
+
+1. Register a primary drill user. Do not copy a production user or production
+   data.
+2. Add a Binance **testnet** credential with a non-secret label. The credential
+   row must have `testnet = true`.
+3. Fund the testnet spot wallet with enough quote balance to cover the drill
+   bot's `capital_allocation`.
+4. Create the drill bot in live mode with the strategy and risk limits for the
+   drills. Type the exact `<bot name> on Binance` confirmation at creation; the
+   same confirmation is required again at start. Do not start it until the start
+   recipe.
+5. Register a **second drill user** with its own Binance testnet credential and
+   a dedicated live bot for independent drills. Create that bot in live mode
+   with the exact `<bot name> on Binance` confirmation; the same confirmation is
+   required again at start. The application keeps one credential per user and
+   exchange, and a paused live bot blocks a new live bot on the same credential,
+   so do not try to add a second credential to the primary user or create a
+   replacement bot on the paused one.
+6. Confirm no real credential is present.
+
+```sh
+# Must print 0: no non-testnet credential exists on the drill stack.
+docker compose -f docker-compose.prod.yml exec app \
+    php artisan tinker --execute="echo App\Models\ExchangeCredential::where('testnet', false)->count();"
+
+# Must be at least 2: the primary and second drill users each have a testnet
+# credential. The invalid-credentials user adds a third later.
+docker compose -f docker-compose.prod.yml exec app \
+    php artisan tinker --execute="echo App\Models\ExchangeCredential::where('testnet', true)->count();"
+```
+
+Record the non-secret credential label, the bot name, and the funded balance
+relative to `capital_allocation`. Never record keys, secrets, or full account
+numbers.
+
+### Verify the gate and sandbox
+
+```sh
+# Application gate must print true.
+docker compose -f docker-compose.prod.yml exec app \
+    php artisan tinker --execute="echo config('trading.live_enabled') ? 'true' : 'false';"
+
+# Application sandbox must print true.
+docker compose -f docker-compose.prod.yml exec app \
+    php artisan tinker --execute="echo config('trading.exchange.sandbox') ? 'true' : 'false';"
+
+# Compose must show gate true and sandbox true for the engine.
+docker compose -f docker-compose.prod.yml config | \
+    grep -E 'TRADING_LIVE_ENABLED|TRADING_EXCHANGE_SANDBOX|ENGINE_MARKET_DATA'
+
+# Engine startup log must show exchange_sandbox=true.
+docker compose -f docker-compose.prod.yml logs engine | \
+    grep exchange_sandbox | tail -1
+
+# Heartbeat must show live_trading true and a fresh timestamp. The shell does
+# not source .env, so read APP_PORT from it first.
+APP_PORT=$(sed -n 's/^APP_PORT=//p' .env)
+APP_PORT=${APP_PORT:-8000}
+curl -fsS "http://127.0.0.1:${APP_PORT}/health/engine"
+```
+
+If any check disagrees, stop and fix the same `.env` source. Do not override one
+service.
+
+### Pre-drill checklist
+
+- [ ] Eligibility: no real-money exchange credential, no real exchange account,
+      and no real-money portfolio on the stack. Verify with the two tinker counts
+      above (`testnet = false` must be 0; `testnet = true` at least 2).
+- [ ] The automatic `deploy.sh` poll is suspended: the active spool has no
+      uncommented poll (`! grep -q '^[^#].*deploy\.sh' /tmp/cron/crontabs/admin`)
+      and no `.hold` file remains (`test ! -e .hold`).
+- [ ] `.desired-tag`, `IMAGE_TAG` in `.env`, and the running image all show the
+      canary `sha-<commit>`; `docker compose config | grep 'image:'` shows the
+      tag and never `latest`.
+- [ ] The drill credential and the second drill user's credential both have
+      `testnet = true`; no `testnet = false` credential exists.
+- [ ] Funded testnet quote balance covers `capital_allocation` for both drill
+      bots.
+- [ ] Gate true and sandbox true are verified in Compose, the application config,
+      and the engine startup log.
+- [ ] Heartbeat is fresh and reports `"live_trading":true`.
+- [ ] `live:preflight --pre-enable` is not used to prove the open drill gate; the
+      alert-delivery scanner and scheduler heartbeat checks are verified with the
+      runbook's preflight and `alerts:check-engine-heartbeat` command.
+- [ ] The evidence bundle is outside the Compose project and volume path and has
+      room for logs and exports (`df -h`).
+- [ ] `free -m` and `docker stats --no-stream` leave at least 1 GB free. Do not
+      stop production services to create headroom.
+- [ ] NAS `.env` is mode `600` and owned by the SSH operator `johnson-admin`;
+      `ls -ln .env` confirms both, and the QTS `admin` poll can read it (root or
+      an ACL).
+- [ ] Manual `deploy.sh` commands will run as the poll/root identity
+      (`sudo ./deploy.sh ...`), so the root-owned `deploy.log`, `.desired-tag`,
+      `.last-good`, `.hold`, and `.deploy.lockfile` remain writable.
+- [ ] The maintained production template, reset record, evidence path, second
+      drill user, and production bootstrap inputs are ready before the reset.
+- [ ] No real credential, account, or portfolio will be added during the phase.
+
+### Binance testnet drill matrix
 
 Every drill runs against Binance testnet only, with testnet credentials, sandbox
 mode on, and no production keys. Testnet is not a substitute for the canary, but
 real-money enablement is not allowed until every row is recorded and passes.
-
-### Binance testnet drill matrix
 
 | Drill | Action | Expected result | Evidence to record |
 | --- | --- | --- | --- |
@@ -105,10 +317,133 @@ real-money enablement is not allowed until every row is recorded and passes.
 | Cancel | Cancel one resting order from the dashboard | Exchange and local state both become canceled; no replacement order appears | Order ID, cancel response, post-cancel open orders |
 | Kill switch | Activate the kill switch during live testnet activity | Every bot pauses, all pending/open/partially-filled orders cancel, zero market or liquidation orders appear, and inventory is unchanged | Activity log, order export, before/after base and quote balances |
 | Restart with resting orders | Restart the engine while testnet orders are open | Every resting order is reconciled; only unmatched orders with no local record are canceled | Pre/post open orders, reconciliation log, unmatched-order list |
-| Invalid credentials | Use a deliberately invalid key/secret on a testnet bot | Start is refused or the bot pauses with a clear credential error; no orders are placed | Error text, risk/alert event, engine log |
-| Stale feed | Stop or block the public feed until the bot is stale | Bot pauses after the stale threshold, cancels orders, and does not use an old price | Pause reason `stale_tick`, alert, engine log timing |
-| Daily-loss pause | Exceed the configured daily-loss limit in testnet | Bot pauses, cancels orders, and never liquidates inventory | Risk event, order export, unchanged balances |
+| Invalid credentials | Use a deliberately invalid key/secret on a separate drill user's testnet bot | Start is refused or the bot pauses with a clear credential error; no orders are placed | Error text, risk/alert event, engine log |
+| Stale feed | Block the public market-data feed while the private order API remains reachable | After three consecutive failed ticks the bot pauses with `tick_failure` and cancels orders; no old price is used | Pause reason, activity/risk event, engine log timing, order export |
+| Daily-loss pause | Exceed the configured daily-loss limit in testnet | Bot pauses with `daily_loss`, cancels orders, and never liquidates inventory | `risk.daily_loss_limit` event, order export, unchanged balances |
 | Manual flatten | Follow [Manual flatten](#manual-flatten) on remaining testnet inventory | Orders are limit-only, quantity comes from exchange free balance, and final balances are verified | Order IDs, prices, before/after free balances, screenshots |
+
+A safety pause never resumes automatically. Record the reason and resume only
+through the dashboard's exact confirmation. Do not start a fresh bot on the same
+credential while the paused bot exists: stop the paused bot first, or use the
+second drill user's bot. Record the resume time and the confirmation.
+
+### Drill induction recipes
+
+Use normal exchange and Compose controls. Do not add application test hooks, do
+not use market orders, and do not block the private order API.
+
+#### Start
+
+Preconditions: gate true, sandbox true, testnet credential, funded wallet, and
+the canary image running. Start the bot in the dashboard and type the exact
+`<bot name> on Binance` confirmation. Record the literal confirmation text, the
+response, and the bot status. If the bot starts in paper mode, the drill fails;
+stop and fix the mode.
+
+#### Ladder placement
+
+Let the first tick complete. Export the exchange open orders for the symbol and
+compare sides, prices, and quantities with the local `orders` rows. Every order
+must be a limit order. Record the export and the local rows.
+
+#### Fill
+
+Use a second Binance testnet account. Place a small **limit IOC** counter-order
+at or through the drill bot's resting price. For a resting buy, the counter-order
+sells the same quantity; for a resting sell, it buys the same quantity. Never use
+a market order. A quantity equal to the resting quantity produces a full fill.
+Record the order and fill IDs and the before/after balances.
+
+#### Partial fill
+
+Repeat the fill recipe with a counter-order quantity **smaller** than the
+resting quantity. The resting order must remain `partially_filled` with the
+correct remaining quantity and no duplicate fill. If testnet matching does not
+produce a partial fill, repeat with a smaller quantity; do not mark the drill
+pass without the observation.
+
+#### Cancel
+
+Cancel one resting order from the dashboard. Confirm the exchange and the local
+row both show canceled, and confirm no replacement order appears. Record the
+order ID, the cancel response, and the post-cancel open orders.
+
+#### Kill switch
+
+With testnet orders open, activate the kill switch in the dashboard. Every bot
+must pause; pending, open, and partially filled orders must cancel; no market or
+liquidation order may appear; inventory must be unchanged. Record the activity
+log, order export, and before/after balances.
+
+#### Restart with resting orders
+
+Export the exchange open orders before restarting. Restart the engine and wait
+for a fresh heartbeat. Compare every exchange order's client order ID with an
+open or partially filled local `orders` row. Cancel only orders with no matching
+local record. Do not treat the bot as healthy until the local and exchange views
+agree. Record the pre/post open orders, reconciliation log, and unmatched list.
+
+#### Invalid credentials
+
+Register a **separate drill user** for this recipe. Do not add a second Binance
+credential to the primary or second drill user: the application keeps one
+credential per user and exchange, so adding another Binance credential would
+replace the good one. On the separate user, add a Binance **testnet** credential
+with a deliberately wrong secret, fund no real balance, and create a live bot
+with the exact `<bot name> on Binance` confirmation. The start must be refused,
+or the bot must pause with a clear credential error, and no orders may be
+placed. Record the error text, risk/alert event, and engine log, then remove the
+bad credential and its bot.
+
+#### Stale feed
+
+Keep the private order API reachable and point only the public market data at a
+closed local endpoint:
+
+```sh
+# In the NAS .env, temporarily:
+ENGINE_MARKET_DATA_WS_URL=wss://127.0.0.1:9/ws
+ENGINE_MARKET_DATA_REST_URL=https://127.0.0.1:9/api
+
+docker compose -f docker-compose.prod.yml up -d --force-recreate engine
+```
+
+With the default tick interval, the third consecutive failed tick pauses the bot
+with `tick_failure` and cancels its orders. The 180-second `stale_tick` check does
+not fire first under the default cadence. The expected observation is
+`tick_failure`, never `stale_tick`; do not record `stale_tick` for this recipe. If a true `stale_tick` pause is required, document a scheduler-stall
+method or an exact tick interval where the 180-second check fires before the
+third failure.
+
+Restore the testnet market-data URLs and recreate the engine. The bot remains
+paused; resume the same bot through the dashboard confirmation. Do not create a
+replacement live bot on the same credential while the paused bot exists: the
+one-live-bot rule blocks it. If the bot cannot be resumed, stop it first or use
+the second drill user's bot. Record the pause reason, activity/risk event, log
+timing, order export, and resume confirmation.
+
+#### Daily-loss pause
+
+Use the **second drill user's dedicated bot**, not the primary bot that may be
+paused from an earlier drill. A paused live bot blocks a new live bot on the
+same credential. Unset stop-loss and take-profit, place range guards outside the
+induced move, and avoid unfilled lower grid buys. Set the smallest daily-loss
+limit the application accepts. Fill one buy, then use the second testnet account
+to move the mark below the average entry with a crossing **limit** order until
+the unrealized loss exceeds the limit. The next tick must pause with
+`daily_loss`, cancel orders, and leave inventory unchanged. The risk event must
+be `risk.daily_loss_limit`, not `protective_exit`.
+
+If a protective exit fires first, the drill setup is wrong; reset the bot and
+repeat. Record the risk event, pause reason, order export, and balances.
+
+#### Manual flatten
+
+Follow [Manual flatten](#manual-flatten) on the remaining testnet inventory. Use
+a **Spot limit order with IOC time-in-force** and take the quantity from the
+**exchange free balance**; never use a market order. Record the symbol, limit IOC
+orders, exchange free-balance quantity, prices, order IDs, before/after
+balances, and zero open orders.
 
 ### Evidence record template
 
@@ -120,27 +455,231 @@ a date, build tag, and artifact link is not evidence.
 | Drill | One row name from the matrix |
 | Date and time (UTC) | `YYYY-MM-DDTHH:MM:SSZ` |
 | Operator | GitHub handle or full name |
+| Drill host and phase | `NAS pre-live`, Compose project and host |
 | Build tag | `sha-<commit>` from the running image |
+| Running image ID | `docker inspect` image ID for the running app/engine |
+| Exact confirmation text | The literal `<bot name> on Binance` text used |
 | Environment | Binance testnet, `TRADING_EXCHANGE_SANDBOX=true` |
-| Credential label | Non-secret label only; never the key or secret |
+| Gate value | `true` |
+| Sandbox value | `true` |
+| Credential label(s) and testnet flag | Non-secret label(s); drill credential `testnet=true` |
+| Induction method | Recipe name and the action taken |
 | Expected result | Copied from the matrix |
 | Observed result | Factual result, including any deviation |
 | Order / fill IDs | Exchange and local identifiers |
 | Artifact | Path or URL to logs, exports, and screenshots |
 | Result | Pass or fail; a fail blocks go-live |
 
-## 3. Enable the gate (named decision)
+### Evidence bundle and exact-tag rule
+
+Store the bundle outside the Compose project and its volumes, for example:
+
+```text
+/share/Docker/trading-bot-evidence/sha-<commit>/
+  drills/
+    start.md
+    ladder-placement.md
+    ...
+  reset-record.md
+  production-bootstrap.md
+  go-live-decision.md
+  preflight/
+```
+
+The bundle must survive the hard reset. Evidence must come from the exact image
+tag that will run the canary. Any new canary image tag requires **all 11 drills**
+to be repeated, and a change to the live-order path always produces a new canary
+tag. For example, evidence from `4b31e2f` cannot cover `0bebdf3` after the #58
+live-order scheduler rewrite.
+
+Never store keys, secrets, full account numbers, or unredacted `docker compose
+config` output in the bundle. Redact the config to the image tag, gate and
+sandbox values, and project/volume names. Balances are recorded only as needed
+for the canary cap calculation.
+
+## 3. Hard reset and production baseline
+
+The drill phase ends here. The reset is destructive and required before any real
+credential is added.
+
+### Stop the stack and remove drill state
+
+Copy the drill evidence out first; it lives outside the stack path.
+
+```sh
+cd /share/Docker/trading-bot
+docker compose -f docker-compose.prod.yml down -v
+rm -f .env .env.bak
+```
+
+`down -v` removes the named PostgreSQL, Redis, and application-storage volumes.
+If you remove volumes explicitly, remove the resolved
+PostgreSQL/Redis/application-storage volumes and their database. Do not preserve
+drill data.
+
+### Write a fresh production `.env`
+
+Write from the maintained NAS production template, never from the drill `.env`.
+`.env.example` is only a key list when no maintained template exists; replace
+every local default (`APP_ENV=local`, `APP_URL=http://localhost`, log mailer,
+`example.com` from address) and do not treat it as a production baseline.
+
+```dotenv
+IMAGE_TAG=sha-<commit>
+APP_ENV=production
+APP_URL=https://<production-host>
+TRADING_LIVE_ENABLED=false
+TRADING_EXCHANGE_SANDBOX=false
+ENGINE_MARKET_DATA_WS_URL=wss://stream.binance.com:9443/ws
+ENGINE_MARKET_DATA_REST_URL=https://api.binance.com
+```
+
+Set the production database values, Redis values, engine internal token, and a
+real SMTP mailer with a monitored from address. Generate a new `APP_KEY` once
+with `openssl` on the NAS host; the stack is down, so `php artisan` is not
+available unless you run it in a temporary container:
+
+```sh
+printf 'base64:%s\n' "$(openssl rand -base64 32)"
+# If you prefer Laravel's key generator, use a one-off container:
+# docker compose -f docker-compose.prod.yml run --rm --no-deps app \
+#     php artisan key:generate --show
+```
+
+Keep the NAS `.env` at mode `600`, owned by the SSH operator `johnson-admin` so
+the manual Compose commands can read it. The QTS `admin` poll must be able to
+read the same file; it runs as root on the tested NAS. If it does not, grant
+read access with an ACL, for example `sudo setfacl -m u:admin:r .env`; if ACLs
+are unavailable, run the poll as `johnson-admin` or root, or use a group with
+read access:
+
+```sh
+sudo chown johnson-admin .env
+chmod 600 .env
+ls -ln .env
+# If the poll account is not root: sudo setfacl -m u:admin:r .env
+```
+
+The `ls -ln` output must show mode `600` and `johnson-admin` as owner. Confirm
+the poll account can read the file before the poll is re-enabled.
+
+### Verify the reset before starting
+
+```sh
+docker compose -f docker-compose.prod.yml config | \
+    grep -E 'APP_ENV|APP_URL|TRADING_LIVE_ENABLED|TRADING_EXCHANGE_SANDBOX|ENGINE_MARKET_DATA|image:'
+```
+
+The output must show `APP_ENV: production`, the production `APP_URL`, gate false,
+sandbox false, production market-data endpoints, and the canary image tag. If
+any testnet URL or drill value appears, stop and fix the `.env`; do not start.
+
+Start the fresh baseline and verify the empty state:
+
+```sh
+docker compose -f docker-compose.prod.yml up -d --wait
+docker compose -f docker-compose.prod.yml exec app \
+    php artisan tinker --execute="echo 'users='.DB::table('users')->count().' bots='.DB::table('bots')->count().' orders='.DB::table('orders')->count().' credentials='.DB::table('exchange_credentials')->count().' inventory='.DB::table('inventory_ledger_entries')->count();"
+```
+
+All counts must be zero. The production owner, credential, and canary bot do not
+exist yet; that is expected at this point.
+
+Re-enable the deploy poll only after the fresh baseline is verified:
+
+```sh
+sudo sed -i '/deploy\.sh/ s/^# //' /etc/config/crontab
+sudo cp /etc/config/crontab /tmp/cron/crontabs/admin
+sudo chown 0:0 /tmp/cron/crontabs/admin
+sudo chmod 600 /tmp/cron/crontabs/admin
+sudo /etc/init.d/crond.sh restart
+grep -q '^[^#].*deploy\.sh' /tmp/cron/crontabs/admin
+test ! -e .hold
+```
+
+### Hard reset record
+
+Complete the reset fields in `reset-record.md` **before** the production
+bootstrap. The authoritative preflight runs later, after the populated baseline
+exists, so its result belongs in the separate preflight record below.
+
+| Field | Value |
+| --- | --- |
+| Reset start (UTC) | `YYYY-MM-DDTHH:MM:SSZ` |
+| Reset finish (UTC) | `YYYY-MM-DDTHH:MM:SSZ` |
+| Operator | GitHub handle or full name |
+| Volumes removed | Actual resolved PostgreSQL, Redis, and application-storage volume names |
+| `APP_KEY` rotated | Yes or no; never the key |
+| NAS `.env` mode | `600` |
+| Deploy poll suspended | Yes; cron/QTS task disabled and `.hold` cleared |
+| Empty-state counts | `users=0 bots=0 orders=0 credentials=0 inventory=0` |
+| Production gate | `false` |
+| Production sandbox | `false` |
+| Production market data | Actual `wss://stream.binance.com:9443/ws` and `https://api.binance.com` values |
+| `APP_ENV` | `production` |
+| `APP_URL` | Actual production HTTPS URL |
+| `IMAGE_TAG` / running image | `sha-<commit>` and the running image ID |
+| Mailer | Actual non-log transport and monitored from address |
+| Notes | Any deviation |
+
+### Production bootstrap
+
+After the empty baseline starts:
+
+1. Register the production owner account through registration or the explicit
+   first-account command. Confirm the account can log in.
+2. Add the real Binance credential with `testnet = false`, a non-secret label,
+   and a funded spot balance. Withdrawals stay disabled.
+3. Create the canary bot in live mode with the chosen strategy, risk limits, and
+   an allocation inside the canary cap. Type the exact
+   `<bot name> on Binance` confirmation at creation; the same confirmation is
+   required again at start. Do **not** start it.
+4. Confirm the canary bot is stopped and its credential is not testnet.
+5. Run the authoritative preflight on this populated baseline:
+
+```sh
+docker compose -f docker-compose.prod.yml exec app \
+    php artisan live:preflight --pre-enable
+```
+
+The preflight must exit zero. It now sees the production identity, real
+credential, canary bot, and risk limits. If it fails, fix the blocker; do not
+enable the gate.
+
+Record the non-secret credential label, bot name, stopped state, risk limits, and
+the authoritative preflight output in `production-bootstrap.md`. Starting the
+bot later requires the exact `<bot name> on <exchange>` confirmation.
+
+### Authoritative preflight record
+
+Complete this after the populated baseline exists and the preflight has run.
+The reset record and this preflight record must both be complete before the
+named enablement decision.
+
+| Field | Value |
+| --- | --- |
+| Preflight time (UTC) | `YYYY-MM-DDTHH:MM:SSZ` |
+| Operator | GitHub handle or full name |
+| Command | `php artisan live:preflight --pre-enable` |
+| Exit status | `0` |
+| Redacted output | Path under the evidence bundle's `preflight/` directory |
+| Population checked | Production owner, real credential `testnet=false`, stopped canary bot, risk limits |
+| Running image | `sha-<commit>` and the running image ID |
+
+## 4. Enable the gate (named decision)
 
 Only the named escalation owner may authorize this step. Record the decision in
 the evidence bundle with the operator, UTC timestamp, testnet evidence location,
+reset record, production bootstrap evidence, the authoritative preflight record,
 canary cap, and the reason live trading is being enabled.
 
-1. Confirm the pre-enablement preflight passed and the testnet evidence is
-   complete.
+1. Confirm the authoritative preflight on the populated production baseline
+   passed and the testnet evidence is complete.
 2. Edit the NAS `.env` once:
 
    ```dotenv
    TRADING_LIVE_ENABLED=true
+   TRADING_EXCHANGE_SANDBOX=false
    ```
 
 3. Recreate the gate-reading services together so no service keeps an old value:
@@ -151,22 +690,47 @@ canary cap, and the reason live trading is being enabled.
        app engine horizon scheduler
    ```
 
-4. Verify both sides of the gate before running the final preflight:
+4. Verify the production boundary before running the final preflight:
 
    ```sh
+   # Compose must show gate true, sandbox false, production market data, and the
+   # canary image tag (never latest).
+   docker compose -f docker-compose.prod.yml config | \
+       grep -E 'image:|TRADING_LIVE_ENABLED|TRADING_EXCHANGE_SANDBOX|ENGINE_MARKET_DATA'
+
+   # Application gate must print true.
    docker compose -f docker-compose.prod.yml exec app \
        php artisan tinker --execute="echo config('trading.live_enabled') ? 'true' : 'false';"
-   curl -fsS "http://127.0.0.1:${APP_PORT:-8000}/health/engine"
+
+   # Application sandbox must print false.
+   docker compose -f docker-compose.prod.yml exec app \
+       php artisan tinker --execute="echo config('trading.exchange.sandbox') ? 'true' : 'false';"
+
+   # Engine startup log must show exchange_sandbox=false.
+   docker compose -f docker-compose.prod.yml logs engine | \
+       grep exchange_sandbox | tail -1
+
+   # The canary credential must not be testnet.
+   docker compose -f docker-compose.prod.yml exec app \
+       php artisan tinker --execute="echo App\Models\ExchangeCredential::where('id', <canary-credential-id>)->value('testnet') ? 'true' : 'false';"
+
+   # Heartbeat must show live_trading true. The shell does not source .env.
+   APP_PORT=$(sed -n 's/^APP_PORT=//p' .env)
+   APP_PORT=${APP_PORT:-8000}
+   curl -fsS "http://127.0.0.1:${APP_PORT}/health/engine"
    ```
 
-   The first command must print `true`, and the heartbeat JSON must contain
-   `"live_trading":true`. If either is false, stop and fix the source; do not
-   start a bot.
+   The heartbeat has no sandbox field; do not use it to prove the sandbox. The
+   application config, engine startup log, and production endpoints
+   `wss://stream.binance.com:9443/ws` and `https://api.binance.com` are the
+   sandbox evidence. The `image:` line must show the same
+   `sha-<commit>` recorded in the reset record; a `latest` image blocks
+   enablement.
 
 Never edit `docker-compose.prod.yml` to enable live trading. The gate lives in
 `.env` so the app, engine, Horizon, and scheduler all read one value.
 
-## 4. Default `php artisan live:preflight`
+## 5. Default `php artisan live:preflight`
 
 With the gate enabled, run the final blocking check:
 
@@ -184,10 +748,16 @@ If the final default `live:preflight` fails after you enable the gate, set
 services, confirm the app and heartbeat are false, and preserve the failed
 output for review. Do not start the canary with a failing check.
 
-## 5. Canary
+## 6. Canary
 
 The canary is one live bot with a small allocation. No other live bot may run
 while it is active.
+
+### Start the canary
+
+Start the pre-created canary bot with the exact `<bot name> on Binance`
+confirmation. Confirm the engine is running, the heartbeat is fresh, and the bot
+is the only live bot on its credential.
 
 ### Numeric cap
 
@@ -350,20 +920,41 @@ Perform the steps in this order.
    ```sh
    docker compose -f docker-compose.prod.yml exec app \
        php artisan tinker --execute="echo config('trading.live_enabled') ? 'true' : 'false';"
-   curl -fsS "http://127.0.0.1:${APP_PORT:-8000}/health/engine"
+   APP_PORT=$(sed -n 's/^APP_PORT=//p' .env)
+   APP_PORT=${APP_PORT:-8000}
+   curl -fsS "http://127.0.0.1:${APP_PORT}/health/engine"
    ```
 
 5. If the failure is code-related, deploy the previous known-good tag:
-   `./deploy.sh --rollback`. The gate stays false across the image rollback.
-6. Cancel any resting orders with no matching local record, following
+   `sudo ./deploy.sh --rollback`. The gate stays false across the image
+   rollback.
+6. Persist the rollback tag into the NAS `.env`, because direct Compose commands
+   read `IMAGE_TAG` from the file and `deploy.sh` does not export it to your
+   shell:
+
+   ```sh
+   IMAGE_TAG=$(sudo cat .desired-tag)
+   if grep -q '^IMAGE_TAG=' .env; then
+       sed -i "s|^IMAGE_TAG=.*|IMAGE_TAG=${IMAGE_TAG}|" .env
+   else
+       printf '\nIMAGE_TAG=%s\n' "${IMAGE_TAG}" >> .env
+   fi
+   docker compose -f docker-compose.prod.yml config | grep 'image:'
+   ```
+
+   The output must show the rollback tag, never `latest` or the failed canary
+   tag. After `sudo ./deploy.sh --use-latest`, do the same with
+   `IMAGE_TAG=latest`.
+7. Cancel any resting orders with no matching local record, following
    [Restart with resting orders](#restart-with-resting-orders).
-7. Manually flatten remaining live inventory with
+8. Manually flatten remaining live inventory with
    [Manual flatten](#manual-flatten).
-8. Preserve the evidence listed under [Escalation](#escalation). Do not delete
+9. Preserve the evidence listed under [Escalation](#escalation). Do not delete
    logs, prune the failed image, or edit database rows.
 
 Do not re-enable the gate until a new named decision records fresh testnet
-evidence and a new canary plan.
+evidence, a completed reset record, a production bootstrap, and a new canary
+plan.
 
 ## Escalation
 
@@ -377,7 +968,9 @@ live P&L. The owner decides whether to continue, roll back, or flatten.
 Preserve the following before changing containers or cleaning up:
 
 - the full `live:preflight --pre-enable` and final `live:preflight` output;
-- the testnet evidence record and the signed go-live decision;
+- the testnet evidence, the hard reset record, and the production bootstrap
+  evidence;
+- the signed go-live decision;
 - `deploy.log`, `.last-good`, and the running image tag;
 - engine logs covering ticks, placements, fills, reconciliation, and errors;
 - exchange order and fill exports, including client order IDs;
