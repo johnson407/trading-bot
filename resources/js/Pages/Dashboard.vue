@@ -135,7 +135,7 @@ let equityPoller = null;
 onMounted(() => {
     poller = setInterval(() => {
         router.reload({
-            only: ['summary', 'recentActivity', 'botHealth', 'engine'],
+            only: ['summary', 'recentActivity', 'botHealth', 'engine', 'pnl_by_quote'],
             preserveScroll: true,
             preserveState: true,
         });

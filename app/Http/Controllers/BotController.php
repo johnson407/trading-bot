@@ -554,12 +554,13 @@ class BotController extends Controller
         }
     }
 
-    public function gridActivity(Bot $bot, Request $request, GridActivityService $activity): Response
+    public function gridActivity(Bot $bot, Request $request, GridActivityService $activity, MarketDataResolver $markets): Response
     {
         $this->authorize('view', $bot);
 
         $range = $request->query('range');
         $bot->loadMissing('strategyConfig');
+        $this->applyMarketPrecision($bot, $markets);
 
         return Inertia::render('Bots/GridActivity', [
             'bot' => BotSummaryResource::make($bot)->resolve(),

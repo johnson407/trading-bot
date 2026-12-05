@@ -30,7 +30,7 @@ const spacingLabel = computed(() => {
 
     const value = type === 'geometric'
         ? `${(Number(spacing) * 100).toFixed(2)}%`
-        : formatPrice(spacing, { quote: quote, precision: pricePrecision });
+        : formatPrice(spacing, { quote: quote.value, precision: pricePrecision.value });
 
     return `${type === 'geometric' ? 'Geometric' : type === 'dynamic' ? 'Dynamic' : 'Arithmetic'} · ${value}`;
 });

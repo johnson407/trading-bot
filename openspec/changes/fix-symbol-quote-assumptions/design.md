@@ -58,7 +58,7 @@ formatSignedMoney(value, options)
 - `precisionType: 'price'` uses the market price precision when supplied, otherwise an adaptive rule capped at eight decimals.
 - `precisionType: 'amount'` uses the quote asset's amount precision when supplied, otherwise the greater of the amount and price precision when only price precision is known.
 - If a non-zero amount would still round to zero, the formatter extends to the minimum precision that preserves it, up to the 16-decimal storage precision.
-- USD-like quotes (`USD`, `USDT`, `USDC`, `BUSD`, `FDUSD`, `TUSD`, `DAI`, plus `config/money.php` equivalents) render two decimals. Non-zero dust below `0.01` renders as `<0.01`; true zero renders as `0.00`.
+- USD-like quotes (`USD`, `USDT`, `USDC`, `BUSD`, `FDUSD`, `TUSD`, `DAI`, plus `config/money.php` equivalents) render **amounts** at two decimals; non-zero dust below `0.01` renders as `<0.01`, and true zero renders as `0.00`. The two-decimal and dust rules do not apply to prices: `precisionType: 'price'` uses the supplied precision or the adaptive price fallback even for USD-like quotes.
 - Rounding is done on the decimal string with `BigInt`, not `Number`, so `0.00000001` is preserved.
 - Decimal and signed-zero normalization stays as it is today.
 - `formatQuantity` is unchanged.

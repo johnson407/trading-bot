@@ -64,7 +64,7 @@ Invalid or non-positive values fail without deleting anything. Pruning never tou
 
 `/dashboard` adds an equity section driven by the selected range: 7, 30, or 90 days, defaulting to 30. It shows one labelled series per quote asset with that series' own period return, peak equity, and maximum drawdown, then downsamples each curve to the configured point cap for rendering. Each series reports its own latest point and capture time, so two assets may not share a latest time. A legacy count explains pre-migration rows without plotting them.
 
-Metrics are computed from the full range before downsampling and independently per quote asset. The chart refreshes on its own one-minute partial reload; the existing five-second summary poll is unchanged.
+Metrics are computed from the full range before downsampling and independently per quote asset. The chart refreshes on its own one-minute partial reload; the five-second summary poll also refreshes `pnl_by_quote` so per-asset P&amp;L stays current.
 
 ### Metric formulas
 

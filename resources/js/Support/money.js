@@ -177,9 +177,9 @@ export function formatMoney(value, options = {}) {
     const precisionType = options.precisionType === 'price' ? 'price' : 'amount';
     const plain = toPlainDecimal(value);
     const parsed = splitPlain(plain);
-    const usdLike = moneyOptions.usdLikeQuotes.has(quote);
+    const usdAmount = moneyOptions.usdLikeQuotes.has(quote) && precisionType === 'amount';
 
-    let decimals = usdLike
+    let decimals = usdAmount
         ? 2
         : clampInteger(
             precision,
@@ -190,7 +190,7 @@ export function formatMoney(value, options = {}) {
 
     let rounded = roundPlain(plain, decimals);
 
-    if (!usdLike && parsed.nonZero && rounded.scaled === 0n) {
+    if (!usdAmount && parsed.nonZero && rounded.scaled === 0n) {
         while (decimals < moneyOptions.maxFractionDigits) {
             decimals += 1;
             rounded = roundPlain(plain, decimals);
@@ -202,14 +202,14 @@ export function formatMoney(value, options = {}) {
     }
 
     if (parsed.nonZero && rounded.scaled === 0n) {
-        const threshold = usdLike
+        const threshold = usdAmount
             ? '0.01'
             : `0.${'0'.repeat(moneyOptions.maxFractionDigits - 1)}1`;
 
         return parsed.negative ? `>-${threshold}` : `<${threshold}`;
     }
 
-    const text = usdLike ? rounded.text : trimFraction(rounded.text);
+    const text = usdAmount ? rounded.text : trimFraction(rounded.text);
     const prefix = rounded.negative && rounded.scaled !== 0n ? '-' : '';
 
     return `${prefix}${text}`;

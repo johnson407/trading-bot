@@ -46,6 +46,10 @@ export function formatPrice(value, { quote, precision = null } = {}) {
         return '—';
     }
 
+    if (typeof quote !== 'string' || quote.trim() === '') {
+        return String(value);
+    }
+
     const formatted = formatMoney(value, { quote, precision, precisionType: 'price' });
 
     if (formatted.startsWith('<') || formatted.startsWith('>')) {

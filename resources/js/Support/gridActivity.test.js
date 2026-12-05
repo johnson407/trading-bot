@@ -55,6 +55,8 @@ test('formats prices with quote-aware precision', () => {
     assert.equal(formatPrice('0.00796500', { quote: 'BTC', precision: 6 }), '0.007965');
     assert.equal(formatPrice(null, { quote: 'USDT' }), '—');
     assert.equal(formatPrice('not-a-number', { quote: 'USDT' }), '—');
+    assert.equal(formatPrice('0.5', {}), '0.5');
+    assert.equal(formatPrice('0.5', { quote: '' }), '0.5');
 });
 
 test('formats durations for the churn summary', () => {

@@ -81,6 +81,17 @@ test('formats BTC prices at market precision and trims trailing zeroes', () => {
     );
 });
 
+test('formats USD-like prices at the supplied precision instead of the amount rule', () => {
+    assert.equal(
+        formatMoney('0.00012345', { quote: 'USDT', precision: 8, precisionType: 'price' }),
+        '0.00012345',
+    );
+    assert.equal(
+        formatMoney('1234.5678', { quote: 'USDT', precision: 6, precisionType: 'price' }),
+        '1234.5678',
+    );
+});
+
 test('formats BTC profit and fees without collapsing to zero', () => {
     assert.equal(formatMoney('0.00004200', { quote: 'BTC' }), '0.000042');
     assert.equal(formatMoney('0.00000080', { quote: 'BTC', precision: 8 }), '0.0000008');

@@ -146,6 +146,7 @@ it('renders one equity series per quote asset without a combined headline', func
         ->toContain('props.pnl_by_quote')
         ->toContain('Realized P&amp;L ({{ group.quote_asset }})')
         ->toContain('signedMoney(group.realized_pnl, group.quote_asset)')
+        ->toContain("only: ['summary', 'recentActivity', 'botHealth', 'engine', 'pnl_by_quote']")
         ->not->toContain('formatSignedMoney(summary.realized_pnl)')
         ->not->toContain('formatMoney(equityHistory.latest.equity)');
 });
@@ -486,6 +487,34 @@ it('shares bot health in a partial reload', function () {
 
     expect($response->json('props.botHealth'))->toHaveCount(1)
         ->and($response->json('props.botHealth.0.id'))->toBe($bot->id);
+});
+
+it('shares profit and loss by quote in a partial reload', function () {
+    $user = User::factory()->create();
+
+    Bot::factory()->for($user)->running()->create([
+        'symbol' => 'BNB/BTC',
+        'realized_pnl' => '0.000042',
+        'base_inventory' => '2',
+        'average_entry_price' => '0.008',
+        'settings' => ['mark_price' => '0.01'],
+    ]);
+
+    $response = $this->actingAs($user)
+        ->withHeaders([
+            'X-Inertia' => 'true',
+            'X-Inertia-Partial-Component' => 'Dashboard',
+            'X-Inertia-Partial-Data' => 'summary,pnl_by_quote',
+            'X-Inertia-Version' => app(HandleInertiaRequests::class)->version(request()),
+        ])
+        ->get(route('dashboard'));
+
+    $response->assertOk();
+
+    expect($response->json('props.pnl_by_quote'))->toHaveCount(1)
+        ->and($response->json('props.pnl_by_quote.0.quote_asset'))->toBe('BTC')
+        ->and($response->json('props.pnl_by_quote.0.realized_pnl'))->toBe('0.000042')
+        ->and($response->json('props.pnl_by_quote.0.unrealized_pnl'))->toBe('0.004');
 });
 
 it('surfaces a failed resume on the dashboard', function () {
