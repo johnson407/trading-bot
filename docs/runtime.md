@@ -109,8 +109,9 @@ Docker deployment.
   heartbeat is missing/expired or publishing fails, Laravel cancels open orders on
   that user's **live** bots through `CancelBotOrders` in the same request. Paper
   bots need only `desired_status` while the engine is down.
-- **Single order cancel** publishes `order.cancel`; the dashboard row stays as-is
-  until the engine confirms the cancellation.
+- **Single order cancel** publishes `order.cancel` for paper and live bots; the
+  dashboard row stays as-is until the engine confirms the cancellation, and the
+  engine marks the level operator-canceled so later ticks do not replace it.
 - **Kill switch** writes `desired_status=paused` for every non-stopped bot and
   publishes `kill_switch`. If the heartbeat is missing/expired or publishing
   fails, Laravel cancels open live orders through `CancelBotOrders`. It does not
@@ -128,8 +129,9 @@ engine. Live placement, cancellation, and reconciliation also run in the engine
 when the gate is open. A closed gate pauses the live bot and records a risk
 event; it never switches the bot to paper. Live stops/kill-switch use Laravel's
 local `CancelBotOrders` safety net only when the heartbeat is unavailable or the
-command publish fails; single live-order cancellation continues through
-Laravel's local exchange path. Public prices and candle backfill currently support
+command publish fails; single-order cancellation for paper and live goes through
+`order.cancel`, and an operator-canceled level stays unplaced until a rebuild,
+running-paper reconcile, or reset. Public prices and candle backfill currently support
 Binance only; starting a paper bot on another exchange pauses it with a clear
 error, while the MAX live adapter is fake-proven only.
 

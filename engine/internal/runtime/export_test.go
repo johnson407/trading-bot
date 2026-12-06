@@ -36,3 +36,14 @@ func (r *Runtime) SchedulerPassForTest(ctx context.Context) {
 func (r *Runtime) SetAutoResumePendingForTest(pending bool) {
 	r.autoResumePending = pending
 }
+
+// PauseForTest exercises the engine's safety-pause path (not the user pause
+// command) so external tests can verify non-operator cancellation behavior.
+func (r *Runtime) PauseForTest(ctx context.Context, botID int64) error {
+	bot, err := r.loadBot(ctx, botID)
+	if err != nil {
+		return err
+	}
+
+	return r.pause(ctx, nil, bot, pauseCauseRiskLimit, "Test safety pause.", "risk.test", "risk.test", "warning")
+}

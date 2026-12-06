@@ -128,6 +128,7 @@ func (e *LiveExecutor) place(ctx context.Context, r *Runtime, bot *Bot, active *
 		maxOpen, maxNotional = e.store.LoadRiskLimits(ctx, bot.ID, bot.UserID)
 	}
 	atPrice, atSequence, openBuyNotional, reservedSell := orderRiskState(open)
+	operatorCanceled := operatorDisarmedSequences(active)
 	openBuyFee := openBuyNotional.Mul(bot.FeeRate)
 
 	placed := 0
@@ -170,7 +171,7 @@ placementLoop:
 		if atPrice[intent.Price.String()] {
 			continue
 		}
-		if intent.GridLevelSequence != nil && atSequence[*intent.GridLevelSequence] {
+		if intent.GridLevelSequence != nil && (atSequence[*intent.GridLevelSequence] || operatorCanceled[*intent.GridLevelSequence]) {
 			continue
 		}
 		if rules.MinAmount.IsPositive() && intent.Quantity.LessThan(rules.MinAmount) {
@@ -392,11 +393,25 @@ func (e *LiveExecutor) placementFailure(ctx context.Context, r *Runtime, bot *Bo
 // apply stores an exchange order snapshot and applies any new fill to
 // inventory. previousFilled is the local filled quantity before this snapshot.
 func (e *LiveExecutor) apply(ctx context.Context, stats *tickStats, r *Runtime, bot *Bot, orderID int64, previousFilled decimal.Decimal, remote exchange.Order) error {
+	return e.applyWith(ctx, stats, r, bot, orderID, previousFilled, remote, false)
+}
+
+func (e *LiveExecutor) applyOperatorCancel(ctx context.Context, stats *tickStats, r *Runtime, bot *Bot, orderID int64, previousFilled decimal.Decimal, remote exchange.Order) error {
+	return e.applyWith(ctx, stats, r, bot, orderID, previousFilled, remote, true)
+}
+
+func (e *LiveExecutor) applyWith(ctx context.Context, stats *tickStats, r *Runtime, bot *Bot, orderID int64, previousFilled decimal.Decimal, remote exchange.Order, operatorCancel bool) error {
 	if e.store == nil {
 		return errLiveStoreMissing
 	}
 
-	applied, err := e.store.ApplyLiveOrder(ctx, bot, orderID, previousFilled, remote)
+	var applied bool
+	var err error
+	if operatorCancel {
+		applied, err = e.store.ApplyLiveCancel(ctx, bot, orderID, previousFilled, remote)
+	} else {
+		applied, err = e.store.ApplyLiveOrder(ctx, bot, orderID, previousFilled, remote)
+	}
 	if err != nil {
 		return err
 	}
@@ -610,10 +625,18 @@ func (e *LiveExecutor) balanceAllowsStart(ctx context.Context, bot *Bot) error {
 	return nil
 }
 
-func (e *LiveExecutor) cancel(ctx context.Context, r *Runtime, bot *Bot, order openOrder) (bool, error) {
+func (e *LiveExecutor) cancel(ctx context.Context, r *Runtime, bot *Bot, order openOrder, operator bool) (bool, error) {
 	client, err := e.cancelClient(ctx, bot)
 	if err != nil {
 		return false, err
+	}
+
+	apply := func(remote exchange.Order) error {
+		if operator {
+			return e.applyOperatorCancel(ctx, nil, r, bot, order.ID, order.FilledQuantity, remote)
+		}
+
+		return e.apply(ctx, nil, r, bot, order.ID, order.FilledQuantity, remote)
 	}
 
 	remote, err := client.Cancel(ctx, bot.Symbol, order.ExchangeOrderID, order.ClientOrderID)
@@ -621,7 +644,7 @@ func (e *LiveExecutor) cancel(ctx context.Context, r *Runtime, bot *Bot, order o
 		// The cancel response is the final exchange snapshot. Apply it before
 		// the caller marks the remainder canceled, so a fill that raced the
 		// cancel is never discarded.
-		if err := e.apply(ctx, nil, r, bot, order.ID, order.FilledQuantity, remote); err != nil {
+		if err := apply(remote); err != nil {
 			return false, err
 		}
 
@@ -639,7 +662,7 @@ func (e *LiveExecutor) cancel(ctx context.Context, r *Runtime, bot *Bot, order o
 
 	remote, lookupErr := client.OrderByClientID(ctx, bot.Symbol, order.ClientOrderID)
 	if lookupErr == nil {
-		if err := e.apply(ctx, nil, r, bot, order.ID, order.FilledQuantity, remote); err != nil {
+		if err := apply(remote); err != nil {
 			return false, err
 		}
 

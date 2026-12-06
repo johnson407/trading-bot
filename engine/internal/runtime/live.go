@@ -228,6 +228,6 @@ func liveFillFee(price, quantity, filledQuantity, configuredRate decimal.Decimal
 	return price.Mul(quantity).Mul(configuredRate)
 }
 
-func (r *Runtime) cancelLiveOrder(ctx context.Context, bot *Bot, order openOrder) (bool, error) {
-	return r.liveExecutor.cancel(ctx, r, bot, order)
+func (r *Runtime) cancelLiveOrder(ctx context.Context, bot *Bot, order openOrder, operator bool) (bool, error) {
+	return r.liveExecutor.cancel(ctx, r, bot, order, operator)
 }

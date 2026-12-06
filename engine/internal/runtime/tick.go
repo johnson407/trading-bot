@@ -883,7 +883,7 @@ func (r *Runtime) cancelOpenOrders(ctx context.Context, stats *tickStats, userID
 	for _, order := range orders {
 		canceledCount := 0
 		if bot != nil && bot.live() {
-			canceled, err := r.cancelLiveOrder(ctx, bot, order)
+			canceled, err := r.cancelLiveOrder(ctx, bot, order, false)
 			if err != nil {
 				failures = append(failures, fmt.Errorf("cancel live order %d: %w", order.ID, err))
 				r.riskEvent(ctx, userID, botID, "risk.live_cancel_failed", "critical", "A live order could not be canceled.", map[string]any{"order_id": order.ID, "client_order_id": order.ClientOrderID})
@@ -1153,7 +1153,7 @@ func (r *Runtime) syncGrid(ctx context.Context, bot *Bot, levels []strategy.Grid
 			return nil, false, err
 		}
 		for _, order := range open {
-			canceled, err := r.cancelLiveOrder(ctx, bot, order)
+			canceled, err := r.cancelLiveOrder(ctx, bot, order, false)
 			if err != nil {
 				return nil, false, err
 			}
@@ -1271,7 +1271,7 @@ func (r *Runtime) applyCancels(ctx context.Context, bot *Bot, impl strategy.Stra
 		canceledCount := 0
 		if bot.live() {
 			liveOrder := openOrder{ID: orderID, ClientOrderID: clientID, ExchangeOrderID: exchangeOrderID, FilledQuantity: mustDecimal(filled)}
-			canceled, err := r.cancelLiveOrder(ctx, bot, liveOrder)
+			canceled, err := r.cancelLiveOrder(ctx, bot, liveOrder, false)
 			if err != nil {
 				return err
 			}
@@ -1363,6 +1363,7 @@ func (r *Runtime) placeOrders(ctx context.Context, bot *Bot, active *gridState, 
 			return 0, err
 		}
 	}
+	operatorCanceled := operatorDisarmedSequences(active)
 
 	tx, err := r.db.Begin(ctx)
 	if err != nil {
@@ -1433,7 +1434,7 @@ placementLoop:
 		if atPrice[intent.Price.String()] {
 			continue
 		}
-		if intent.GridLevelSequence != nil && atSequence[*intent.GridLevelSequence] {
+		if intent.GridLevelSequence != nil && (atSequence[*intent.GridLevelSequence] || operatorCanceled[*intent.GridLevelSequence]) {
 			continue
 		}
 

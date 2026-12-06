@@ -76,6 +76,9 @@ type LiveStore interface {
 	// ApplyLiveOrder stores an exchange order snapshot and applies any new fill
 	// to inventory. It reports whether the fill was newly applied.
 	ApplyLiveOrder(ctx context.Context, bot *Bot, orderID int64, previousFilled decimal.Decimal, remote exchange.Order) (bool, error)
+	// ApplyLiveCancel stores a confirmed operator-cancel snapshot and sets the
+	// operator-disarm marker in the same transaction.
+	ApplyLiveCancel(ctx context.Context, bot *Bot, orderID int64, previousFilled decimal.Decimal, remote exchange.Order) (bool, error)
 	// CloseMissingLiveOrder closes a local order the venue no longer knows.
 	CloseMissingLiveOrder(ctx context.Context, orderID int64, gridLevelID *int64, status, state string) error
 	// RunningLiveBotIDs returns live bots with status or open work to reconcile

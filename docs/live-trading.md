@@ -372,8 +372,13 @@ pass without the observation.
 #### Cancel
 
 Cancel one resting order from the dashboard. Confirm the exchange and the local
-row both show canceled, and confirm no replacement order appears. Record the
-order ID, the cancel response, and the post-cancel open orders.
+row both show canceled, and confirm no replacement order appears. The engine
+marks the level operator-canceled; later ticks do not replace it until a grid
+rebuild or strategy reset (paper bots may also use a running-paper reconcile). A
+plain stop/start preserves the cancel. Canceling the sell placed after a buy fill
+leaves the buy level disarmed and the remaining inventory is not auto-sold;
+rebuild or reset the grid (paper bots may reconcile) to offer that exit again.
+Record the order ID, the cancel response, and the post-cancel open orders.
 
 #### Kill switch
 

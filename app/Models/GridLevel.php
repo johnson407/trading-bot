@@ -18,6 +18,7 @@ use Illuminate\Support\Carbon;
  * @property numeric $price
  * @property OrderSide $side
  * @property GridLevelState $state
+ * @property Carbon|null $operator_canceled_at
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
  * @property-read Grid $grid
@@ -49,6 +50,7 @@ class GridLevel extends Model
         'price',
         'side',
         'state',
+        'operator_canceled_at',
     ];
 
     protected function casts(): array
@@ -58,6 +60,7 @@ class GridLevel extends Model
             'price' => 'decimal:16',
             'side' => OrderSide::class,
             'state' => GridLevelState::class,
+            'operator_canceled_at' => 'datetime',
         ];
     }
 

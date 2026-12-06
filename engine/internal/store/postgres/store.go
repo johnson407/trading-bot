@@ -182,7 +182,8 @@ func loadGrid(ctx context.Context, tx pgx.Tx, botID int64) (*runtime.GridState, 
 		           'sequence', l.sequence,
 		           'price', l.price::text,
 		           'side', l.side,
-		           'state', l.state
+		           'state', l.state,
+		           'operator_canceled', l.operator_canceled_at IS NOT NULL
 		       ) ORDER BY l.sequence) FILTER (WHERE l.id IS NOT NULL), '[]'::jsonb)
 		  FROM grids g
 		  LEFT JOIN grid_levels l ON l.grid_id = g.id
@@ -202,20 +203,22 @@ func loadGrid(ctx context.Context, tx pgx.Tx, botID int64) (*runtime.GridState, 
 	grid.SpacingVal = parseDecimal(spacingValue)
 
 	var stored []struct {
-		Sequence int    `json:"sequence"`
-		Price    string `json:"price"`
-		Side     string `json:"side"`
-		State    string `json:"state"`
+		Sequence         int    `json:"sequence"`
+		Price            string `json:"price"`
+		Side             string `json:"side"`
+		State            string `json:"state"`
+		OperatorCanceled bool   `json:"operator_canceled"`
 	}
 	if err := json.Unmarshal(levelsRaw, &stored); err != nil {
 		return nil, err
 	}
 	for _, level := range stored {
 		grid.Levels = append(grid.Levels, runtime.GridLevel{
-			Sequence: level.Sequence,
-			Price:    parseDecimal(level.Price),
-			Side:     runtime.Side(level.Side),
-			State:    runtime.LevelState(level.State),
+			Sequence:         level.Sequence,
+			Price:            parseDecimal(level.Price),
+			Side:             runtime.Side(level.Side),
+			State:            runtime.LevelState(level.State),
+			OperatorCanceled: level.OperatorCanceled,
 		})
 	}
 

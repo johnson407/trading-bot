@@ -93,7 +93,7 @@ at the top level.
 | `bot.start` | `bot_id`, `user_id` | If startable, set runtime running and begin ticks; a live start also enforces the live gate and balance. |
 | `bot.pause` | `bot_id`, `user_id` | Stop new placements; leave open orders and strategy state. |
 | `bot.stop` | `bot_id`, `user_id` | Cancel open orders; mark stopped. |
-| `order.cancel` | `bot_id`, `user_id`, `payload.order_id` | Cancel one order. |
+| `order.cancel` | `bot_id`, `user_id`, `payload.order_id` | Cancel one order and disarm its grid level until the grid is rebuilt, paper-reconciled, or reset. |
 | `kill_switch` | `user_id` | Pause every bot for the user and cancel their open orders immediately. |
 | `backtest.run` | `payload.backtest_run_id` | Execute a queued backtest run. |
 | `backtest.sweep` | `payload.backtest_sweep_id` | Execute a queued sweep. |
@@ -170,14 +170,16 @@ writing `desired_status` is enough while the engine is down. Stop of a live bot
 uses the same emergency cancel under the same conditions. `CancelBotOrders` is
 retained for that emergency path.
 
-The Laravel side of this wiring is implemented: start, pause, stop, single-order
-cancel, and the kill-switch write `desired_status` and publish their command.
-The Go engine executes those commands, including live placement when the gate is
-open. Stop and kill-switch use the emergency local cancel only when the
-heartbeat is unavailable or the publish fails. Single live-order cancellation
-continues through Laravel's retained local exchange path; paper cancellation
-goes through `order.cancel`. A closed live gate pauses the bot and records a
-risk event; it never converts the bot to paper.
+The Laravel side of this wiring is implemented: start, pause, stop, and the
+kill-switch write `desired_status` and publish their command; single-order
+cancel publishes `order.cancel` without changing `desired_status`. The Go engine
+executes those commands, including live placement when the gate is open. Stop and
+kill-switch use the emergency local cancel only when the heartbeat is unavailable
+or the publish fails. Single-order cancellation for paper and live bots goes
+through `order.cancel`; Laravel's local exchange path is only the
+kill-switch/stop emergency. The engine marks an operator-canceled level so later
+ticks do not replace it. A closed live gate pauses the bot and records a risk
+event; it never converts the bot to paper.
 
 ## Heartbeat
 
@@ -281,7 +283,8 @@ the store methods that own those writes. The PostgreSQL implementation lives in
 A confirmed structural or capital edit to a running paper bot sets
 `bots.reconcile_pending` and publishes `bot.config` with
 `{"strategy_reset": true, "reconcile": true}`. Under the per-bot lock the engine
-cancels open orders, resets the strategy state, and clears
+cancels open orders, resets the strategy state, clears the active grid's
+`operator_canceled_at` markers, and clears
 `reconcile_pending`, `cancel_retry_requested`, and `strategy_reset_pending`. If
 cancellation fails, the flags stay set, new placement is blocked, and the
 periodic reconcile retries. On success the next tick rebuilds the ladder from the

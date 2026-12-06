@@ -126,6 +126,24 @@ UPDATE bots
  WHERE reconcile_pending = true;
 ```
 
+Releases that add `grid_levels.operator_canceled_at` (the operator-cancel
+disarm marker) require a three-step sequence:
+
+1. Run the migration from a one-off new application container while the old app
+   and engine continue serving.
+2. Deploy the new engine image.
+3. Deploy the new application image that publishes engine-owned live cancels.
+
+Do not put the new app into service before the new engine: during that window
+the old engine would cancel a live order at the venue, ignore the operator
+marker, and allow the next tick to replace it. Keep live bots stopped or the
+live gate closed during the window. On rollback, deploy the previous application
+image first (restoring the direct cancel), then the previous engine. The
+previous engine ignores the marker and may re-place at an operator-canceled level
+on its next tick; keep affected bots stopped or kill-switched until the forward
+image is redeployed, then rebuild or reset the grid (paper bots may reconcile)
+before resuming.
+
 ## Live-trading preflight
 
 Live trading is disabled by default. The production gate, the pre-deploy rule,

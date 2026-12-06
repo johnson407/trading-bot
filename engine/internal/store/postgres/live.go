@@ -178,6 +178,16 @@ func (s *Store) LoadRiskLimits(ctx context.Context, botID, userID int64) (int, d
 // ApplyLiveOrder stores an exchange order snapshot and applies any new fill to
 // inventory. It reports whether the fill was newly applied.
 func (s *Store) ApplyLiveOrder(ctx context.Context, bot *runtime.Bot, orderID int64, previousFilled decimal.Decimal, remote exchange.Order) (bool, error) {
+	return s.applyLiveOrder(ctx, bot, orderID, previousFilled, remote, false)
+}
+
+// ApplyLiveCancel applies a confirmed operator cancel snapshot and records the
+// operator-disarm marker in the same transaction as the order status.
+func (s *Store) ApplyLiveCancel(ctx context.Context, bot *runtime.Bot, orderID int64, previousFilled decimal.Decimal, remote exchange.Order) (bool, error) {
+	return s.applyLiveOrder(ctx, bot, orderID, previousFilled, remote, true)
+}
+
+func (s *Store) applyLiveOrder(ctx context.Context, bot *runtime.Bot, orderID int64, previousFilled decimal.Decimal, remote exchange.Order, operatorCancel bool) (bool, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return false, err
@@ -246,7 +256,16 @@ func (s *Store) ApplyLiveOrder(ctx context.Context, bot *runtime.Bot, orderID in
 		}
 	}
 
-	if _, err := tx.Exec(ctx,
+	if operatorCancel && change.GridState == "canceled" {
+		if _, err := tx.Exec(ctx,
+			`UPDATE grid_levels
+			    SET state = $2::text, operator_canceled_at = now(), updated_at = now()
+			  WHERE id = (SELECT grid_level_id FROM orders WHERE id = $1)`,
+			change.OrderID, change.GridState,
+		); err != nil {
+			return false, err
+		}
+	} else if _, err := tx.Exec(ctx,
 		`UPDATE grid_levels SET state = $2::text, updated_at = now()
 		 WHERE id = (SELECT grid_level_id FROM orders WHERE id = $1)`,
 		change.OrderID, change.GridState,
