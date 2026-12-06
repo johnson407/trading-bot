@@ -287,6 +287,16 @@ func (r *Runtime) applyStatus(ctx context.Context, command protocol.Envelope, st
 				return err
 			}
 		}
+
+		if bot.Status != "running" {
+			paused, err := r.guardOffMarketStart(ctx, bot)
+			if err != nil {
+				return err
+			}
+			if paused {
+				return nil
+			}
+		}
 	}
 
 	// A stopped bot may be started again: desired_status is the intent and
@@ -1064,6 +1074,25 @@ func (r *Runtime) autoResumeStalePausedBots(ctx context.Context) error {
 			continue
 		}
 		if err := r.withBotLock(ctx, candidate.id, func(ctx context.Context) error {
+			bot, err := r.loadBot(ctx, candidate.id)
+			if err != nil {
+				if errors.Is(err, pgx.ErrNoRows) {
+					return nil
+				}
+				return err
+			}
+			if bot.Status != "paused" || bot.DesiredStatus != "running" {
+				return nil
+			}
+			paused, err := r.guardOffMarketStart(ctx, bot)
+			if err != nil {
+				return err
+			}
+			if paused {
+				delete(r.autoResumeBots, candidate.id)
+				return nil
+			}
+
 			tag, err := r.db.Exec(ctx,
 				`UPDATE bots
 				    SET status = 'running', pause_reason = NULL, pause_reason_recorded_at = NULL,
@@ -1223,7 +1252,14 @@ func (r *Runtime) applyDesired(ctx context.Context, botID int64) error {
 				return r.pause(ctx, nil, bot, pauseCauseLiveGate, "Live start refused: "+err.Error(), "bot.live_start_refused", "risk.live_start_refused", "critical")
 			}
 		}
-		_, err := r.db.Exec(ctx,
+		paused, err := r.guardOffMarketStart(ctx, bot)
+		if err != nil {
+			return err
+		}
+		if paused {
+			return nil
+		}
+		_, err = r.db.Exec(ctx,
 			`UPDATE bots
 			    SET status = 'running', last_tick_at = NULL, last_successful_tick_at = now(),
 			        consecutive_failures = 0, last_error = NULL,

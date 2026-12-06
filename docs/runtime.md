@@ -144,7 +144,9 @@ strategy-stop, tick-failure, unsupported-exchange, or user pause never resumes
 automatically; an operator must start it again. The one exception is startup recovery: once per
 engine process, after pending cancellation/reconcile/strategy-reset cleanup and
 before the stale check, a non-archived paper Binance bot whose recorded pause
-cause is `stale_tick` is resumed with a fresh first-tick grace. The first pass
+cause is `stale_tick` is resumed with a fresh first-tick grace; if its
+initialized ladder is off scale from a fresh mark, the off-market guard pauses
+it with `grid_off_market` instead. The first pass
 captures the startup candidates and later passes only retry that set, so a bot
 that goes stale after startup stays paused. A bot with a pending cleanup flag
 does not resume until that cleanup succeeds. Live bots, every safety pause, and
@@ -201,8 +203,8 @@ backtests. The `backtests` supervisor was removed in phase 7; do not add it back
   are `bot_id`, `correlation_id`, `outcome`, `duration_ms`,
   `orders_placed`, `orders_canceled`, `paper_fills`, `live_fills`,
   `grids_created`, `grids_matched`, `grids_replaced`, `levels_created`,
-  `levels_matched`, and `levels_replaced`. A failed tick also carries
-  `failure_type`.
+  `levels_matched`, `levels_replaced`, and `crossed_intents`. A failed tick also
+  carries `failure_type`; a paused tick also carries `pause_cause`.
 - `outcome` is one of `completed`, `paused`, `failed`, or `panicked`. A tick
   that pauses a bot reports `paused`; a panic is logged before the panic is
   re-raised.

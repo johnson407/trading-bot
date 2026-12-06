@@ -15,6 +15,7 @@ it('exposes alert defaults and a complete incident catalog', function () {
         'risk.reconciliation_conflict' => 'critical',
         'risk.live_trading_disabled' => 'critical',
         'risk.stale_bot' => 'warning',
+        'risk.grid_off_market' => 'critical',
         'kill_switch.activated' => 'critical',
         'risk.daily_loss_cancel_failed' => 'critical',
         'risk.kill_switch_cancel_failed' => 'critical',

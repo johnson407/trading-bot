@@ -38,6 +38,10 @@ return [
             'severity' => 'warning',
             'title' => 'Bot tick loop stale',
         ],
+        'risk.grid_off_market' => [
+            'severity' => 'critical',
+            'title' => 'Grid center off market',
+        ],
         'kill_switch.activated' => [
             'severity' => 'critical',
             'title' => 'Kill switch activated',

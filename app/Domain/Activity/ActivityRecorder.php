@@ -51,6 +51,7 @@ class ActivityRecorder
         'exchange.failure_threshold',
         'order.canceled',
         'order.cancel_failed',
+        'order.crossed_level',
         'order.filled',
         'order.level_missing',
         'order.min_amount',

@@ -18,6 +18,7 @@ const (
 	pauseCauseLiveGate            pauseCause = "live_gate"
 	pauseCauseStrategyStop        pauseCause = "strategy_stop"
 	pauseCauseUnsupportedExchange pauseCause = "unsupported_exchange"
+	pauseCauseGridOffMarket       pauseCause = "grid_off_market"
 	pauseCauseUser                pauseCause = "user"
 )
 
@@ -33,6 +34,7 @@ func (c pauseCause) valid() bool {
 		pauseCauseLiveGate,
 		pauseCauseStrategyStop,
 		pauseCauseUnsupportedExchange,
+		pauseCauseGridOffMarket,
 		pauseCauseUser:
 		return true
 	default:

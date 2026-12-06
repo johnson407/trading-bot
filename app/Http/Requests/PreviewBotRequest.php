@@ -7,6 +7,7 @@ use App\Domain\Grid\PresetResolver;
 use App\Domain\Grid\ValueObjects\GridPlanRequest;
 use App\Domain\Risk\RiskLimitService;
 use App\Domain\Strategy\StrategyRegistry;
+use App\Domain\Support\Decimal;
 use App\Domain\Support\Symbol;
 use App\Http\Requests\Concerns\BuildsStrategyConfiguration;
 use App\Http\Requests\Concerns\PreparesSourceBacktestBot;
@@ -130,6 +131,27 @@ class PreviewBotRequest extends FormRequest
         return Bot::query()
             ->where('user_id', $this->user()?->id)
             ->find($this->integer('bot_id'));
+    }
+
+    public function centerUnchanged(): bool
+    {
+        $bot = $this->previewBot();
+
+        if (! $bot instanceof Bot || ! $this->filled('center_price')) {
+            return false;
+        }
+
+        $stored = $bot->strategyConfig?->configuration['center_price'] ?? null;
+
+        if ($stored === null) {
+            return false;
+        }
+
+        try {
+            return Decimal::of((string) $this->input('center_price'))->equals((string) $stored);
+        } catch (Throwable) {
+            return false;
+        }
     }
 
     /**

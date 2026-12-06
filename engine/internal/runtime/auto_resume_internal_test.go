@@ -213,6 +213,7 @@ func TestAutoResumeSafetyMatrix(t *testing.T) {
 	add("reconciliation pause", autoResumeBotOptions{pauseReason: pauseCausePtr(pauseCauseReconciliation.String()), fresh: true})
 	add("live-gate pause", autoResumeBotOptions{pauseReason: pauseCausePtr(pauseCauseLiveGate.String()), fresh: true})
 	add("strategy-stop pause", autoResumeBotOptions{pauseReason: pauseCausePtr(pauseCauseStrategyStop.String()), fresh: true})
+	add("off-market grid pause", autoResumeBotOptions{pauseReason: pauseCausePtr(pauseCauseGridOffMarket.String()), fresh: true})
 	add("user pause", autoResumeBotOptions{pauseReason: pauseCausePtr(pauseCauseUser.String()), fresh: true})
 	add("legacy null cause", autoResumeBotOptions{})
 	add("stale provenance", autoResumeBotOptions{pauseReason: pauseCausePtr(pauseCauseStaleTick.String()), fresh: false})
@@ -305,6 +306,7 @@ func TestPauseWritesCauseAndRecordedTime(t *testing.T) {
 		pauseCauseLiveGate,
 		pauseCauseStrategyStop,
 		pauseCauseUnsupportedExchange,
+		pauseCauseGridOffMarket,
 		pauseCauseUser,
 	}
 	for _, cause := range causes {

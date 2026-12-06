@@ -150,3 +150,25 @@ func TestTickStatsLogsCounters(t *testing.T) {
 		}
 	}
 }
+
+func TestTickStatsLogsPauseCauseAndCrossedIntents(t *testing.T) {
+	start := time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC)
+	var logs bytes.Buffer
+	rt := tickStatsTestRuntime(&logs, start.Add(time.Second))
+	stats := newTickStats(9, start)
+	stats.markPaused()
+	stats.pauseCause = "grid_off_market"
+	stats.crossedIntents = 3
+
+	stats.finish(rt, nil, nil)
+
+	lines := tickCompletionLines(logs.String())
+	if len(lines) != 1 {
+		t.Fatalf("want one completion record, got %d:\n%s", len(lines), logs.String())
+	}
+	for _, want := range []string{"outcome=paused", "pause_cause=grid_off_market", "crossed_intents=3"} {
+		if !strings.Contains(lines[0], want) {
+			t.Errorf("completion record missing %q:\n%s", want, lines[0])
+		}
+	}
+}

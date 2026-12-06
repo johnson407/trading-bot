@@ -172,7 +172,10 @@ class StoreBotRequest extends FormRequest
         $symbol = (string) $this->input('symbol');
         $exchange = (string) $this->input('exchange');
 
-        $market ??= app(MarketDataResolver::class)->cached($exchange, $symbol);
+        // Creation always sets the center, so resolve once when the preview
+        // cache is cold. A failed public fetch returns null and skips the
+        // market-relative checks; the runtime guard remains authoritative.
+        $market ??= app(MarketDataResolver::class)->resolve($exchange, $symbol);
 
         return new GridPlanRequest(
             strategyKey: (string) $this->input('strategy_key'),

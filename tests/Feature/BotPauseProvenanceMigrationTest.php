@@ -54,6 +54,17 @@ it('rejects a pause cause outside the fixed set', function () {
     ]))->toThrow(QueryException::class);
 });
 
+it('accepts the off-market grid pause cause', function () {
+    $bot = Bot::factory()->create();
+
+    DB::table('bots')->where('id', $bot->id)->update([
+        'pause_reason' => 'grid_off_market',
+        'pause_reason_recorded_at' => now(),
+    ]);
+
+    expect($bot->fresh()->pause_reason)->toBe('grid_off_market');
+});
+
 it('does not mass assign engine-owned pause provenance', function () {
     $bot = Bot::create([
         'user_id' => User::factory()->create()->id,

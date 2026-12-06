@@ -66,13 +66,15 @@ A cancellation failure during the exit is recorded as `risk.cancel_failed` and d
 
 ## Manual liquidation on safety pauses
 
-Every automatic safety pause is cancel-only. The covered causes are daily loss, protective exit, exchange failure threshold, repeated tick failure, stale tick, a closed live-trading gate, reconciliation conflict, strategy stop, unsupported exchange, and the kill switch. For every cause the engine:
+Every automatic safety pause is cancel-only. The covered causes are daily loss, protective exit, exchange failure threshold, repeated tick failure, stale tick, a closed live-trading gate, reconciliation conflict, strategy stop, unsupported exchange, an off-market grid center, and the kill switch. For every cause the engine:
 
 - cancels pending, open, and partially filled orders;
 - submits no market, liquidation, or compensating order;
 - leaves base and quote inventory unchanged.
 
 If a live cancellation fails, the affected order remains open and the engine records a cancellation-retry marker so the next reconciliation retries it. The policy is still cancel-only: it never substitutes a market, liquidation, or compensating order.
+
+An off-market center guard pauses with `grid_off_market` before the first ladder of a fresh or reset bot, and on start/resume when an initialized ladder's current center is at least 10x from a fresh stored mark. It writes one `risk.grid_off_market` event with the center, market, and ratio; the bot remains paused until an operator explicitly starts it.
 
 A partial fill that races the cancel keeps its filled quantity in inventory; the unfilled remainder is canceled and retained. Inventory changes only when an exchange fill is applied, never because a bot paused.
 

@@ -11,7 +11,9 @@ import (
 	"strings"
 
 	"github.com/johnson407/trading-bot/engine/internal/decimal"
+	"github.com/johnson407/trading-bot/engine/internal/gridguard"
 	"github.com/johnson407/trading-bot/engine/internal/strategy"
+	symbolpkg "github.com/johnson407/trading-bot/engine/internal/symbol"
 )
 
 const centerPriceBand = "0.5"
@@ -196,7 +198,7 @@ func Evaluate(request Request) Response {
 
 	problems := precisionProblems
 	problems = append(problems, minimumProblems(request, levels, orderQuantity)...)
-	problems = append(problems, warningProblems(request, center, orderCount, buyNotional, sellNotional, baseInventory)...)
+	problems = append(problems, planProblems(request, center, orderCount, buyNotional, sellNotional, baseInventory)...)
 
 	response := Response{
 		StrategyKey:   request.StrategyKey,
@@ -395,7 +397,7 @@ func minimumProblems(request Request, levels []Level, orderQuantity decimal.Deci
 	return problems
 }
 
-func warningProblems(
+func planProblems(
 	request Request,
 	center decimal.Decimal,
 	orderCount int,
@@ -439,16 +441,29 @@ func warningProblems(
 
 	if request.MarketPrice != nil && center.IsPositive() {
 		if marketPrice, err := decimal.Of(request.MarketPrice); err == nil && marketPrice.IsPositive() {
-			difference, err := center.Sub(marketPrice).Abs().Div(marketPrice)
-			if err == nil && difference.GreaterThan(decimal.MustParse(centerPriceBand)) {
-				percentage, err := difference.Mul(decimal.FromInt(100)).Round(2, decimal.RoundHalfUp)
-				if err == nil {
-					problems = append(problems, Problem{
-						Code:     "plan.center_price_band",
-						Field:    field("center_price"),
-						Message:  fmt.Sprintf("The center price is %s%% away from the latest market price of %s.", percentage.String(), marketPrice.String()),
-						Severity: "warning",
-					})
+			ratio, offScale := gridguard.OffScale(center, marketPrice)
+			if offScale {
+				quote, _ := symbolpkg.Quote(request.Symbol)
+				if quote == "" {
+					quote = "the quote asset"
+				}
+				problems = append(problems, Problem{
+					Code:    "plan.center_price_scale",
+					Field:   field("center_price"),
+					Message: fmt.Sprintf("The center price %s is %sx the latest market price of %s for %s. Check the decimal places or whether the center price uses the wrong quote asset (%s).", center.String(), ratio.String(), marketPrice.String(), request.Symbol, quote),
+				})
+			} else {
+				difference, err := center.Sub(marketPrice).Abs().Div(marketPrice)
+				if err == nil && difference.GreaterThan(decimal.MustParse(centerPriceBand)) {
+					percentage, err := difference.Mul(decimal.FromInt(100)).Round(2, decimal.RoundHalfUp)
+					if err == nil {
+						problems = append(problems, Problem{
+							Code:     "plan.center_price_band",
+							Field:    field("center_price"),
+							Message:  fmt.Sprintf("The center price is %s%% away from the latest market price of %s.", percentage.String(), marketPrice.String()),
+							Severity: "warning",
+						})
+					}
 				}
 			}
 		}

@@ -124,15 +124,35 @@ engine evaluation endpoint:
 
 - **Errors stop saving.** These are setups that cannot run: geometric spacing >= 1,
   non-positive or duplicate level prices, prices or quantities that round to zero
-  at the market's precision, and an order below the exchange minimum amount or
-  notional when market data is available. Prices and quantities are truncated to
-  the market's precision before those minimum checks, matching the values a live
-  exchange would accept. Missing market data is not an error.
+  at the market's precision, an order below the exchange minimum amount or
+  notional when market data is available, and a center price at least 10x above
+  or below the latest market price (`plan.center_price_scale`). The scale error
+  names the market price, the ratio, and the quote asset so a decimal-place or
+  wrong-quote mistake is obvious. Prices and quantities are truncated to the
+  market's precision before those minimum checks, matching the values a live
+  exchange would accept. Missing market data is not an error: a save without a
+  warm preview cache resolves market data once for this check, and a failed
+  fetch skips it.
 - **Advisories never stop saving.** These are setups that can run but deserve a
   look: more orders than `max_open_orders`, buy notional above
-  `max_position_notional`, a center price more than 50% away from the market, and
-  sells that no inventory funds yet. The risk layer still rejects individual
-  orders at tick time, so an advisory is not a promise that every level fills.
+  `max_position_notional`, a center price more than 50% away from the market but
+  less than the 10x off-scale threshold (`plan.center_price_band`), and sells
+  that no inventory funds yet. The risk layer still rejects individual orders at
+  tick time, so an advisory is not a promise that every level fills. An
+  off-scale center suppresses the band advisory so the same setup produces one
+  blocking error instead of two messages.
+- **Crossed intents are not placed.** Before placing a ladder, the engine drops
+  any buy whose limit is at or above the current market and any sell whose limit
+  is at or below it. This applies to paper, live, and replay. A skipped level is
+  retried on a later tick if it is no longer crossed and still has no open order.
+  Resting orders that later become crossed still fill through the normal
+  matching rule. Each tick with skips records one aggregated
+  `order.crossed_level` warning and a `crossed_intents` count.
+- An update that leaves the stored center unchanged is exempt from the
+  blocking scale error, so name, fee, and tick-interval edits of a bot whose
+  center has become stale still save. The edit preview shows the same condition
+  as the `plan.center_price_band` advisory instead of the scale error. A changed
+  center is always checked.
 - Risk limits are read without creating a row, so previewing never changes account
   settings.
 
