@@ -952,3 +952,56 @@ it('rechecks authorization under the lock when a stale model is no longer editab
 
     expect($bot->fresh()->name)->toBe('Old name');
 });
+
+it('allows an unrelated edit of a stored off-scale center without dropping the advisory', function () {
+    $user = User::factory()->create();
+    $bot = updatableBot($user);
+
+    try {
+        app(MarketDataResolver::class)->prime('binance', MarketData::make('BTC/USDT', '1'));
+
+        $this->actingAs($user)
+            ->patch(route('bots.update', $bot), updatePayload([
+                'name' => 'Renamed stale bot',
+                'center_price' => '50000',
+            ]))
+            ->assertRedirect(route('bots.show', $bot))
+            ->assertSessionHasNoErrors();
+
+        $preview = $this->actingAs($user)->postJson(route('bots.preview'), array_merge([
+            'bot_id' => $bot->id,
+            'exchange' => 'binance',
+            'symbol' => 'BTC/USDT',
+            'strategy_key' => 'simple-grid',
+        ], updatePayload([
+            'name' => 'Renamed stale bot',
+            'center_price' => '50000',
+        ])));
+
+        $preview->assertOk()->assertJsonPath('errors', []);
+        expect(array_column($preview->json('warnings'), 'code'))->toContain('plan.center_price_band');
+
+        expect($bot->fresh()->name)->toBe('Renamed stale bot');
+    } finally {
+        Cache::flush();
+    }
+});
+
+it('rejects a changed center on an update when it is off scale', function () {
+    $user = User::factory()->create();
+    $bot = updatableBot($user);
+
+    try {
+        app(MarketDataResolver::class)->prime('binance', MarketData::make('BTC/USDT', '1'));
+
+        $this->actingAs($user)
+            ->patch(route('bots.update', $bot), updatePayload([
+                'center_price' => '100000',
+            ]))
+            ->assertSessionHasErrors('center_price');
+
+        expect($bot->fresh()->name)->toBe('Old name');
+    } finally {
+        Cache::flush();
+    }
+});

@@ -9,6 +9,7 @@ import (
 
 	"github.com/johnson407/trading-bot/engine/internal/decimal"
 	"github.com/johnson407/trading-bot/engine/internal/execution"
+	"github.com/johnson407/trading-bot/engine/internal/gridguard"
 	"github.com/johnson407/trading-bot/engine/internal/strategy"
 	symbolpkg "github.com/johnson407/trading-bot/engine/internal/symbol"
 )
@@ -463,6 +464,9 @@ func (e *Engine) placeIntents(
 	market decimal.Decimal,
 ) {
 	for _, intent := range strategy.SortOrderIntents(intents, market) {
+		if gridguard.Crossed(string(intent.Side), intent.Price, market) {
+			continue
+		}
 		if book.HasOpenAtPrice(intent.Price) {
 			continue
 		}

@@ -44,9 +44,14 @@ The system SHALL maintain at most one open order per grid level and SHALL place 
 - **WHEN** the open-order limit or available capital cannot fund every intent
 - **THEN** the intents closest to the market price are placed first, regardless of side
 
+#### Scenario: Crossed intent is not placed
+
+- **WHEN** a level's limit intent is already marketable at the current market price
+- **THEN** the system skips it under the crossed-intent rule and places no order for that level
+
 ### Requirement: Fill handling
 
-When an order fills, the system SHALL record the fill, close the order, update inventory, and place an order on the side opposite the fill at the adjacent level defined by the strategy. The adjacent level's configured side SHALL NOT determine the order side. A fill that was already recorded SHALL be ignored without changing inventory or creating another order.
+When an order fills, the system SHALL record the fill, close the order, update inventory, and place an order on the side opposite the fill at the adjacent level defined by the strategy. The adjacent level's configured side SHALL NOT determine the order side. A fill that was already recorded SHALL be ignored without changing inventory or creating another order. If the post-fill intent is already crossed, the crossed-intent rule SHALL apply and no order SHALL be placed.
 
 #### Scenario: Buy fill places a sell order
 
@@ -68,10 +73,44 @@ When an order fills, the system SHALL record the fill, close the order, update i
 - **WHEN** a sell fills at a level whose adjacent lower level is configured as a sell level
 - **THEN** the system places a buy order at that adjacent lower level, not another sell
 
+#### Scenario: Crossed post-fill intent is skipped
+
+- **WHEN** the opposite-side intent after a fill is already marketable at the current market price
+- **THEN** the system records the fill but places no post-fill order
+
 #### Scenario: Duplicate fill is ignored
 
 - **WHEN** the system receives a fill notification whose exchange identifier matches an already recorded fill
 - **THEN** the duplicate is ignored and inventory and open orders are unchanged
+
+### Requirement: Crossed limit intents are not placed
+
+Per-level placement SHALL skip a limit intent already crossed by the current market price: a buy at or above the market, or a sell at or below it. The engine SHALL count skipped intents in the tick completion record and record one aggregated `order.crossed_level` warning per tick with the count and sample levels. A skipped intent SHALL be re-evaluated later. Matching of an already-resting order that later becomes crossed SHALL NOT change.
+
+#### Scenario: Moderately off-center buy ladder is not filled at market
+
+- **WHEN** an initialized grid's buy levels sit near `0.0198` while the market price is `0.009897`
+- **THEN** the engine skips the crossed buy intents, places no fill at market, and records one aggregated crossed-level warning for the tick
+
+#### Scenario: Crossed sell intent is skipped
+
+- **WHEN** a sell intent's limit is at or below the current market price
+- **THEN** the engine skips that sell intent and does not place it as a marketable sell
+
+#### Scenario: Resting order still fills when the market crosses it
+
+- **WHEN** an order was placed when it was not crossed and the market later moves through its limit
+- **THEN** the existing fill rule applies and the order fills at the better of its limit and the observed price
+
+#### Scenario: Skipped intent is retried on a later tick
+
+- **WHEN** the market moves so a previously skipped intent is no longer crossed
+- **THEN** the engine places that intent on a later tick if its level still has no open order
+
+#### Scenario: Live venue receives no crossed order
+
+- **WHEN** a live bot's intent is already crossed by the market at placement time
+- **THEN** the engine sends no order to the exchange and records the same aggregated crossed-level warning
 
 ### Requirement: Take-profit quantity after a buy fill
 

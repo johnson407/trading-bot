@@ -328,3 +328,35 @@ func mustDecimal(t *testing.T, value string) decimal.Decimal {
 
 	return parsed
 }
+
+func TestPlaceIntentsSkipsCrossedLevels(t *testing.T) {
+	engine := NewEngine()
+	book := NewSimulatedOrderBook("USDT")
+	portfolio := NewInMemoryPortfolio(mustDecimal(t, "10000"))
+	portfolio.Base = mustDecimal(t, "100")
+	portfolio.AverageEntry = mustDecimal(t, "100")
+	riskGuard := NewBacktestRiskGuard(RiskLimits{
+		MaxPositionNotional: mustDecimal(t, "100000"),
+		MaxOpenOrders:       20,
+		DailyLossLimit:      mustDecimal(t, "1000"),
+	}, mustDecimal(t, "0"))
+
+	engine.placeIntents(testIntents(testLevels("80", "90", "110", "120")), book, riskGuard, portfolio, 0, mustDecimal(t, "85"))
+
+	open := book.OpenOrders()
+	prices := make(map[string]bool, len(open))
+	for _, order := range open {
+		prices[order.Price.String()] = true
+	}
+	if prices["90"] {
+		t.Fatalf("crossed buy at 90 was placed: %+v", open)
+	}
+	for _, want := range []string{"80", "110", "120"} {
+		if !prices[want] {
+			t.Fatalf("missing uncrossed order at %s: %+v", want, open)
+		}
+	}
+	if len(open) != 3 {
+		t.Fatalf("open orders = %d, want 3", len(open))
+	}
+}

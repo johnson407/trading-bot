@@ -17,7 +17,7 @@ uses(RefreshDatabase::class);
 
 function sourceBotMarket(): FakeExchangeClient
 {
-    $fake = new FakeExchangeClient(price: '50000');
+    $fake = new FakeExchangeClient(price: '100');
 
     app()->instance(
         ExchangeClientFactory::class,
@@ -383,7 +383,7 @@ it('keeps dynamic-grid spacing out of the saved configuration', function () {
     $snapshot['strategy'] = [
         'key' => 'dynamic-grid',
         'configuration' => [
-            'center_price' => '50000',
+            'center_price' => '5000',
             'levels_per_side' => 2,
             'spacing_type' => 'arithmetic',
             'spacing_value' => '0',
@@ -400,7 +400,8 @@ it('keeps dynamic-grid spacing out of the saved configuration', function () {
         'strategy_key' => 'dynamic-grid',
         'config_snapshot' => $snapshot,
     ]);
-    sourceBotMarket();
+    $fake = sourceBotMarket();
+    $fake->price = '5000';
 
     $this->actingAs($user)
         ->post(route('bots.store'), [
@@ -413,6 +414,24 @@ it('keeps dynamic-grid spacing out of the saved configuration', function () {
 
     expect($bot->strategyConfig->configuration['spacing_value'])->toBe('0')
         ->and(BacktestComparison::make($bot, $run, '0', 0)->toArray()['modified'])->toBeFalse();
+});
+
+it('rejects a source-backed bot whose snapshot center is off scale', function () {
+    $user = User::factory()->create();
+    $base = BacktestRun::factory()->for($user)->completedSource()->create();
+    $snapshot = $base->config_snapshot;
+    $snapshot['strategy']['configuration']['center_price'] = '50000';
+
+    $run = BacktestRun::factory()->for($user)->completedSource()->create([
+        'config_snapshot' => $snapshot,
+    ]);
+    sourceBotMarket();
+
+    $this->actingAs($user)
+        ->post(route('bots.store'), ['source_backtest_run_id' => $run->id])
+        ->assertSessionHasErrors('center_price');
+
+    expect(Bot::where('user_id', $user->id)->count())->toBe(0);
 });
 
 it('does not mark sweep-derived bots as modified', function () {

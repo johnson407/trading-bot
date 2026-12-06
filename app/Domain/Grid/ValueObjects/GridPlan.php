@@ -73,6 +73,46 @@ final readonly class GridPlan
         );
     }
 
+    /**
+     * The update exemption lets an edit whose stored center is unchanged save
+     * even when that center is now off scale. Surface the same condition as the
+     * non-blocking band advisory instead of the scale error, so the operator
+     * still sees why the ladder may not behave as expected.
+     */
+    public function withStoredCenterExemption(): self
+    {
+        $problems = [];
+
+        foreach ($this->problems as $problem) {
+            if ($problem->code === 'plan.center_price_scale') {
+                $problems[] = new GridPlanProblem(
+                    code: 'plan.center_price_band',
+                    field: $problem->field,
+                    message: $problem->message,
+                    severity: GridPlanProblemSeverity::Warning,
+                );
+
+                continue;
+            }
+
+            $problems[] = $problem;
+        }
+
+        return new self(
+            strategyKey: $this->strategyKey,
+            levels: $this->levels,
+            problems: $problems,
+            centerPrice: $this->centerPrice,
+            orderQuantity: $this->orderQuantity,
+            spacingType: $this->spacingType,
+            spacingValue: $this->spacingValue,
+            levelsPerSide: $this->levelsPerSide,
+            orderCount: $this->orderCount,
+            buyNotional: $this->buyNotional,
+            sellNotional: $this->sellNotional,
+        );
+    }
+
     /** @return list<GridPlanProblem> */
     public function errors(): array
     {

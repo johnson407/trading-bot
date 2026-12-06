@@ -291,6 +291,61 @@ func TestEvaluateRejectsUnknownStrategyWithoutPanicking(t *testing.T) {
 	}
 }
 
+func TestEvaluateRejectsOffScaleCenterAndSuppressesTheBandAdvisory(t *testing.T) {
+	request := simpleGridRequest()
+	request.MarketPrice = "0.009897"
+	request.Symbol = "BNB/BTC"
+
+	response := plan.Evaluate(request)
+
+	if got := codes(response.Errors); len(got) != 1 || got[0] != "plan.center_price_scale" {
+		t.Fatalf("errors = %v, want exactly plan.center_price_scale", got)
+	}
+	if response.Errors[0].Field == nil || *response.Errors[0].Field != "center_price" {
+		t.Errorf("field = %v, want center_price", response.Errors[0].Field)
+	}
+	if !strings.Contains(response.Errors[0].Message, "BTC") || !strings.Contains(response.Errors[0].Message, "0.009897") {
+		t.Errorf("message = %q, want quote and market hints", response.Errors[0].Message)
+	}
+	if contains(codes(response.Warnings), "plan.center_price_band") {
+		t.Errorf("warnings = %v, want the band advisory suppressed", codes(response.Warnings))
+	}
+}
+
+func TestEvaluateKeepsTheBandAdvisoryBelowTheOffScaleThreshold(t *testing.T) {
+	request := simpleGridRequest()
+	request.MarketPrice = "10000"
+
+	response := plan.Evaluate(request)
+
+	if len(response.Errors) != 0 {
+		t.Fatalf("errors = %+v, want none", response.Errors)
+	}
+	if !contains(codes(response.Warnings), "plan.center_price_band") {
+		t.Fatalf("warnings = %v, want plan.center_price_band", codes(response.Warnings))
+	}
+}
+
+func TestEvaluateSkipsTheScaleCheckWithoutMarketData(t *testing.T) {
+	request := simpleGridRequest()
+
+	response := plan.Evaluate(request)
+
+	if len(response.Errors) != 0 || contains(codes(response.Warnings), "plan.center_price_band") {
+		t.Fatalf("problems = errors %+v warnings %+v, want no scale or band problem without market data", response.Errors, response.Warnings)
+	}
+}
+
+func contains(values []string, want string) bool {
+	for _, value := range values {
+		if value == want {
+			return true
+		}
+	}
+
+	return false
+}
+
 func TestHandlerRequiresTokenAndRejectsMalformedJSON(t *testing.T) {
 	handler := plan.NewHandler("secret", nil)
 

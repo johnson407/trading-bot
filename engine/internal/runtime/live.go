@@ -76,6 +76,9 @@ type intentOrder struct {
 type IntentOrder = intentOrder
 
 func (r *Runtime) placeLiveOrders(ctx context.Context, bot *Bot, active *gridState, intents []strategy.OrderIntent, snapshotOpen []openOrder, snapshotLimits *RiskLimits) (int, error) {
+	// placeOrders already filters before dispatch; keep the filter here as well
+	// so direct callers cannot bypass the crossed-intent rule. It is idempotent.
+	intents = r.filterCrossedIntents(ctx, bot, intents)
 	return r.liveExecutor.place(ctx, r, bot, active, intents, snapshotOpen, snapshotLimits)
 }
 

@@ -170,6 +170,10 @@ class BotController extends Controller
             ], 503);
         }
 
+        if ($request->centerUnchanged()) {
+            $plan = $plan->withStoredCenterExemption();
+        }
+
         $limits = $request->effectiveLimits();
         $market = $markets->cached((string) $request->input('exchange'), (string) $request->input('symbol'));
 

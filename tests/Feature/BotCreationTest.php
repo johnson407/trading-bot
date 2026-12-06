@@ -1,5 +1,6 @@
 <?php
 
+use App\Domain\Exchange\Contracts\ExchangeClient;
 use App\Domain\Exchange\ValueObjects\MarketData;
 use App\Http\Requests\StoreBotRequest;
 use App\Models\Bot;
@@ -8,10 +9,12 @@ use App\Models\Order;
 use App\Models\StrategyConfig;
 use App\Models\User;
 use App\Services\Engine\GridPlanClient;
+use App\Services\Exchange\ExchangeClientFactory;
 use App\Services\Exchange\MarketDataResolver;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
 use Inertia\Testing\AssertableInertia as Assert;
+use Tests\Fixtures\FakeExchangeClient;
 
 uses(RefreshDatabase::class);
 
@@ -406,13 +409,18 @@ it('rejects an order below the exchange minimum when market data is cached', fun
     'minimum notional' => [MarketData::make('BTC/USDT', '50000', minNotional: '1000')],
 ]);
 
-it('rejects a level price or quantity that rounds to zero at market precision', function (array $overrides, string $field) {
+it('rejects a level price or quantity that rounds to zero at market precision', function (
+    array $overrides,
+    string $field,
+    int $pricePrecision,
+    int $amountPrecision,
+) {
     $user = User::factory()->create();
 
     try {
         app(MarketDataResolver::class)->prime(
             'binance',
-            MarketData::make('BTC/USDT', '100', pricePrecision: 0, amountPrecision: 0),
+            MarketData::make('BTC/USDT', '0.03', pricePrecision: $pricePrecision, amountPrecision: $amountPrecision),
         );
 
         $this->actingAs($user)
@@ -424,8 +432,18 @@ it('rejects a level price or quantity that rounds to zero at market precision', 
         Cache::flush();
     }
 })->with([
-    'price' => [['center_price' => '0.03', 'spacing_value' => '0.01', 'level_count' => 2], 'spacing_value'],
-    'quantity' => [['order_quantity' => '0.4'], 'order_quantity'],
+    'price' => [
+        ['center_price' => '0.03', 'spacing_value' => '0.01', 'level_count' => 2],
+        'spacing_value',
+        0,
+        8,
+    ],
+    'quantity' => [
+        ['center_price' => '0.03', 'spacing_value' => '0.001', 'level_count' => 2, 'order_quantity' => '0.4'],
+        'order_quantity',
+        8,
+        0,
+    ],
 ]);
 
 it('creates a bot when the plan only produces advisories', function () {
@@ -652,7 +670,62 @@ it('rejects a cleared stale center price on the server', function () {
     }
 });
 
-it('surfaces a stale center price from another symbol as an advisory', function () {
+it('rejects an off-scale stale center price from another symbol', function () {
+    $user = User::factory()->create();
+
+    try {
+        app(MarketDataResolver::class)->prime(
+            'binance',
+            MarketData::make('BNB/BTC', '0.008', pricePrecision: 8, amountPrecision: 8),
+        );
+
+        $this->actingAs($user)->postJson(route('bots.preview'), botPayload([
+            'name' => 'Stale center',
+            'symbol' => 'BNB/BTC',
+        ]))
+            ->assertOk()
+            ->assertJsonPath('errors.0.code', 'plan.center_price_scale')
+            ->assertJsonPath('errors.0.field', 'center_price');
+    } finally {
+        Cache::flush();
+    }
+});
+
+it('resolves market data on a cold save and rejects an off-scale center', function () {
+    $user = User::factory()->create();
+    $fake = new FakeExchangeClient(price: '0.008');
+    app()->instance(ExchangeClientFactory::class, new ExchangeClientFactory(overrides: ['binance' => $fake]));
+
+    try {
+        $this->actingAs($user)
+            ->post(route('bots.store'), botPayload(['symbol' => 'BNB/BTC']))
+            ->assertSessionHasErrors('center_price');
+
+        expect(Bot::count())->toBe(0);
+    } finally {
+        Cache::flush();
+    }
+});
+
+it('saves when a cold-save market fetch fails and skips the scale check', function () {
+    $user = User::factory()->create();
+    $client = Mockery::mock(ExchangeClient::class);
+    $client->shouldReceive('market')->once()->andThrow(new RuntimeException('market data down'));
+    app()->instance(ExchangeClientFactory::class, new ExchangeClientFactory(overrides: ['binance' => $client]));
+
+    try {
+        $this->actingAs($user)
+            ->post(route('bots.store'), botPayload())
+            ->assertRedirect(route('bots.index'))
+            ->assertSessionHasNoErrors();
+
+        expect(Bot::count())->toBe(1);
+    } finally {
+        Cache::flush();
+    }
+});
+
+it('surfaces a moderately stale center price from another symbol as an advisory', function () {
     $user = User::factory()->create();
 
     try {
@@ -662,13 +735,18 @@ it('surfaces a stale center price from another symbol as an advisory', function 
         );
 
         $response = $this->actingAs($user)->postJson(route('bots.preview'), botPayload([
-            'name' => 'Stale center',
+            'name' => 'Moderately stale center',
             'symbol' => 'BNB/BTC',
+            'center_price' => '0.013',
+            'level_count' => 2,
+            'spacing_value' => '0.0001',
+            'order_quantity' => '0.001',
         ]));
 
         $response->assertOk();
 
         expect(array_column($response->json('warnings'), 'code'))->toContain('plan.center_price_band');
+        expect(array_column($response->json('errors'), 'code'))->not->toContain('plan.center_price_scale');
     } finally {
         Cache::flush();
     }

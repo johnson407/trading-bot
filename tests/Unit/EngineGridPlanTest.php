@@ -125,6 +125,34 @@ it('does not apply exchange minimums when market data is unavailable', function 
     expect($plan->isValid())->toBeTrue();
 });
 
+it('rejects a center price at least ten times the market', function () {
+    $plan = evaluateGridPlan([], ['marketPrice' => '1000']);
+
+    expect($plan->isValid())->toBeFalse()
+        ->and($plan->errors())->toHaveCount(1)
+        ->and($plan->errors()[0]->code)->toBe('plan.center_price_scale')
+        ->and($plan->errors()[0]->field)->toBe('center_price')
+        ->and(array_map(fn ($problem) => $problem->code, $plan->warnings()))
+        ->not->toContain('plan.center_price_band');
+});
+
+it('keeps a center price advisory below the off-scale threshold', function () {
+    $plan = evaluateGridPlan([], ['marketPrice' => '10000']);
+
+    expect($plan->isValid())->toBeTrue()
+        ->and($plan->errors())->toBe([])
+        ->and(array_map(fn ($problem) => $problem->code, $plan->warnings()))
+        ->toContain('plan.center_price_band');
+});
+
+it('skips the center scale check when market data is unavailable', function () {
+    $plan = evaluateGridPlan();
+
+    expect($plan->isValid())->toBeTrue()
+        ->and(array_map(fn ($problem) => $problem->code, $plan->errors()))
+        ->not->toContain('plan.center_price_scale');
+});
+
 it('returns advisory warnings without blocking a valid setup', function () {
     $plan = evaluateGridPlan([], [
         'marketPrice' => '10000',

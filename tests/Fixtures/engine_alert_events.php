@@ -6,6 +6,7 @@ return [
         'exchange.failure_threshold' => ['severity' => 'critical', 'emitter' => 'engine/internal/runtime/tick.go'],
         'risk.live_trading_disabled' => ['severity' => 'critical', 'emitter' => 'engine/internal/runtime/runtime.go'],
         'risk.stale_bot' => ['severity' => 'warning', 'emitter' => 'engine/internal/runtime/runtime.go'],
+        'risk.grid_off_market' => ['severity' => 'critical', 'emitter' => 'engine/internal/runtime/offmarket.go'],
         'risk.live_cancel_failed' => ['severity' => 'critical', 'emitter' => 'engine/internal/runtime/tick.go'],
         'risk.cancel_failed' => ['severity' => 'warning', 'emitter' => 'engine/internal/runtime/tick.go'],
         'risk.live_start_refused' => ['severity' => 'critical', 'emitter' => 'engine/internal/runtime/runtime.go'],

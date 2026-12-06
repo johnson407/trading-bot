@@ -308,10 +308,12 @@ and no pending kill-switch request. Later passes only retry that captured set,
 so a bot paused after startup never auto-resumes. At resume time the row must
 also have `pause_reason_recorded_at = updated_at` and none of
 `cancel_retry_requested`, `reconcile_pending`, or `strategy_reset_pending` set.
-Live bots and every safety, user, reconciliation, live-gate, strategy-stop, and
-tick-failure pause stay paused. Recovery clears the pause provenance and leaves
-`last_successful_tick_at` unchanged, so the first-schedule grace covers the
-first tick after resume. It records a `bot.auto_resumed` activity and a
+Live bots and every safety, user, reconciliation, live-gate, strategy-stop,
+off-market grid, and tick-failure pause stay paused. A stale-tick candidate
+whose initialized ladder is off scale from a fresh mark is paused with
+`grid_off_market` instead of resumed. Recovery clears the pause provenance and
+leaves `last_successful_tick_at` unchanged, so the first-schedule grace covers
+the first tick after resume. It records a `bot.auto_resumed` activity and a
 structured `bot auto-resumed` log line. If pending cleanup fails in a pass, the
 startup attempt stays pending and runs again on the next reconcile.
 
@@ -326,6 +328,35 @@ market-data work, and the stale-backtest sweeper for up to **20 seconds**.
 Compose sets `stop_grace_period: 25s` on the engine service so Docker waits for
 that drain before forcing termination.
 
+## Off-market center and crossed intents
+
+The engine treats a center price at least 10x above or below the market as a
+unit or decimal-place mistake. Every start or resume path with an initialized
+ladder — the start command, desired-status reconciliation, and the startup
+stale-tick auto-resume — compares the active grid's current center (falling back
+to the configured center) with the engine-recorded mark. A missing mark, or one
+older than the effective stale threshold, skips that check because a long stop
+can move the market legitimately. The mark's age comes from
+`settings.mark_price_at`, written with the mark on each tick; a start refreshes
+`last_successful_tick_at` but not the mark. Bots stored before that timestamp
+existed are treated as stale, so the start check is skipped until a tick writes
+one. Uninitialized state (a fresh bot or a
+strategy reset) skips the start check and is checked before its first ladder
+using the tick's market price, before state persistence, `syncGrid`, or order
+placement. Off scale pauses the bot with `grid_off_market`, records one
+`risk.grid_off_market` event with `center_price`, `market_price`, and `ratio`,
+and places nothing. A bot that is already running with an initialized ladder
+when this image deploys is not re-checked; stop/start or reset it to apply the
+guard.
+
+Placement also drops any intent already crossed by the current market: a buy at
+or above it, or a sell at or below it. The rule is shared by paper, live, and
+replay, so identical inputs produce identical placements. One aggregated
+`order.crossed_level` activity per tick records the count and sample levels, and
+the tick completion record carries `crossed_intents`. Skipped levels are
+retried later, while resting orders that later become crossed still fill through
+the normal matcher.
+
 ## Status ownership
 
 | Column | Writer | Rule |
@@ -333,7 +364,7 @@ that drain before forcing termination.
 | `bots.desired_status` | Laravel | User intent: set on start, pause, stop, and kill-switch; `idle` on create. Added by a Laravel migration and backfilled from the old `status`. |
 | `bots.status` | Go engine | Runtime state. The engine applies `desired_status` and must not set running over a pause, stop, or kill-switch, except the single startup stale-tick paper resume described above. |
 | `bots.last_error` | Go engine | Runtime failure text. Laravel does not write it after the ownership migration. |
-| `bots.pause_reason` | Go engine | Fixed cause of the latest pause: `stale_tick`, `risk_limit`, `protective_exit`, `daily_loss`, `kill_switch`, `reconciliation_conflict`, `tick_failure`, `live_gate`, `strategy_stop`, `unsupported_exchange`, or `user`. Written in the same update as `status` and `last_error`; cleared on user start, stop, and successful auto-resume. Null for legacy rows. |
+| `bots.pause_reason` | Go engine | Fixed cause of the latest pause: `stale_tick`, `risk_limit`, `protective_exit`, `daily_loss`, `kill_switch`, `reconciliation_conflict`, `tick_failure`, `live_gate`, `strategy_stop`, `unsupported_exchange`, `grid_off_market`, or `user`. Written in the same update as `status` and `last_error`; cleared on user start, stop, and successful auto-resume. Null for legacy rows. |
 | `bots.pause_reason_recorded_at` | Go engine | Time the cause was recorded. Must equal `updated_at` for startup auto-resume. Bookkeeping writes that bump `updated_at` on a paused bot (cancellation retry, reconcile, strategy reset) refresh it in the same update; start, stop, and successful auto-resume clear it, while a kill-switch pause records the `kill_switch` cause and time. |
 
 Laravel now writes only `desired_status` on start, pause, stop, and kill-switch;
@@ -383,8 +414,9 @@ Each started tick emits exactly one structured `bot tick completed` record to
 the engine log. It carries `bot_id`, `correlation_id`, `outcome`, `duration_ms`,
 and counters: `orders_placed`, `orders_canceled`, `paper_fills`, `live_fills`,
 `grids_created`, `grids_matched`, `grids_replaced`, `levels_created`,
-`levels_matched`, and `levels_replaced`. A failed tick also carries
-`failure_type`, the Go error type.
+`levels_matched`, `levels_replaced`, and `crossed_intents`. A failed tick also
+carries `failure_type`, the Go error type. A paused tick also carries
+`pause_cause`, the persisted cause.
 
 Outcomes are `completed`, `paused`, `failed`, and `panicked`. A paused tick
 triggered a pause path such as a protective exit, daily-loss limit, or closed

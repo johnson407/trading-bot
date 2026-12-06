@@ -12,6 +12,7 @@ import (
 
 	"github.com/johnson407/trading-bot/engine/internal/decimal"
 	"github.com/johnson407/trading-bot/engine/internal/execution"
+	"github.com/johnson407/trading-bot/engine/internal/gridguard"
 	"github.com/johnson407/trading-bot/engine/internal/strategy"
 	symbolpkg "github.com/johnson407/trading-bot/engine/internal/symbol"
 )
@@ -30,9 +31,11 @@ func (r *Runtime) TickBot(ctx context.Context, botID int64) error {
 
 type tickStats struct {
 	botID         int64
+	userID        int64
 	correlationID string
 	startedAt     time.Time
 	outcome       string
+	pauseCause    string
 	failureType   string
 
 	ordersPlaced   int
@@ -45,6 +48,8 @@ type tickStats struct {
 	levelsCreated  int
 	levelsMatched  int
 	levelsReplaced int
+	crossedIntents int
+	crossedSamples []map[string]any
 }
 
 func newTickStats(botID int64, start time.Time) *tickStats {
@@ -131,6 +136,21 @@ func (s *tickStats) addGridReplaced(levels int) {
 	s.levelsReplaced += levels
 }
 
+func (s *tickStats) addCrossedIntent(intent strategy.OrderIntent, market decimal.Decimal) {
+	if s == nil {
+		return
+	}
+
+	s.crossedIntents++
+	if len(s.crossedSamples) < 5 {
+		s.crossedSamples = append(s.crossedSamples, map[string]any{
+			"side":   string(intent.Side),
+			"limit":  intent.Price.String(),
+			"market": market.String(),
+		})
+	}
+}
+
 func (s *tickStats) log(r *Runtime) {
 	if s == nil {
 		return
@@ -153,6 +173,10 @@ func (s *tickStats) log(r *Runtime) {
 		"levels_created", s.levelsCreated,
 		"levels_matched", s.levelsMatched,
 		"levels_replaced", s.levelsReplaced,
+		"crossed_intents", s.crossedIntents,
+	}
+	if s.pauseCause != "" {
+		args = append(args, "pause_cause", s.pauseCause)
 	}
 	if s.failureType != "" {
 		args = append(args, "failure_type", s.failureType)
@@ -226,8 +250,10 @@ func (r *Runtime) tickBot(ctx context.Context, botID int64) (retErr error) {
 	}
 
 	stats := newTickStats(bot.ID, tickStart)
+	stats.userID = bot.UserID
 	ctx = withTickStats(ctx, stats)
 	defer func() { stats.finish(r, recover(), retErr) }()
+	defer func() { r.flushCrossedIntents(ctx, stats) }()
 
 	if bot.live() && !r.liveTrading {
 		return r.pause(ctx, stats, bot, pauseCauseLiveGate, liveDisabledMessage, "bot.live_trading_disabled", "risk.live_trading_disabled", "critical")
@@ -315,6 +341,26 @@ func (r *Runtime) tickBot(ctx context.Context, botID int64) (retErr error) {
 	}
 	if err != nil {
 		return r.tickFailure(ctx, stats, bot, err)
+	}
+
+	// A fresh bot or a strategy reset has no persisted state. Refuse its first
+	// ladder before syncGrid, placement, or state persistence so the pause path
+	// creates no grid or order rows.
+	if state.IsNew() {
+		if center, ok := configuredCenter(config); ok {
+			if ratio, offScale := gridguard.OffScale(center, price); offScale {
+				message := fmt.Sprintf(
+					"Grid center %s is %sx the market price %s. The bot was paused before placing orders; check the center price and quote asset.",
+					center.String(), ratio.String(), price.String(),
+				)
+				return r.pause(ctx, stats, bot, pauseCauseGridOffMarket, message, "", "risk.grid_off_market", "critical",
+					map[string]any{
+						"center_price": center.String(),
+						"market_price": price.String(),
+						"ratio":        ratio.String(),
+					})
+			}
+		}
 	}
 	stateBefore := state
 
@@ -533,6 +579,7 @@ func (r *Runtime) rememberPrice(ctx context.Context, bot *Bot, price decimal.Dec
 		raw = append(raw, value.String())
 	}
 	bot.Settings["mark_price"] = price.String()
+	bot.Settings["mark_price_at"] = r.now().UTC().Format(time.RFC3339Nano)
 	bot.Settings["recent_prices"] = raw
 
 	encoded, _ := json.Marshal(bot.Settings)
@@ -824,8 +871,12 @@ func (r *Runtime) pauseOtherBots(ctx context.Context, userID, currentBotID int64
 	}
 }
 
-func (r *Runtime) pause(ctx context.Context, stats *tickStats, bot *Bot, cause pauseCause, message, activityType, riskType, severity string) error {
+func (r *Runtime) pause(ctx context.Context, stats *tickStats, bot *Bot, cause pauseCause, message, activityType, riskType, severity string, metadata ...map[string]any) error {
 	cause = requirePauseCause(cause)
+	var eventContext map[string]any
+	if len(metadata) > 0 {
+		eventContext = metadata[0]
+	}
 	if r.commandStore != nil {
 		if err := r.commandStore.Pause(ctx, PauseChange{BotID: bot.ID, Message: message, Cause: cause.String()}); err != nil {
 			r.logger.Error("pause write failed", "bot_id", bot.ID, "cause", cause.String(), "error_type", fmt.Sprintf("%T", err))
@@ -845,6 +896,7 @@ func (r *Runtime) pause(ctx context.Context, stats *tickStats, bot *Bot, cause p
 	}
 	if stats != nil {
 		stats.markPaused()
+		stats.pauseCause = cause.String()
 	}
 	if _, err := r.cancelOpenOrders(ctx, stats, bot.UserID, bot.ID, activityType); err != nil {
 		_, _ = r.db.Exec(ctx, `UPDATE bots
@@ -856,10 +908,10 @@ func (r *Runtime) pause(ctx context.Context, stats *tickStats, bot *Bot, cause p
 		r.logger.Error("pause could not cancel orders", "bot_id", bot.ID, "error_type", fmt.Sprintf("%T", err))
 	}
 	if activityType != "" {
-		r.activity(ctx, bot.UserID, bot.ID, activityType, severity, message, nil)
+		r.activity(ctx, bot.UserID, bot.ID, activityType, severity, message, eventContext)
 	}
 	if riskType != "" {
-		r.riskEvent(ctx, bot.UserID, bot.ID, riskType, severity, message, nil)
+		r.riskEvent(ctx, bot.UserID, bot.ID, riskType, severity, message, eventContext)
 	}
 
 	return nil
@@ -1349,6 +1401,7 @@ func (r *Runtime) placeOrders(ctx context.Context, bot *Bot, active *gridState, 
 		return 0, nil
 	}
 
+	intents = r.filterCrossedIntents(ctx, bot, intents)
 	intents = strategy.SortOrderIntents(intents, placementPrice(bot))
 
 	if bot.live() {
@@ -1520,6 +1573,40 @@ placementLoop:
 	}
 
 	return placed, nil
+}
+
+// filterCrossedIntents drops any intent that is already marketable at the
+// current mark. It never cancels a resting order: Match still fills those.
+func (r *Runtime) filterCrossedIntents(ctx context.Context, bot *Bot, intents []strategy.OrderIntent) []strategy.OrderIntent {
+	market := placementPrice(bot)
+	if !market.IsPositive() || len(intents) == 0 {
+		return intents
+	}
+
+	stats, _ := ctx.Value(tickStatsKey{}).(*tickStats)
+	filtered := make([]strategy.OrderIntent, 0, len(intents))
+	for _, intent := range intents {
+		if gridguard.Crossed(string(intent.Side), intent.Price, market) {
+			stats.addCrossedIntent(intent, market)
+			continue
+		}
+		filtered = append(filtered, intent)
+	}
+
+	return filtered
+}
+
+// flushCrossedIntents writes one aggregated activity row per tick, so a stuck
+// ladder cannot flood the insert-only log.
+func (r *Runtime) flushCrossedIntents(ctx context.Context, stats *tickStats) {
+	if stats == nil || stats.crossedIntents == 0 {
+		return
+	}
+
+	r.activity(ctx, stats.userID, stats.botID, "order.crossed_level", "warning",
+		fmt.Sprintf("%d order intent(s) skipped because they were already crossed by the market.", stats.crossedIntents),
+		map[string]any{"orders_skipped": stats.crossedIntents, "samples": stats.crossedSamples},
+	)
 }
 
 type appliedFill struct {

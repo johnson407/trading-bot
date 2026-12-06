@@ -4,8 +4,10 @@ namespace App\Http\Requests;
 
 use App\Domain\Exchange\ValueObjects\MarketData;
 use App\Domain\Grid\Exceptions\GridPlanUnavailableException;
+use App\Domain\Grid\ValueObjects\GridPlanProblem;
 use App\Domain\Grid\ValueObjects\GridPlanRequest;
 use App\Domain\Risk\RiskLimitService;
+use App\Domain\Support\Decimal;
 use App\Http\Requests\Concerns\BuildsStrategyConfiguration;
 use App\Models\Bot;
 use App\Services\Engine\GridPlanClient;
@@ -85,7 +87,7 @@ class UpdateBotRequest extends FormRequest
                 return;
             }
 
-            foreach ($plan->errors() as $problem) {
+            foreach ($this->planErrors($plan->errors(), $bot) as $problem) {
                 $validator->errors()->add($problem->field ?? 'strategy_key', $problem->message);
             }
         });
@@ -98,6 +100,37 @@ class UpdateBotRequest extends FormRequest
         return $bot instanceof Bot && $bot->isRunning() && ! $bot->isLive();
     }
 
+    /**
+     * Unrelated edits of a bot whose stored center has become stale must stay
+     * editable. Validation drops only the blocking scale error; the edit
+     * preview surfaces the same condition as the band advisory.
+     *
+     * @param  list<GridPlanProblem>  $problems
+     * @return list<GridPlanProblem>
+     */
+    private function planErrors(array $problems, Bot $bot): array
+    {
+        if (! $this->centerUnchanged($bot)) {
+            return $problems;
+        }
+
+        return array_values(array_filter(
+            $problems,
+            fn ($problem) => $problem->code !== 'plan.center_price_scale',
+        ));
+    }
+
+    private function centerUnchanged(Bot $bot): bool
+    {
+        $stored = $bot->strategyConfig?->configuration['center_price'] ?? null;
+
+        if ($stored === null || ! $this->filled('center_price')) {
+            return false;
+        }
+
+        return Decimal::of((string) $this->input('center_price'))->equals((string) $stored);
+    }
+
     /** @return array<string, mixed> */
     public function strategyConfiguration(Bot $bot): array
     {
@@ -106,7 +139,12 @@ class UpdateBotRequest extends FormRequest
 
     public function gridPlanRequest(Bot $bot, ?MarketData $market = null): GridPlanRequest
     {
-        $market ??= app(MarketDataResolver::class)->cached($bot->exchange, $bot->symbol);
+        // Resolve market data once when the submitted center is being changed
+        // and the preview cache is cold; an unchanged center keeps the
+        // non-blocking cached path so unrelated edits stay cheap.
+        $market ??= $this->centerUnchanged($bot)
+            ? app(MarketDataResolver::class)->cached($bot->exchange, $bot->symbol)
+            : app(MarketDataResolver::class)->resolve($bot->exchange, $bot->symbol);
 
         return new GridPlanRequest(
             strategyKey: $bot->strategy_key,
