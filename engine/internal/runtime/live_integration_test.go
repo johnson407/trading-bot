@@ -334,17 +334,28 @@ func TestLivePlacementRoundsAndCancelAppliesPartialFill(t *testing.T) {
 	}
 
 	// The cancel response reports the rest of the order filled. That delta must
-	// reach inventory, not be discarded with the local cancellation.
+	// reach inventory, but the cancellation is not confirmed: the command must
+	// fail so it can be retried and the level must not be operator-disarmed.
 	fake.mu.Lock()
 	fake.cancelFill = true
 	fake.mu.Unlock()
 
 	payload, _ := json.Marshal(map[string]any{"order_id": orderID})
-	if err := trading.Process(ctx, command(protocol.CommandOrderCancel, userID, botID, payload)); err != nil {
-		t.Fatalf("cancel: %v", err)
+	if err := trading.Process(ctx, command(protocol.CommandOrderCancel, userID, botID, payload)); err == nil {
+		t.Fatal("cancel: expected an unconfirmed-cancel error")
 	}
 	if len(fake.cancelled) != 1 {
 		t.Errorf("cancelled = %v, want one exchange cancel", fake.cancelled)
+	}
+	var operatorCanceledAt *time.Time
+	if err := pool.QueryRow(ctx,
+		`SELECT gl.operator_canceled_at FROM orders o JOIN grid_levels gl ON gl.id = o.grid_level_id WHERE o.id = $1`,
+		orderID,
+	).Scan(&operatorCanceledAt); err != nil {
+		t.Fatalf("read operator marker: %v", err)
+	}
+	if operatorCanceledAt != nil {
+		t.Error("operator_canceled_at was set for an unconfirmed cancel")
 	}
 	if err := pool.QueryRow(ctx, `SELECT status FROM orders WHERE id=$1`, orderID).Scan(&status); err != nil {
 		t.Fatalf("read canceled order: %v", err)
@@ -434,7 +445,33 @@ func TestLiveRejectionAndNewGeneration(t *testing.T) {
 		t.Fatalf("cancel: %v", err)
 	}
 
-	// A terminal order must not have its client order ID reused.
+	// An operator cancel disarms the level: the next tick must not replace it.
+	if err := trading.TickBot(ctx, botID); err != nil {
+		t.Fatalf("post-cancel tick: %v", err)
+	}
+	stillID, stillClientID, _, stillStatus := latestOrder(t, pool, botID)
+	if stillID != firstID || stillClientID != firstClientID || stillStatus != "canceled" {
+		t.Fatalf("post-cancel order = %d/%s/%s, want the original canceled order", stillID, stillClientID, stillStatus)
+	}
+	assertCount(t, pool, `SELECT count(*) FROM orders WHERE bot_id=$1`, 1, botID)
+
+	var gridID int64
+	var sequence int
+	if err := pool.QueryRow(ctx,
+		`SELECT o.grid_id, gl.sequence FROM orders o JOIN grid_levels gl ON gl.id = o.grid_level_id WHERE o.id = $1`,
+		firstID,
+	).Scan(&gridID, &sequence); err != nil {
+		t.Fatalf("read canceled level: %v", err)
+	}
+
+	// A deliberate re-arm (a reset/reconcile equivalent) clears the marker. A
+	// terminal order must still not have its client order ID reused.
+	if _, err := pool.Exec(ctx,
+		`UPDATE grid_levels SET operator_canceled_at = NULL WHERE grid_id = $1 AND sequence = $2`,
+		gridID, sequence,
+	); err != nil {
+		t.Fatalf("re-arm level: %v", err)
+	}
 	fake.mu.Lock()
 	fake.reject = true
 	fake.mu.Unlock()
@@ -469,6 +506,52 @@ func TestLiveRejectionAndNewGeneration(t *testing.T) {
 	if thirdExchangeID == "" || thirdStatus != "open" {
 		t.Errorf("re-armed order = %s/%s, want an open order with an exchange id", thirdExchangeID, thirdStatus)
 	}
+}
+
+func TestLiveCancelWorksWithGateClosed(t *testing.T) {
+	pool := liveTestPool(t)
+	ctx := context.Background()
+	userID, botID := seedLiveBot(t, pool, "0.1")
+	fake := newFakeLive()
+	trading := liveRuntime(pool, fake, true)
+
+	startBot(t, ctx, trading, userID, botID)
+	if err := trading.TickBot(ctx, botID); err != nil {
+		t.Fatalf("tick: %v", err)
+	}
+	orderID, _, _, _ := latestOrder(t, pool, botID)
+
+	closed := liveRuntime(pool, fake, false)
+	payload, _ := json.Marshal(map[string]any{"order_id": orderID})
+	if err := closed.Process(ctx, command(protocol.CommandOrderCancel, userID, botID, payload)); err != nil {
+		t.Fatalf("cancel with gate closed: %v", err)
+	}
+
+	var status string
+	if err := pool.QueryRow(ctx, `SELECT status FROM orders WHERE id = $1`, orderID).Scan(&status); err != nil {
+		t.Fatalf("read canceled order: %v", err)
+	}
+	if status != "canceled" {
+		t.Fatalf("status = %s, want canceled", status)
+	}
+	var marker *time.Time
+	if err := pool.QueryRow(ctx,
+		`SELECT gl.operator_canceled_at FROM orders o JOIN grid_levels gl ON gl.id = o.grid_level_id WHERE o.id = $1`,
+		orderID,
+	).Scan(&marker); err != nil {
+		t.Fatalf("read operator marker: %v", err)
+	}
+	if marker == nil {
+		t.Fatal("operator marker was not set with the gate closed")
+	}
+
+	if err := closed.TickBot(ctx, botID); err != nil {
+		t.Fatalf("tick with gate closed: %v", err)
+	}
+	if len(fake.placed) != 1 {
+		t.Fatalf("placed = %d, want no placement with the gate closed", len(fake.placed))
+	}
+	assertCount(t, pool, `SELECT count(*) FROM orders WHERE bot_id=$1 AND status IN ('pending','open','partially_filled')`, 0, botID)
 }
 
 func TestLivePendingIntentRetryReusesClientID(t *testing.T) {

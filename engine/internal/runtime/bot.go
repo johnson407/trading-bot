@@ -187,10 +187,26 @@ const (
 )
 
 type GridLevel struct {
-	Sequence int
-	Price    decimal.Decimal
-	Side     Side
-	State    LevelState
+	Sequence         int
+	Price            decimal.Decimal
+	Side             Side
+	State            LevelState
+	OperatorCanceled bool
+}
+
+func operatorDisarmedSequences(active *gridState) map[int]bool {
+	disarmed := map[int]bool{}
+	if active == nil {
+		return disarmed
+	}
+
+	for _, level := range active.Levels {
+		if level.OperatorCanceled {
+			disarmed[level.Sequence] = true
+		}
+	}
+
+	return disarmed
 }
 
 func (r *Runtime) activeGrid(ctx context.Context, botID int64) (*gridState, error) {
@@ -211,7 +227,7 @@ func (r *Runtime) activeGrid(ctx context.Context, botID int64) (*gridState, erro
 	state.SpacingVal = mustDecimal(spacing)
 
 	rows, err := r.db.Query(ctx,
-		`SELECT sequence, price::text, side, state FROM grid_levels WHERE grid_id = $1 ORDER BY sequence`,
+		`SELECT sequence, price::text, side, state, (operator_canceled_at IS NOT NULL) FROM grid_levels WHERE grid_id = $1 ORDER BY sequence`,
 		state.ID,
 	)
 	if err != nil {
@@ -222,7 +238,7 @@ func (r *Runtime) activeGrid(ctx context.Context, botID int64) (*gridState, erro
 	for rows.Next() {
 		var level GridLevel
 		var price string
-		if err := rows.Scan(&level.Sequence, &price, &level.Side, &level.State); err != nil {
+		if err := rows.Scan(&level.Sequence, &price, &level.Side, &level.State, &level.OperatorCanceled); err != nil {
 			return nil, err
 		}
 		level.Price = mustDecimal(price)

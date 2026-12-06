@@ -280,6 +280,9 @@ func (r *Runtime) applyStatus(ctx context.Context, command protocol.Envelope, st
 			); err != nil {
 				return err
 			}
+			if err := r.clearOperatorCanceledLevels(ctx, bot.ID, bot.UserID); err != nil {
+				return err
+			}
 			if _, err := r.db.Exec(ctx, `UPDATE bots SET strategy_reset_pending = false, updated_at = now() WHERE id = $1 AND deleted_at IS NULL`, bot.ID); err != nil {
 				return err
 			}
@@ -330,6 +333,26 @@ func (r *Runtime) applyStatus(ctx context.Context, command protocol.Envelope, st
 	return nil
 }
 
+func (r *Runtime) clearOperatorCanceledLevels(ctx context.Context, botID, userID int64) error {
+	_, err := r.db.Exec(ctx,
+		`UPDATE grid_levels
+		    SET operator_canceled_at = NULL, updated_at = now()
+		  WHERE grid_id IN (
+		      SELECT g.id
+		        FROM grids g
+		        JOIN bots b ON b.id = g.bot_id
+		       WHERE g.bot_id = $1 AND b.user_id = $2
+		         AND g.status = 'active' AND b.deleted_at IS NULL
+		  )`,
+		botID, userID,
+	)
+	if err != nil {
+		return fmt.Errorf("clear operator-canceled levels: %w", err)
+	}
+
+	return nil
+}
+
 func (r *Runtime) resetStrategyState(ctx context.Context, command protocol.Envelope) error {
 	if command.BotID <= 0 {
 		return fmt.Errorf("bot.config is missing bot_id")
@@ -365,6 +388,9 @@ func (r *Runtime) resetStrategyState(ctx context.Context, command protocol.Envel
 		)
 		if err != nil {
 			return fmt.Errorf("reset strategy state: %w", err)
+		}
+		if err := r.clearOperatorCanceledLevels(ctx, command.BotID, command.UserID); err != nil {
+			return err
 		}
 		_, err = r.db.Exec(ctx, `UPDATE bots
 			SET strategy_reset_pending = false,
@@ -438,6 +464,10 @@ func (r *Runtime) reconcilePaperState(ctx context.Context, bot *Bot) error {
 		return fmt.Errorf("reconcile reset strategy state: %w", err)
 	}
 
+	if err := r.clearOperatorCanceledLevels(ctx, bot.ID, bot.UserID); err != nil {
+		return err
+	}
+
 	if _, err := r.db.Exec(ctx,
 		`UPDATE bots
 		    SET reconcile_pending = false, cancel_retry_requested = false,
@@ -463,7 +493,7 @@ func (r *Runtime) cancelOrder(ctx context.Context, command protocol.Envelope) er
 		return fmt.Errorf("order.cancel is missing bot_id")
 	}
 
-	return runBotCommand(ctx, func(ctx context.Context) error {
+	return r.withBotLock(ctx, command.BotID, func(ctx context.Context) error {
 		var botID int64
 		var gridLevelID *int64
 		var mode, clientOrderID, exchangeOrderID, filledQuantity string
@@ -487,27 +517,63 @@ func (r *Runtime) cancelOrder(ctx context.Context, command protocol.Envelope) er
 			if err != nil {
 				return err
 			}
-			if _, err := r.cancelLiveOrder(ctx, bot, openOrder{
+			canceled, err := r.cancelLiveOrder(ctx, bot, openOrder{
 				ID:              orderID,
 				ClientOrderID:   clientOrderID,
 				ExchangeOrderID: exchangeOrderID,
 				FilledQuantity:  mustDecimal(filledQuantity),
-			}); err != nil {
+			}, true)
+			if err != nil {
 				return err
+			}
+			if !canceled {
+				return fmt.Errorf("live cancel for order %d was not confirmed by the exchange", orderID)
 			}
 		}
 
-		if _, err := r.db.Exec(ctx,
+		tx, err := r.db.Begin(ctx)
+		if err != nil {
+			return fmt.Errorf("begin cancel order: %w", err)
+		}
+		defer func() { _ = tx.Rollback(ctx) }()
+
+		updated, err := tx.Exec(ctx,
 			`UPDATE orders SET status = 'canceled', closed_at = now(), updated_at = now()
 			 WHERE id = $1 AND status IN ('pending','open','partially_filled')`,
 			orderID,
-		); err != nil {
+		)
+		if err != nil {
 			return fmt.Errorf("cancel order: %w", err)
 		}
 
+		// A confirmed live cancel may already have marked the order terminal
+		// through the exchange snapshot applied by cancelLiveOrder. The operator
+		// marker still has to be recorded in that case.
+		if mode != "live" && updated.RowsAffected() == 0 {
+			if err := tx.Commit(ctx); err != nil {
+				return fmt.Errorf("commit canceled order: %w", err)
+			}
+
+			return nil
+		}
+
 		if gridLevelID != nil {
-			_, _ = r.db.Exec(ctx, `UPDATE grid_levels SET state = 'canceled', updated_at = now()
-				WHERE id = $1 AND state IN ('idle', 'open')`, *gridLevelID)
+			level, err := tx.Exec(ctx,
+				`UPDATE grid_levels
+				    SET state = 'canceled', operator_canceled_at = now(), updated_at = now()
+				  WHERE id = $1`,
+				*gridLevelID,
+			)
+			if err != nil {
+				return fmt.Errorf("disarm canceled level: %w", err)
+			}
+			if level.RowsAffected() == 0 {
+				return fmt.Errorf("cancel order %d: grid level %d was not found", orderID, *gridLevelID)
+			}
+		}
+
+		if err := tx.Commit(ctx); err != nil {
+			return fmt.Errorf("commit cancel order: %w", err)
 		}
 
 		r.activity(ctx, command.UserID, botID, "order.canceled", "info", "Order canceled by operator.", nil)
@@ -1105,6 +1171,9 @@ func (r *Runtime) applyDesired(ctx context.Context, botID int64) error {
 			   AND EXISTS (SELECT 1 FROM bots WHERE id = $1 AND deleted_at IS NULL)`,
 			bot.ID,
 		); err != nil {
+			return err
+		}
+		if err := r.clearOperatorCanceledLevels(ctx, bot.ID, bot.UserID); err != nil {
 			return err
 		}
 		if _, err := r.db.Exec(ctx, `UPDATE bots

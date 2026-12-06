@@ -57,8 +57,9 @@ it('ignores a cancellation for an already terminal order', function () {
     expect(app(CommandPublisher::class)->ofType('order.cancel'))->toBeEmpty();
 });
 
-it('cancels a live order through the Laravel exchange path', function () {
-    app()->instance(ExchangeClientFactory::class, new ExchangeClientFactory(null, new FakeExchangeClient));
+it('queues a live order cancellation for the engine without mutating the order', function () {
+    $fake = new FakeExchangeClient;
+    app()->instance(ExchangeClientFactory::class, new ExchangeClientFactory(null, $fake));
 
     $user = User::factory()->create();
     $bot = Bot::factory()->for($user)->live()->create();
@@ -72,8 +73,12 @@ it('cancels a live order through the Laravel exchange path', function () {
         ->assertRedirect()
         ->assertSessionHasNoErrors();
 
-    expect(app(CommandPublisher::class)->ofType('order.cancel'))->toBeEmpty()
-        ->and($order->fresh()->status)->toBe(OrderStatus::Canceled);
+    $commands = app(CommandPublisher::class)->ofType('order.cancel');
+
+    expect($commands)->toHaveCount(1)
+        ->and($commands[0]['payload'])->toBe(['order_id' => $order->id])
+        ->and($order->fresh()->status)->toBe(OrderStatus::Open)
+        ->and($fake->cancelCalls)->toBe([]);
 });
 
 it('denies order cancellation to another user', function () {

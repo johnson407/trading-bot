@@ -54,6 +54,10 @@ func (s *fakeLiveStore) LoadRiskLimits(context.Context, int64, int64) (int, deci
 	return 20, decimal.MustParse("1000")
 }
 
+func (s *fakeLiveStore) ApplyLiveCancel(ctx context.Context, bot *Bot, orderID int64, previousFilled decimal.Decimal, remote exchange.Order) (bool, error) {
+	return s.ApplyLiveOrder(ctx, bot, orderID, previousFilled, remote)
+}
+
 func (s *fakeLiveStore) ApplyLiveOrder(_ context.Context, bot *Bot, _ int64, _ decimal.Decimal, remote exchange.Order) (bool, error) {
 	if !remote.FilledQuantity.IsPositive() {
 		return false, nil
