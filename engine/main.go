@@ -95,6 +95,13 @@ func run() error {
 		return fmt.Errorf("pause provenance schema: %w", err)
 	}
 
+	credentialSchemaContext, cancelCredentialSchemaWait := context.WithTimeout(context.Background(), 60*time.Second)
+	err = runtime.WaitForCredentialRevocation(credentialSchemaContext, pool, logger)
+	cancelCredentialSchemaWait()
+	if err != nil {
+		return fmt.Errorf("credential revocation schema: %w", err)
+	}
+
 	redisClient := goredis.NewClient(&goredis.Options{
 		Addr:     cfg.Redis.Addr(),
 		Password: cfg.Redis.Password,

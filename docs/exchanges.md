@@ -52,8 +52,12 @@ php artisan config:show trading
    application `APP_KEY`.
 
 Credentials are encrypted at rest, hidden from JSON serialization, and masked
-as `abcd****5678`. Rotating a credential replaces the existing row for the same
-user and exchange instead of creating a duplicate.
+as `abcd****5678`. A user may keep multiple labeled credentials per exchange
+(for example real and testnet). Saving new secrets rotates the selected
+credential in place; creating a credential adds a new labeled row. A credential
+used by an active live bot cannot have its keys, testnet flag, or revocation
+changed until that bot is stopped. Revocation clears the stored keys and keeps
+the label for bot history.
 
 ## Read-only account snapshot
 
@@ -87,13 +91,18 @@ the snapshot and cooldown keys. The create page's initial Inertia prop contains
 only an already-cached snapshot; a cold cache never performs a private exchange
 call during page render.
 
-Balances are whole-account, not reserved for one bot. Only one active live bot
-may use a credential, and every bot on that credential shares the same wallet.
-Testnet provenance comes from the credential, not
-`trading.exchange.sandbox`; testnet balances are labelled sandbox funds. API
-keys with read-only permission can power market and balance discovery. Live
-trading still requires spot-trade permission with withdrawals disabled, and
-discovery permission never satisfies the live gate.
+Whole-account balances are read only for an active credential. A revoked
+credential is not offered in selectors and its snapshot endpoints return 404.
+
+Balances are whole-account, not reserved for one bot, and every bot on a
+credential shares the same wallet. A user may run at most one active live bot
+per exchange and effective testnet mode: the selected credential's `testnet`
+flag OR `trading.exchange.sandbox`. A real-flagged bot and a testnet-flagged bot
+can therefore run together, while two real bots on one exchange cannot. Testnet
+balances are labelled sandbox funds. API keys with read-only permission can
+power market and balance discovery. Live trading still requires spot-trade
+permission with withdrawals disabled, and discovery permission never satisfies
+the live gate.
 
 Live-only capital prefill uses the selected symbol's quote asset and computes
 `max(0, free_quote * (1 - reserve_percent / 100) - reserve_min_quote)`. For

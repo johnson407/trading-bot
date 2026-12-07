@@ -6,12 +6,15 @@ use App\Domain\Exchange\ValueObjects\MarketData;
 use App\Domain\Grid\Exceptions\GridPlanUnavailableException;
 use App\Domain\Grid\PresetResolver;
 use App\Domain\Grid\ValueObjects\GridPlanRequest;
+use App\Domain\Risk\Exceptions\LiveCredentialConflictException;
+use App\Domain\Risk\LiveCredentialPolicy;
 use App\Domain\Risk\RiskLimitService;
 use App\Domain\Strategy\StrategyRegistry;
 use App\Domain\Support\Decimal;
 use App\Domain\Support\Symbol;
 use App\Http\Requests\Concerns\BuildsStrategyConfiguration;
 use App\Http\Requests\Concerns\PreparesSourceBacktestBot;
+use App\Models\ExchangeCredential;
 use App\Services\Engine\GridPlanClient;
 use App\Services\Exchange\MarketDataResolver;
 use Illuminate\Foundation\Http\FormRequest;
@@ -74,6 +77,14 @@ class StoreBotRequest extends FormRequest
             'source_backtest_run_id' => ['nullable', 'integer', 'min:1'],
             'preset_key' => ['nullable', 'string', Rule::in(app(PresetResolver::class)->keys())],
             'exchange' => ['required', 'string', Rule::in(config('trading.exchanges', ['binance']))],
+            'exchange_credential_id' => [
+                'bail',
+                'nullable',
+                'integer',
+                Rule::exists('exchange_credentials', 'id')->where(
+                    fn ($query) => $query->where('user_id', $this->user()?->id),
+                ),
+            ],
             'symbol' => [
                 'required',
                 'string',
@@ -120,13 +131,21 @@ class StoreBotRequest extends FormRequest
 
             if ($mode === 'live') {
                 $exchange = (string) $this->input('exchange');
-                $hasCredential = $this->user()
-                    ->exchangeCredentials()
-                    ->where('exchange', $exchange)
-                    ->exists();
+                $credentialId = $this->input('exchange_credential_id');
 
-                if (! $hasCredential) {
-                    $validator->errors()->add('mode', 'Live mode requires a saved exchange credential for this exchange.');
+                if ($credentialId === null || $credentialId === '') {
+                    $validator->errors()->add('exchange_credential_id', 'Select the exchange credential this live bot should use.');
+                } elseif (filter_var($credentialId, FILTER_VALIDATE_INT) !== false) {
+                    try {
+                        app(LiveCredentialPolicy::class)->assertCanBind(
+                            $this->user(),
+                            ExchangeCredential::query()->whereKey($credentialId)->first(),
+                            $exchange,
+                            $mode,
+                        );
+                    } catch (LiveCredentialConflictException $exception) {
+                        $validator->errors()->add('exchange_credential_id', $exception->getMessage());
+                    }
                 }
 
                 $expected = trim((string) $this->input('name')).' on '.$exchange;

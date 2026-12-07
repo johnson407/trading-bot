@@ -96,7 +96,7 @@ does not wait for a tick.
 Live trading requires all of the following:
 
 - `TRADING_LIVE_ENABLED=true` in the environment (`config('trading.live_enabled')`). The default is `false`.
-- The bot mode is `live` and the user has an exchange credential for the bot's exchange.
+- The bot mode is `live` and an explicit, non-revoked exchange credential owned by the user matches the bot's exchange.
 - The start request confirms `<bot name> on <exchange>` exactly.
 - The credential's free quote-asset balance covers the bot's `capital_allocation` at start time.
 - The Go engine rechecks the gate, kill switch, status, open-order cap, exposure,

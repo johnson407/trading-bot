@@ -102,7 +102,7 @@ credential, or kill-switch row.
 | 5 | Transport security | Outside local/testing, `APP_URL` uses HTTPS, or a private/loopback LAN address that is not publicly exposed | Use an HTTPS origin for public access, or a private LAN address with no public port forwarding |
 | 6 | Horizon | `php artisan horizon:status` reports running | Start or restart `horizon` and check its logs |
 | 7 | Scheduler heartbeat | The scheduler heartbeat is present and no older than the three-minute grace | Start or restart `scheduler`; confirm `schedule:work` is the command |
-| 8 | Conflicting live credentials | No exchange credential has more than one active live bot | Stop or archive the other bot, then rerun the preflight |
+| 8 | Conflicting live credentials | No credential, and no user/exchange/effective-testnet slot, has more than one active live bot | Stop or archive the other bot, then rerun the preflight |
 
 The command output also links to this runbook. Record the full output in the
 go-live evidence bundle. Do not enable the gate until every line passes. The
@@ -221,10 +221,11 @@ Through the normal UI, using testnet values only:
 5. Register a **second drill user** with its own Binance testnet credential and
    a dedicated live bot for independent drills. Create that bot in live mode
    with the exact `<bot name> on Binance` confirmation; the same confirmation is
-   required again at start. The application keeps one credential per user and
-   exchange, and a paused live bot blocks a new live bot on the same credential,
-   so do not try to add a second credential to the primary user or create a
-   replacement bot on the paused one.
+   required again at start. The application allows multiple labeled credentials
+   per user and exchange, but a paused live bot blocks another live bot for the
+   same user, exchange, and effective testnet mode. Relabeling is allowed while
+   a bot is bound; changing the bound credential's exchange, testnet flag, keys,
+   or revocation is refused until the bot is stopped.
 6. Confirm no real credential is present.
 
 ```sh
@@ -397,15 +398,16 @@ agree. Record the pre/post open orders, reconciliation log, and unmatched list.
 
 #### Invalid credentials
 
-Register a **separate drill user** for this recipe. Do not add a second Binance
-credential to the primary or second drill user: the application keeps one
-credential per user and exchange, so adding another Binance credential would
-replace the good one. On the separate user, add a Binance **testnet** credential
-with a deliberately wrong secret, fund no real balance, and create a live bot
-with the exact `<bot name> on Binance` confirmation. The start must be refused,
-or the bot must pause with a clear credential error, and no orders may be
-placed. Record the error text, risk/alert event, and engine log, then remove the
-bad credential and its bot.
+Register a **separate drill user** for this recipe, or use a dedicated labeled
+deliberately-bad **testnet** credential on an isolated drill user. Do not point
+this recipe at a good credential: revocation and replacement guards protect an
+active bot, but the deliberately bad key must never be able to replace a working
+real credential. Add a Binance **testnet** credential with a deliberately wrong
+secret, fund no real balance, and create a live bot with the exact
+`<bot name> on Binance` confirmation. The start must be refused, or the bot must
+pause with a clear credential error, and no orders may be placed. Record the
+error text, risk/alert event, and engine log, then stop the bad bot before
+revoking the bad credential.
 
 #### Stale feed
 
@@ -429,15 +431,15 @@ third failure.
 
 Restore the testnet market-data URLs and recreate the engine. The bot remains
 paused; resume the same bot through the dashboard confirmation. Do not create a
-replacement live bot on the same credential while the paused bot exists: the
-one-live-bot rule blocks it. If the bot cannot be resumed, stop it first or use
-the second drill user's bot. Record the pause reason, activity/risk event, log
-timing, order export, and resume confirmation.
+replacement live bot in the same user, exchange, and effective testnet slot
+while the paused bot exists: the one-live-bot rule blocks it. If the bot cannot
+be resumed, stop it first or use the second drill user's bot. Record the pause
+reason, activity/risk event, log timing, order export, and resume confirmation.
 
 #### Daily-loss pause
 
 Use the **second drill user's dedicated bot**, not the primary bot that may be
-paused from an earlier drill. A paused live bot blocks a new live bot on the
+paused from an earlier drill. A paused live bot blocks a new live bot in the
 same credential. Unset stop-loss and take-profit, place range guards outside the
 induced move, and avoid unfilled lower grid buys. Set the smallest daily-loss
 limit the application accepts. Fill one buy, then use the second testnet account

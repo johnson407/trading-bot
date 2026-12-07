@@ -36,16 +36,29 @@ class CreateBot
 
             $mode = (string) ($data['mode'] ?? 'paper');
             $exchange = (string) ($data['exchange'] ?? config('trading.default_exchange', 'binance'));
-            $credential = $user->exchangeCredentials()->where('exchange', $exchange)->first();
+            $credentialId = $data['exchange_credential_id'] ?? null;
+            $credential = $credentialId !== null
+                ? ExchangeCredential::query()->whereKey($credentialId)->first()
+                : null;
 
-            if ($mode === 'live' && $credential instanceof ExchangeCredential) {
-                $credential = ExchangeCredential::query()
-                    ->whereKey($credential->getKey())
-                    ->lockForUpdate()
-                    ->first();
+            if ($credential instanceof ExchangeCredential && $credential->user_id !== $user->id) {
+                throw new InvalidArgumentException('The selected exchange credential belongs to another user.');
             }
 
-            $this->liveCredentials->assertCanCreate($user, $credential, $mode);
+            if ($mode === 'live') {
+                // Serialize starts and creates for this user before checking the
+                // user/exchange/effective-testnet slot.
+                User::query()->whereKey($user->id)->lockForUpdate()->first();
+
+                if ($credential instanceof ExchangeCredential) {
+                    $credential = ExchangeCredential::query()
+                        ->whereKey($credential->getKey())
+                        ->lockForUpdate()
+                        ->first();
+                }
+            }
+
+            $this->liveCredentials->assertCanCreate($user, $credential, $mode, $exchange);
 
             $bot = Bot::create([
                 'user_id' => $user->id,

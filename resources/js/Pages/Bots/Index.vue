@@ -87,7 +87,12 @@ function pnl(bot, value) {
                                     <p v-if="bot.last_error" class="mt-1 text-xs text-red-300">{{ bot.last_error }}</p>
                                 </td>
                                 <td class="px-6 py-4 text-sm text-slate-300">{{ bot.symbol }}</td>
-                                <td class="px-6 py-4 text-sm text-slate-300">{{ bot.exchange }}</td>
+                                <td class="px-6 py-4 text-sm text-slate-300">
+                                    {{ bot.exchange }}
+                                    <span v-if="bot.credential_label" class="block text-xs text-slate-400">
+                                        {{ bot.credential_label }} · {{ bot.credential_testnet ? 'testnet' : 'real' }}
+                                    </span>
+                                </td>
                                 <td class="px-6 py-4 text-sm">
                                     <span class="rounded-full px-2 py-1 text-xs" :class="bot.mode === 'live' ? 'bg-red-950 text-red-300' : 'bg-green-950 text-green-300'">{{ bot.mode }}</span>
                                 </td>

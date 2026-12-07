@@ -35,6 +35,15 @@ class UpdateBotRequest extends FormRequest
             'capital_allocation' => ['required', 'regex:/^\d+(\.\d+)?$/', 'gt:0'],
             'fee_rate' => ['sometimes', 'nullable', 'numeric', 'min:0', 'max:0.1'],
             'tick_interval_seconds' => ['sometimes', 'integer', 'min:1', 'max:3600'],
+            'exchange_credential_id' => [
+                'bail',
+                'sometimes',
+                'nullable',
+                'integer',
+                Rule::exists('exchange_credentials', 'id')->where(
+                    fn ($query) => $query->where('user_id', $this->user()?->id),
+                ),
+            ],
             'center_price' => ['required', 'regex:/^\d+(\.\d+)?$/', 'gt:0'],
             'level_count' => ['required', 'integer', 'min:1', 'max:50'],
             'spacing_type' => [

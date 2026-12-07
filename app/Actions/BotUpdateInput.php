@@ -22,5 +22,7 @@ final readonly class BotUpdateInput
         public bool $feeRateProvided,
         public ?int $tickIntervalSeconds,
         public bool $tickIntervalProvided,
+        public ?int $exchangeCredentialId = null,
+        public bool $exchangeCredentialIdProvided = false,
     ) {}
 }

@@ -151,6 +151,29 @@ it('blocks when a credential has more than one active live bot', function () {
         ->and($output)->toContain('Live credential conflicts');
 });
 
+it('blocks when two credentials occupy one user exchange and testnet slot', function () {
+    $user = User::factory()->create();
+    $first = ExchangeCredential::factory()->for($user)->create([
+        'exchange' => 'binance',
+        'label' => 'Binance real one',
+        'testnet' => false,
+    ]);
+    $second = ExchangeCredential::factory()->for($user)->real()->create([
+        'exchange' => 'binance',
+        'label' => 'Binance real two',
+    ]);
+
+    Bot::factory()->for($user)->live()->running()->create(['exchange_credential_id' => $first->id]);
+    Bot::factory()->for($user)->live()->running()->create(['exchange_credential_id' => $second->id]);
+
+    [$exit, $output] = runLivePreflight();
+
+    expect($exit)->toBe(1)
+        ->and($output)->toContain('Slots with multiple active live bots')
+        ->and($output)->toContain('Binance real one')
+        ->and($output)->toContain('Binance real two');
+});
+
 it('does not change trading state while checking', function () {
     $user = User::factory()->create();
     $credential = ExchangeCredential::factory()->for($user)->create(['exchange' => 'binance']);

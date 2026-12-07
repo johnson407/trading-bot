@@ -2,8 +2,11 @@
 
 namespace App\Actions;
 
+use App\Domain\Risk\Exceptions\LiveCredentialConflictException;
+use App\Models\Bot;
 use App\Models\ExchangeCredential;
 use App\Services\Exchange\ExchangeAccountSnapshotService;
+use Illuminate\Support\Facades\DB;
 
 class DeleteExchangeCredential
 {
@@ -11,8 +14,22 @@ class DeleteExchangeCredential
 
     public function handle(ExchangeCredential $credential): void
     {
-        $this->snapshots->forget($credential);
+        DB::transaction(function () use ($credential): void {
+            /** @var ExchangeCredential $locked */
+            $locked = ExchangeCredential::query()
+                ->whereKey($credential->getKey())
+                ->lockForUpdate()
+                ->firstOrFail();
 
-        $credential->delete();
+            if (Bot::withTrashed()->where('exchange_credential_id', $locked->id)->exists()) {
+                throw LiveCredentialConflictException::invalidSelection(
+                    'This credential is referenced by bot history. Revoke it instead of deleting it.',
+                );
+            }
+
+            $this->snapshots->forget($locked);
+
+            $locked->delete();
+        });
     }
 }

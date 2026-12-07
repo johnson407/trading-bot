@@ -34,6 +34,7 @@ class DatabaseSeeder extends Seeder
         $credential = ExchangeCredential::create([
             'user_id' => $user->id,
             'exchange' => 'binance',
+            'label' => 'Demo Binance testnet',
             'api_key' => 'demo-public-key',
             'api_secret' => 'demo-secret-value',
             'passphrase' => null,

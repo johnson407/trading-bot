@@ -194,7 +194,7 @@ it('does not let browser-supplied balances bypass live credential checks', funct
             'balances' => ['USDT' => ['free' => '1000000']],
             'account_snapshot' => ['balances' => [['asset' => 'USDT', 'free' => '1000000']]],
         ]))
-        ->assertSessionHasErrors('mode');
+        ->assertSessionHasErrors('exchange_credential_id');
 
     expect(Bot::count())->toBe(0);
 });
@@ -232,4 +232,22 @@ it('throttles account snapshot requests per user', function () {
     $this->actingAs($user)
         ->get(route('exchange-credentials.account-snapshot', $credential))
         ->assertStatus(429);
+});
+
+it('does not serve a snapshot for a revoked credential', function () {
+    $user = User::factory()->create();
+    $credential = ExchangeCredential::factory()->for($user)->revoked()->create();
+
+    $this->actingAs($user)
+        ->get(route('exchange-credentials.account-snapshot', $credential))
+        ->assertNotFound();
+});
+
+it('redirects away from editing a revoked credential', function () {
+    $user = User::factory()->create();
+    $credential = ExchangeCredential::factory()->for($user)->revoked()->create();
+
+    $this->actingAs($user)
+        ->get(route('exchange-credentials.edit', $credential))
+        ->assertRedirect(route('exchange-credentials.index'));
 });

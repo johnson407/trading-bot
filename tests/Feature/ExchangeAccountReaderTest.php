@@ -91,8 +91,27 @@ it('normalizes free used and total balances and skips zero assets', function () 
         ->and($snapshot->balances[1]->total->toString())->toBe('1000');
 });
 
-it('uses the credential testnet flag rather than the global sandbox setting', function () {
+it('applies the global sandbox switch to a real credential', function () {
     config(['trading.exchange.sandbox' => true]);
+
+    $captured = null;
+    $fake = new FakeCcxtClient;
+
+    $reader = new CcxtExchangeAccountReader(clientFactory: function (array $options) use (&$captured, $fake) {
+        $captured = $options;
+
+        return $fake;
+    });
+
+    $snapshot = $reader->snapshot(accountCredential(['testnet' => false]));
+
+    expect($captured['sandbox'])->toBeTrue()
+        ->and($fake->sandbox)->toBeTrue()
+        ->and($snapshot->testnet)->toBeTrue();
+});
+
+it('uses the credential testnet flag when the global sandbox is off', function () {
+    config(['trading.exchange.sandbox' => false]);
 
     $captured = null;
     $fake = new FakeCcxtClient;
