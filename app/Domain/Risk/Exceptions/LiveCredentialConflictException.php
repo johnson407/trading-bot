@@ -44,6 +44,18 @@ class LiveCredentialConflictException extends InvalidArgumentException
         );
     }
 
+    public static function openOrders(Bot $bot, ExchangeCredential $credential): self
+    {
+        return new self(
+            "Credential {$credential->label} is used by the live bot {$bot->name}, which still has pending, open, or partially filled orders. Wait for the engine to cancel them before replacing keys, changing its testnet flag, or revoking the credential.",
+        );
+    }
+
+    public static function revokedMutation(): self
+    {
+        return new self('A revoked credential cannot be updated. Save a new credential instead.');
+    }
+
     public static function changedDuringStart(): self
     {
         return new self('The exchange credential changed while the bot was starting. Review the credential and start the bot again.');

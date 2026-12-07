@@ -48,6 +48,10 @@ class SaveExchangeCredential
                         throw LiveCredentialConflictException::invalidSelection('The selected credential belongs to another user.');
                     }
 
+                    if ($locked->isRevoked()) {
+                        throw LiveCredentialConflictException::revokedMutation();
+                    }
+
                     $this->assertLabelAvailable($user, $label, (int) $locked->getKey());
 
                     $changingSecrets = ($apiKey !== null && $apiKey !== '' && $apiKey !== $locked->api_key)

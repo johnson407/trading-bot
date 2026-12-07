@@ -584,8 +584,8 @@ The system SHALL allow at most one active live bot per user, exchange, and effec
 - **WHEN** two start requests for live bots in the same user, exchange, and mode run concurrently
 - **THEN** the user-scoped lock serializes them and exactly one succeeds
 
-### Requirement: Credential mutation blocked while a live bot is active
-Replacing keys, changing the `testnet` flag, revoking, or deleting a credential SHALL be rejected while any non-archived live bot bound to it is running, paused, or desired running. The check SHALL lock the credential row in the same transaction as the mutation. The error SHALL be operator-facing and the credential SHALL remain unchanged.
+### Requirement: Credential mutation blocked while a live bot is active or has open orders
+Replacing keys, changing the `testnet` flag, revoking, or deleting a credential SHALL be rejected while a non-archived live bot bound to it is active, or while one still has pending, open, or partially filled orders even after stopping. The mutation SHALL lock the credential row in the same transaction. The error SHALL be operator-facing and the credential SHALL remain unchanged.
 
 #### Scenario: Replace is rejected while a bot runs
 - **WHEN** a user saves new keys for a credential used by a running live bot
@@ -599,27 +599,39 @@ Replacing keys, changing the `testnet` flag, revoking, or deleting a credential 
 - **WHEN** a user revokes a credential whose bot has desired status running
 - **THEN** revocation is rejected and the secrets and row remain
 
+#### Scenario: Outstanding orders block mutation after stop
+- **WHEN** a stopped live bot bound to the credential still has a pending, open, or partially filled order
+- **THEN** replacing keys, changing the testnet flag, or revoking the credential is rejected until the engine has canceled those orders
+
 #### Scenario: Relabeling is allowed
 - **WHEN** a user changes only the label of a credential used by an active live bot
 - **THEN** the label changes and the keys and testnet flag are unchanged
 
-#### Scenario: Stopped bot frees mutation
-- **WHEN** every bot bound to the credential is stopped or archived
+#### Scenario: Stopped bot with no open orders frees mutation
+- **WHEN** every bot bound to the credential is stopped or archived and no bound live bot has pending, open, or partially filled orders
 - **THEN** the user may replace keys, change the testnet flag, or revoke it
 
 #### Scenario: Concurrent mutation and start cannot both win
 - **WHEN** a credential mutation and a live start on that credential run concurrently
 - **THEN** the start re-reads the credential after locking it and rejects the start with an operator-facing retry error if the key, `testnet` flag, or `revoked_at` changed after the confirmation and balance checks, so the bot never binds to a credential it did not validate
 
-### Requirement: Live bot credential change requires a stopped bot
-Changing the credential bound to a live bot SHALL be rejected unless the bot is stopped and has no pending, open, or partially filled orders. The new credential SHALL belong to the user, match the bot's exchange, and not be revoked. The next start SHALL repeat the confirmation, live gate, and balance checks.
+### Requirement: Live bot credential change requires a stopped bot without fills
+Changing the credential bound to a live bot SHALL be rejected unless the bot is stopped, has no pending, open, or partially filled orders, and has no fills. A bot with any filled quantity SHALL require a new bot for the replacement credential because the system does not reconcile inventory across accounts. The new credential SHALL belong to the user, match the bot's exchange, and not be revoked. The next start SHALL repeat the confirmation, live gate, and balance checks.
 
 #### Scenario: Active bot cannot change credential
 - **WHEN** a user edits a running or paused live bot to select a different credential
 - **THEN** the update is rejected and the existing binding is unchanged
 
-#### Scenario: Stopped bot may change credential
-- **WHEN** a user edits a stopped live bot and selects another valid credential
+#### Scenario: Outstanding orders block a credential change
+- **WHEN** a user edits a stopped live bot that still has a pending, open, or partially filled order to select a different credential
+- **THEN** the update is rejected and the existing binding is unchanged
+
+#### Scenario: Bot with fills must be replaced
+- **WHEN** a user edits a stopped live bot that has any filled quantity to select a different credential
+- **THEN** the update is rejected with an operator-facing error that a new bot is required
+
+#### Scenario: Stopped bot without fills may change credential
+- **WHEN** a user edits a stopped live bot with no fills and no pending, open, or partially filled orders and selects another valid credential
 - **THEN** the binding changes and no engine command runs until the user starts the bot again
 
 #### Scenario: Invalid replacement is rejected

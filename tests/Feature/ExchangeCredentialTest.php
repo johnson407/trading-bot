@@ -6,6 +6,7 @@ use App\Actions\SaveExchangeCredential;
 use App\Domain\Risk\Exceptions\LiveCredentialConflictException;
 use App\Models\Bot;
 use App\Models\ExchangeCredential;
+use App\Models\Order;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -135,6 +136,59 @@ it('blocks key and testnet changes while an active live bot uses the credential'
         testnet: false,
         credential: $credential,
     )->label)->toBe('Live real renamed');
+});
+
+it('blocks mutation while a stopped live bot still has outstanding orders', function (string $status) {
+    $user = User::factory()->create();
+    $credential = saveCredential($user, 'Live real', testnet: false);
+
+    $bot = Bot::factory()->for($user)->live()->create([
+        'exchange_credential_id' => $credential->id,
+        'status' => 'stopped',
+        'desired_status' => 'stopped',
+    ]);
+    $order = Order::factory()->for($bot)->create([
+        'mode' => 'live',
+        'status' => $status,
+        'filled_quantity' => '0',
+    ]);
+
+    expect(fn () => saveCredential($user, 'Live real', key: 'new-key-9999', testnet: false, credential: $credential))
+        ->toThrow(LiveCredentialConflictException::class);
+
+    expect(fn () => app(SaveExchangeCredential::class)->handle(
+        user: $user,
+        exchange: 'binance',
+        label: 'Live real',
+        testnet: true,
+        credential: $credential,
+    ))->toThrow(LiveCredentialConflictException::class);
+
+    expect(fn () => app(RevokeExchangeCredential::class)->handle($credential))
+        ->toThrow(LiveCredentialConflictException::class);
+
+    $order->forceFill(['status' => 'canceled'])->save();
+
+    $updated = saveCredential($user, 'Live real', key: 'new-key-9999', testnet: false, credential: $credential->fresh());
+
+    expect($updated->api_key)->toBe('new-key-9999')
+        ->and($updated->revoked_at)->toBeNull();
+})->with(['pending', 'open', 'partially_filled']);
+
+it('rejects updates to a revoked credential', function () {
+    $user = User::factory()->create();
+    $credential = saveCredential($user, 'Binance testnet');
+
+    app(RevokeExchangeCredential::class)->handle($credential);
+    $revoked = $credential->fresh();
+
+    expect(fn () => saveCredential($user, 'Restored keys', credential: $revoked))
+        ->toThrow(LiveCredentialConflictException::class);
+
+    expect($revoked->fresh()->api_key)->toBe('')
+        ->and($revoked->fresh()->api_secret)->toBe('')
+        ->and($revoked->fresh()->label)->toBe('Binance testnet')
+        ->and($revoked->fresh()->revoked_at)->not->toBeNull();
 });
 
 it('revokes by clearing secrets and keeping the label', function () {

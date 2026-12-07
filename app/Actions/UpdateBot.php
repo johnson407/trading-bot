@@ -235,5 +235,15 @@ class UpdateBot
                 'exchange_credential_id' => 'Stop the live bot and cancel its open orders before changing its exchange credential.',
             ]);
         }
+
+        $hasFills = $bot->orders()
+            ->where('filled_quantity', '>', 0)
+            ->exists();
+
+        if ($hasFills) {
+            throw ValidationException::withMessages([
+                'exchange_credential_id' => 'This live bot has fills, so changing its credential could move inventory into a different account. Create a new bot for the replacement credential.',
+            ]);
+        }
     }
 }

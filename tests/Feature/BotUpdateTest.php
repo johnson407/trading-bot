@@ -7,6 +7,7 @@ use App\Models\Bot;
 use App\Models\ExchangeCredential;
 use App\Models\Grid;
 use App\Models\GridLevel;
+use App\Models\Order;
 use App\Models\StrategyConfig;
 use App\Models\User;
 use App\Services\Engine\CommandPublisher;
@@ -159,6 +160,58 @@ it('changes a stopped live bot credential and rejects a revoked replacement', fu
         ->assertSessionHasErrors('exchange_credential_id');
 
     expect($bot->fresh()->exchange_credential_id)->toBe($second->id);
+});
+
+it('rejects a credential change while a stopped live bot has outstanding orders', function (string $status) {
+    $user = User::factory()->create();
+    $first = ExchangeCredential::factory()->for($user)->real()->create(['exchange' => 'binance']);
+    $second = ExchangeCredential::factory()->for($user)->real()->create(['exchange' => 'binance']);
+
+    $bot = updatableBot($user);
+    $bot->forceFill([
+        'mode' => 'live',
+        'status' => 'stopped',
+        'desired_status' => 'stopped',
+        'exchange_credential_id' => $first->id,
+    ])->save();
+
+    Order::factory()->for($bot)->create([
+        'mode' => 'live',
+        'status' => $status,
+        'filled_quantity' => '0',
+    ]);
+
+    $this->actingAs($user)
+        ->patch(route('bots.update', $bot), updatePayload(['exchange_credential_id' => $second->id]))
+        ->assertSessionHasErrors('exchange_credential_id');
+
+    expect($bot->fresh()->exchange_credential_id)->toBe($first->id);
+})->with(['pending', 'open', 'partially_filled']);
+
+it('rejects a credential change after a live bot has fills', function () {
+    $user = User::factory()->create();
+    $first = ExchangeCredential::factory()->for($user)->real()->create(['exchange' => 'binance']);
+    $second = ExchangeCredential::factory()->for($user)->real()->create(['exchange' => 'binance']);
+
+    $bot = updatableBot($user);
+    $bot->forceFill([
+        'mode' => 'live',
+        'status' => 'stopped',
+        'desired_status' => 'stopped',
+        'exchange_credential_id' => $first->id,
+    ])->save();
+
+    Order::factory()->for($bot)->create([
+        'mode' => 'live',
+        'status' => 'filled',
+        'filled_quantity' => '0.001',
+    ]);
+
+    $this->actingAs($user)
+        ->patch(route('bots.update', $bot), updatePayload(['exchange_credential_id' => $second->id]))
+        ->assertSessionHasErrors('exchange_credential_id');
+
+    expect($bot->fresh()->exchange_credential_id)->toBe($first->id);
 });
 
 it('persists a credential-only change without publishing an engine command', function () {

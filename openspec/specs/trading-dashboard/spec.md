@@ -1013,8 +1013,12 @@ The bot create and edit forms SHALL list the user's active credentials with labe
 The credentials page SHALL show server-side in-use, duplicate-label, and ownership errors next to the affected field or action. Successful save, relabel, or revocation SHALL be confirmed without displaying a secret.
 
 #### Scenario: In-use mutation is explained
-- **WHEN** a user tries to replace or revoke a credential that an active live bot uses
-- **THEN** the page reports that the bot must be stopped first and the credential is unchanged
+- **WHEN** a user tries to replace or revoke a credential that an active live bot uses, or that a stopped live bot still needs for outstanding orders
+- **THEN** the page reports that the bot must be stopped and its orders canceled first and the credential is unchanged
+
+#### Scenario: Credential change after fills is explained
+- **WHEN** a user tries to change the credential of a live bot that has fills
+- **THEN** the page reports that a new bot is required and the existing binding is unchanged
 
 #### Scenario: Duplicate label is explained
 - **WHEN** a user submits a label already used by another of their credentials

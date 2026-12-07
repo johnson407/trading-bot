@@ -225,7 +225,11 @@ Through the normal UI, using testnet values only:
    per user and exchange, but a paused live bot blocks another live bot for the
    same user, exchange, and effective testnet mode. Relabeling is allowed while
    a bot is bound; changing the bound credential's exchange, testnet flag, keys,
-   or revocation is refused until the bot is stopped.
+   or revocation is refused until the bot is stopped and all of its pending,
+   open, or partially filled orders are canceled. Changing the binding also
+   requires a bot with no fills: once the bot has traded, create a new bot for
+   the replacement credential so its inventory is not carried into another
+   account.
 6. Confirm no real credential is present.
 
 ```sh

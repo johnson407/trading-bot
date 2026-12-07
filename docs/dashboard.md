@@ -426,7 +426,12 @@ read-only JSON endpoints described under the create page and in
 - Revoking clears the stored secrets and keeps the label for bot history; a
   revoked credential is removed from bot selectors.
 - Keys, the testnet flag, and revocation are refused while an active live bot is
-  bound; relabeling is always allowed.
+  bound, and also while a stopped live bot still has pending, open, or partially
+  filled orders; relabeling is always allowed. A revoked credential is read-only,
+  so save a new one instead.
+- Changing a live bot's bound credential requires a stopped bot with no
+  outstanding orders and no fills; a bot that has traded must be recreated for
+  the replacement account.
 - The form defaults to testnet and offers Binance only.
 
 Feature tests: `tests/Feature/ExchangeCredentialUiTest.php`,

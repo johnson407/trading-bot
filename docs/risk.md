@@ -104,6 +104,13 @@ Live trading requires all of the following:
   place. A blocked place records a risk event; an expected sell deferral with no
   base inventory is not an error.
 
+Credential changes are safety-gated too. A credential cannot be rotated,
+flipped between testnet and real, or revoked while a live bot using it is
+active, or while a stopped bot still has pending, open, or partially filled
+orders. Do not change a stopped live bot's bound credential after it has fills:
+create a new bot for the replacement credential instead, because its stored
+inventory would otherwise be applied to a different account.
+
 The first live rollout target is Binance testnet. Testnet uses
 `https://testnet.binance.vision` and refuses a custom relay that could rewrite
 the request to production. MAX is adapter-tested with fakes only in this change.

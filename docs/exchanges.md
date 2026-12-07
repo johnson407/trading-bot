@@ -56,8 +56,11 @@ as `abcd****5678`. A user may keep multiple labeled credentials per exchange
 (for example real and testnet). Saving new secrets rotates the selected
 credential in place; creating a credential adds a new labeled row. A credential
 used by an active live bot cannot have its keys, testnet flag, or revocation
-changed until that bot is stopped. Revocation clears the stored keys and keeps
-the label for bot history.
+changed until that bot is stopped. The same mutations stay blocked while a
+stopped live bot still has pending, open, or partially filled orders, because
+the engine may still need the credential to cancel them. Revocation clears the
+stored keys and keeps the label for bot history. A revoked credential is
+read-only; save a new credential instead of restoring secrets to it.
 
 ## Read-only account snapshot
 
@@ -98,9 +101,12 @@ Balances are whole-account, not reserved for one bot, and every bot on a
 credential shares the same wallet. A user may run at most one active live bot
 per exchange and effective testnet mode: the selected credential's `testnet`
 flag OR `trading.exchange.sandbox`. A real-flagged bot and a testnet-flagged bot
-can therefore run together, while two real bots on one exchange cannot. Testnet
-balances are labelled sandbox funds. API keys with read-only permission can
-power market and balance discovery. Live trading still requires spot-trade
+can therefore run together, while two real bots on one exchange cannot. Changing
+a live bot's bound credential requires the bot to be stopped with no pending,
+open, or partially filled orders and no fills; once a bot has traded, create a
+new bot for the replacement credential rather than carrying its inventory into
+another account. Testnet balances are labelled sandbox funds. API keys with
+read-only permission can power market and balance discovery. Live trading still requires spot-trade
 permission with withdrawals disabled, and discovery permission never satisfies
 the live gate.
 

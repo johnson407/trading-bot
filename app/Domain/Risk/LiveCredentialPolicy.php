@@ -85,6 +85,16 @@ class LiveCredentialPolicy
         if ($active instanceof Bot) {
             throw LiveCredentialConflictException::inUse($active, $credential);
         }
+
+        $openOrders = Bot::query()
+            ->where('exchange_credential_id', $credential->id)
+            ->where('mode', 'live')
+            ->whereHas('orders', fn ($query) => $query->whereIn('status', ['pending', 'open', 'partially_filled']))
+            ->first();
+
+        if ($openOrders instanceof Bot) {
+            throw LiveCredentialConflictException::openOrders($openOrders, $credential);
+        }
     }
 
     /**

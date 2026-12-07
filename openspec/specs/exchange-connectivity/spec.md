@@ -430,11 +430,15 @@ Live bot creation SHALL require an explicit `exchange_credential_id` owned by th
 - **THEN** the start is rejected before any private exchange or balance call and the bot remains stopped
 
 ### Requirement: Credential revocation
-The system SHALL let a user revoke a credential. Revocation SHALL clear the API key, secret, and passphrase, set `revoked_at`, and keep the label so archived bots retain a readable reference. Revoked credentials SHALL NOT appear in selectors and SHALL NOT be usable for live operations. A credential still referenced by any bot SHALL NOT be hard-deleted.
+The system SHALL let a user revoke a credential. Revocation SHALL clear the API key, secret, and passphrase, set `revoked_at`, and keep the label so archived bots retain a readable reference. Revoked credentials SHALL NOT appear in selectors, SHALL NOT be usable for live operations, and SHALL NOT accept key, secret, passphrase, label, or testnet updates; the operator SHALL save a new credential instead. A credential still referenced by any bot SHALL NOT be hard-deleted.
 
 #### Scenario: Revocation clears secrets and keeps the label
 - **WHEN** a user revokes a credential
 - **THEN** its stored key, secret, and passphrase are cleared, `revoked_at` is set, and the label remains readable
+
+#### Scenario: Revoked credential cannot be reactivated
+- **WHEN** a user submits an update with new secrets through a form opened before the credential was revoked
+- **THEN** the update is rejected after the credential row is locked, the secrets remain cleared, and the credential stays revoked
 
 #### Scenario: Revoked credential is not selectable
 - **WHEN** a user opens the bot form or the credential list
