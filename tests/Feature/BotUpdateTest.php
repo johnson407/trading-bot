@@ -4,8 +4,10 @@ use App\Domain\Exchange\ValueObjects\MarketData;
 use App\Http\Requests\UpdateBotRequest;
 use App\Models\ActivityLog;
 use App\Models\Bot;
+use App\Models\ExchangeCredential;
 use App\Models\Grid;
 use App\Models\GridLevel;
+use App\Models\Order;
 use App\Models\StrategyConfig;
 use App\Models\User;
 use App\Services\Engine\CommandPublisher;
@@ -129,6 +131,201 @@ it('requires confirmation to update a running paper bot', function () {
         ->assertSessionHasErrors('confirm_running_edit');
 
     expect($bot->fresh()->name)->toBe('Old name');
+});
+
+it('changes a stopped live bot credential and rejects a revoked replacement', function () {
+    $user = User::factory()->create();
+    $first = ExchangeCredential::factory()->for($user)->real()->create(['exchange' => 'binance']);
+    $second = ExchangeCredential::factory()->for($user)->real()->create(['exchange' => 'binance']);
+
+    $bot = updatableBot($user);
+    $bot->forceFill([
+        'mode' => 'live',
+        'status' => 'stopped',
+        'desired_status' => 'stopped',
+        'exchange_credential_id' => $first->id,
+    ])->save();
+
+    $this->actingAs($user)
+        ->patch(route('bots.update', $bot), updatePayload(['exchange_credential_id' => $second->id]))
+        ->assertRedirect(route('bots.show', $bot))
+        ->assertSessionHasNoErrors();
+
+    expect($bot->fresh()->exchange_credential_id)->toBe($second->id);
+
+    $revoked = ExchangeCredential::factory()->for($user)->real()->revoked()->create(['exchange' => 'binance']);
+
+    $this->actingAs($user)
+        ->patch(route('bots.update', $bot), updatePayload(['exchange_credential_id' => $revoked->id]))
+        ->assertSessionHasErrors('exchange_credential_id');
+
+    expect($bot->fresh()->exchange_credential_id)->toBe($second->id);
+});
+
+it('rejects a credential change while a stopped live bot has outstanding orders', function (string $status) {
+    $user = User::factory()->create();
+    $first = ExchangeCredential::factory()->for($user)->real()->create(['exchange' => 'binance']);
+    $second = ExchangeCredential::factory()->for($user)->real()->create(['exchange' => 'binance']);
+
+    $bot = updatableBot($user);
+    $bot->forceFill([
+        'mode' => 'live',
+        'status' => 'stopped',
+        'desired_status' => 'stopped',
+        'exchange_credential_id' => $first->id,
+    ])->save();
+
+    Order::factory()->for($bot)->create([
+        'mode' => 'live',
+        'status' => $status,
+        'filled_quantity' => '0',
+    ]);
+
+    $this->actingAs($user)
+        ->patch(route('bots.update', $bot), updatePayload(['exchange_credential_id' => $second->id]))
+        ->assertSessionHasErrors('exchange_credential_id');
+
+    expect($bot->fresh()->exchange_credential_id)->toBe($first->id);
+})->with(['pending', 'open', 'partially_filled']);
+
+it('rejects a credential change after a live bot has fills', function () {
+    $user = User::factory()->create();
+    $first = ExchangeCredential::factory()->for($user)->real()->create(['exchange' => 'binance']);
+    $second = ExchangeCredential::factory()->for($user)->real()->create(['exchange' => 'binance']);
+
+    $bot = updatableBot($user);
+    $bot->forceFill([
+        'mode' => 'live',
+        'status' => 'stopped',
+        'desired_status' => 'stopped',
+        'exchange_credential_id' => $first->id,
+    ])->save();
+
+    Order::factory()->for($bot)->create([
+        'mode' => 'live',
+        'status' => 'filled',
+        'filled_quantity' => '0.001',
+    ]);
+
+    $this->actingAs($user)
+        ->patch(route('bots.update', $bot), updatePayload(['exchange_credential_id' => $second->id]))
+        ->assertSessionHasErrors('exchange_credential_id');
+
+    expect($bot->fresh()->exchange_credential_id)->toBe($first->id);
+});
+
+it('persists a credential-only change without publishing an engine command', function () {
+    $user = User::factory()->create();
+    $first = ExchangeCredential::factory()->for($user)->real()->create(['exchange' => 'binance']);
+    $second = ExchangeCredential::factory()->for($user)->real()->create(['exchange' => 'binance']);
+
+    $bot = updatableBot($user);
+    $bot->forceFill([
+        'mode' => 'live',
+        'status' => 'stopped',
+        'desired_status' => 'stopped',
+        'exchange_credential_id' => $first->id,
+    ])->save();
+
+    $this->actingAs($user)
+        ->patch(route('bots.update', $bot), updatePayload([
+            'name' => 'Old name',
+            'capital_allocation' => '1000',
+            'fee_rate' => '0.002',
+            'center_price' => '50000',
+            'level_count' => 6,
+            'spacing_value' => '100',
+            'order_quantity' => '0.001',
+            'exchange_credential_id' => $second->id,
+        ]))
+        ->assertRedirect(route('bots.show', $bot))
+        ->assertSessionHasNoErrors();
+
+    expect($bot->fresh()->exchange_credential_id)->toBe($second->id)
+        ->and($bot->fresh()->strategy_reset_pending)->toBeFalse()
+        ->and(app(CommandPublisher::class)->ofType('bot.config'))->toBeEmpty();
+});
+
+it('does not reconcile a running paper bot for a credential-only change', function () {
+    $user = User::factory()->create();
+    $first = ExchangeCredential::factory()->for($user)->real()->create(['exchange' => 'binance']);
+    $second = ExchangeCredential::factory()->for($user)->real()->create(['exchange' => 'binance']);
+
+    $bot = updatableBot($user);
+    $bot->forceFill([
+        'mode' => 'paper',
+        'status' => 'running',
+        'desired_status' => 'running',
+        'exchange_credential_id' => $first->id,
+    ])->save();
+
+    $this->actingAs($user)
+        ->patch(route('bots.update', $bot), updatePayload([
+            'name' => 'Old name',
+            'capital_allocation' => '1000',
+            'fee_rate' => '0.002',
+            'center_price' => '50000',
+            'level_count' => 6,
+            'spacing_value' => '100',
+            'order_quantity' => '0.001',
+            'confirm_running_edit' => '1',
+            'exchange_credential_id' => $second->id,
+        ]))
+        ->assertRedirect(route('bots.show', $bot))
+        ->assertSessionHasNoErrors();
+
+    expect($bot->fresh()->exchange_credential_id)->toBe($second->id)
+        ->and($bot->fresh()->reconcile_pending)->toBeFalse()
+        ->and(app(CommandPublisher::class)->ofType('bot.config'))->toBeEmpty();
+});
+
+it('allows an unrelated edit while the current binding is revoked', function () {
+    $user = User::factory()->create();
+    $revoked = ExchangeCredential::factory()->for($user)->real()->revoked()->create(['exchange' => 'binance']);
+
+    $bot = updatableBot($user);
+    $bot->forceFill([
+        'mode' => 'live',
+        'status' => 'stopped',
+        'desired_status' => 'stopped',
+        'exchange_credential_id' => $revoked->id,
+    ])->save();
+
+    $this->actingAs($user)
+        ->patch(route('bots.update', $bot), updatePayload([
+            'exchange_credential_id' => $revoked->id,
+        ]))
+        ->assertRedirect(route('bots.show', $bot))
+        ->assertSessionHasNoErrors();
+
+    expect($bot->fresh()->name)->toBe('New name')
+        ->and($bot->fresh()->exchange_credential_id)->toBe($revoked->id);
+});
+
+it('rejects a cross-user or mismatched-exchange credential on update', function () {
+    $user = User::factory()->create();
+    $other = User::factory()->create();
+    $foreign = ExchangeCredential::factory()->for($other)->create(['exchange' => 'binance']);
+    $mismatched = ExchangeCredential::factory()->for($user)->create(['exchange' => 'kraken']);
+    $current = ExchangeCredential::factory()->for($user)->real()->create(['exchange' => 'binance']);
+
+    $bot = updatableBot($user);
+    $bot->forceFill([
+        'mode' => 'live',
+        'status' => 'stopped',
+        'desired_status' => 'stopped',
+        'exchange_credential_id' => $current->id,
+    ])->save();
+
+    $this->actingAs($user)
+        ->patch(route('bots.update', $bot), updatePayload(['exchange_credential_id' => $foreign->id]))
+        ->assertSessionHasErrors('exchange_credential_id');
+
+    $this->actingAs($user)
+        ->patch(route('bots.update', $bot), updatePayload(['exchange_credential_id' => $mismatched->id]))
+        ->assertSessionHasErrors('exchange_credential_id');
+
+    expect($bot->fresh()->exchange_credential_id)->toBe($current->id);
 });
 
 it('requires confirmation only for running paper bots', function () {

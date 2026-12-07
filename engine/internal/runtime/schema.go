@@ -72,3 +72,54 @@ func pauseProvenanceReady(ctx context.Context, db schemaQuerier) (bool, error) {
 
 	return reason && recorded, err
 }
+
+// WaitForCredentialRevocation blocks until exchange_credentials.revoked_at
+// exists. The loader filters revoked rows, so an engine started before the
+// migration would fail every private credential lookup; waiting here keeps a
+// deploy from pausing live bots on a schema error.
+func WaitForCredentialRevocation(ctx context.Context, db schemaQuerier, logger *slog.Logger) error {
+	if logger == nil {
+		logger = slog.Default()
+	}
+
+	waiting := false
+	for {
+		ready, err := credentialRevocationReady(ctx, db)
+		if err == nil && ready {
+			if waiting {
+				logger.Info("credential revocation schema is ready")
+			}
+
+			return nil
+		}
+
+		if !waiting {
+			logger.Info("waiting for credential revocation schema", "column", "exchange_credentials.revoked_at")
+			waiting = true
+		}
+
+		select {
+		case <-ctx.Done():
+			if err != nil {
+				return fmt.Errorf("wait for credential revocation schema: %w", err)
+			}
+
+			return fmt.Errorf("exchange_credentials.revoked_at is not ready; apply the pending database migration: %w", ctx.Err())
+		case <-time.After(pauseProvenanceProbeInterval):
+		}
+	}
+}
+
+func credentialRevocationReady(ctx context.Context, db schemaQuerier) (bool, error) {
+	var ready bool
+	err := db.QueryRow(ctx,
+		`SELECT EXISTS (
+		    SELECT 1 FROM information_schema.columns
+		     WHERE table_schema = current_schema()
+		       AND table_name = 'exchange_credentials'
+		       AND column_name = 'revoked_at'
+		)`,
+	).Scan(&ready)
+
+	return ready, err
+}

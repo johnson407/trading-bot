@@ -224,7 +224,12 @@ const levelState = (state) => ({
                             Desired: {{ bot.desired_status }}
                         </span>
                     </div>
-                    <p class="mt-1 text-sm text-slate-400">{{ bot.symbol }} · {{ bot.strategy_key }} · {{ bot.exchange }}</p>
+                    <p class="mt-1 text-sm text-slate-400">
+                        {{ bot.symbol }} · {{ bot.strategy_key }} · {{ bot.exchange }}
+                        <span v-if="bot.credential_label">
+                            · {{ bot.credential_label }} ({{ bot.credential_testnet ? 'testnet' : 'real' }})
+                        </span>
+                    </p>
                 </div>
 
                 <div class="flex flex-col items-end gap-2">

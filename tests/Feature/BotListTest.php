@@ -1,6 +1,7 @@
 <?php
 
 use App\Models\Bot;
+use App\Models\ExchangeCredential;
 use App\Models\Order;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -71,6 +72,22 @@ it('does not expose another users bots', function () {
         ->assertInertia(fn (Assert $page) => $page
             ->has('bots', 1)
             ->where('bots.0.name', 'Other bot')
+            ->etc()
+        );
+});
+
+it('includes the bound credential label and testnet status in the list', function () {
+    $user = User::factory()->create();
+    $credential = ExchangeCredential::factory()->for($user)->create([
+        'label' => 'Binance real',
+        'testnet' => false,
+    ]);
+    Bot::factory()->for($user)->create(['exchange_credential_id' => $credential->id]);
+
+    $this->actingAs($user)->get(route('bots.index'))->assertOk()
+        ->assertInertia(fn (Assert $page) => $page
+            ->where('bots.0.credential_label', 'Binance real')
+            ->where('bots.0.credential_testnet', false)
             ->etc()
         );
 });

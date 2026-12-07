@@ -73,6 +73,9 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::patch('risk-limits', [RiskLimitController::class, 'update'])->name('risk-limits.update')->middleware('throttle:bot-control');
 
         Route::middleware('throttle:exchange-credentials')->group(function () {
+            Route::post('credentials/{exchangeCredential}/revoke', [ExchangeCredentialController::class, 'revoke'])
+                ->name('exchange-credentials.revoke');
+
             Route::resource('credentials', ExchangeCredentialController::class)
                 ->except(['show'])
                 ->names('exchange-credentials')

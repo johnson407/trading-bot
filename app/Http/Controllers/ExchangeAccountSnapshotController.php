@@ -17,6 +17,7 @@ class ExchangeAccountSnapshotController extends Controller
         ExchangeAccountSnapshotService $snapshots,
     ): JsonResponse {
         $this->authorize('view', $credential);
+        abort_if($credential->isRevoked(), 404);
 
         return $this->response($snapshots->read($credential));
     }
@@ -26,6 +27,7 @@ class ExchangeAccountSnapshotController extends Controller
         ExchangeAccountSnapshotService $snapshots,
     ): JsonResponse {
         $this->authorize('view', $credential);
+        abort_if($credential->isRevoked(), 404);
 
         return $this->response($snapshots->refresh($credential));
     }

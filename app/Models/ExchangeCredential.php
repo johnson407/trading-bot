@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -13,10 +14,12 @@ use Illuminate\Support\Carbon;
  * @property int $id
  * @property int $user_id
  * @property string $exchange
+ * @property string $label
  * @property string $api_key
  * @property string $api_secret
  * @property string|null $passphrase
  * @property bool $testnet
+ * @property Carbon|null $revoked_at
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
  * @property-read Collection<int, Bot> $bots
@@ -24,15 +27,19 @@ use Illuminate\Support\Carbon;
  * @property-read User $user
  *
  * @method static \Database\Factories\ExchangeCredentialFactory factory($count = null, $state = [])
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|ExchangeCredential active()
  * @method static \Illuminate\Database\Eloquent\Builder<static>|ExchangeCredential newModelQuery()
  * @method static \Illuminate\Database\Eloquent\Builder<static>|ExchangeCredential newQuery()
  * @method static \Illuminate\Database\Eloquent\Builder<static>|ExchangeCredential query()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|ExchangeCredential revoked()
  * @method static \Illuminate\Database\Eloquent\Builder<static>|ExchangeCredential whereApiKey($value)
  * @method static \Illuminate\Database\Eloquent\Builder<static>|ExchangeCredential whereApiSecret($value)
  * @method static \Illuminate\Database\Eloquent\Builder<static>|ExchangeCredential whereCreatedAt($value)
  * @method static \Illuminate\Database\Eloquent\Builder<static>|ExchangeCredential whereExchange($value)
  * @method static \Illuminate\Database\Eloquent\Builder<static>|ExchangeCredential whereId($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|ExchangeCredential whereLabel($value)
  * @method static \Illuminate\Database\Eloquent\Builder<static>|ExchangeCredential wherePassphrase($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|ExchangeCredential whereRevokedAt($value)
  * @method static \Illuminate\Database\Eloquent\Builder<static>|ExchangeCredential whereTestnet($value)
  * @method static \Illuminate\Database\Eloquent\Builder<static>|ExchangeCredential whereUpdatedAt($value)
  * @method static \Illuminate\Database\Eloquent\Builder<static>|ExchangeCredential whereUserId($value)
@@ -46,6 +53,7 @@ class ExchangeCredential extends Model
     protected $fillable = [
         'user_id',
         'exchange',
+        'label',
         'api_key',
         'api_secret',
         'passphrase',
@@ -65,6 +73,7 @@ class ExchangeCredential extends Model
             'api_secret' => 'encrypted',
             'passphrase' => 'encrypted',
             'testnet' => 'boolean',
+            'revoked_at' => 'datetime',
         ];
     }
 
@@ -78,6 +87,23 @@ class ExchangeCredential extends Model
     public function bots(): HasMany
     {
         return $this->hasMany(Bot::class);
+    }
+
+    /** @param Builder<self> $query */
+    public function scopeActive(Builder $query): void
+    {
+        $query->whereNull('revoked_at');
+    }
+
+    /** @param Builder<self> $query */
+    public function scopeRevoked(Builder $query): void
+    {
+        $query->whereNotNull('revoked_at');
+    }
+
+    public function isRevoked(): bool
+    {
+        return $this->revoked_at !== null;
     }
 
     public function maskedKey(): string
@@ -101,8 +127,10 @@ class ExchangeCredential extends Model
         return [
             'id' => $this->id,
             'exchange' => $this->exchange,
+            'label' => $this->label,
             'masked_key' => $this->maskedKey(),
             'testnet' => $this->testnet,
+            'revoked_at' => $this->revoked_at?->toIso8601String(),
             'updated_at' => $this->updated_at?->toIso8601String(),
         ];
     }

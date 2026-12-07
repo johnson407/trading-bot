@@ -285,7 +285,7 @@ it('requires a stored credential for live mode', function () {
 
     $this->actingAs($user)
         ->post(route('bots.store'), botPayload(['mode' => 'live']))
-        ->assertSessionHasErrors('mode');
+        ->assertSessionHasErrors('exchange_credential_id');
 
     expect(Bot::count())->toBe(0);
 });
@@ -297,6 +297,7 @@ it('creates a live bot when a credential exists', function () {
     $this->actingAs($user)
         ->post(route('bots.store'), botPayload([
             'mode' => 'live',
+            'exchange_credential_id' => $credential->id,
             'live_confirmation' => 'My BTC grid on binance',
         ]))
         ->assertRedirect(route('bots.index'));
@@ -305,6 +306,51 @@ it('creates a live bot when a credential exists', function () {
 
     expect($bot->mode->value)->toBe('live')
         ->and($bot->exchange_credential_id)->toBe($credential->id);
+});
+
+it('rejects a live bot bound to another user credential', function () {
+    $owner = User::factory()->create();
+    $other = User::factory()->create();
+    $credential = ExchangeCredential::factory()->for($owner)->create(['exchange' => 'binance']);
+
+    $this->actingAs($other)
+        ->post(route('bots.store'), botPayload([
+            'mode' => 'live',
+            'exchange_credential_id' => $credential->id,
+            'live_confirmation' => 'My BTC grid on binance',
+        ]))
+        ->assertSessionHasErrors('exchange_credential_id');
+
+    expect(Bot::count())->toBe(0);
+});
+
+it('rejects a live bot whose credential exchange does not match', function () {
+    $user = User::factory()->create();
+    $credential = ExchangeCredential::factory()->for($user)->create(['exchange' => 'kraken']);
+
+    $this->actingAs($user)
+        ->post(route('bots.store'), botPayload([
+            'mode' => 'live',
+            'exchange_credential_id' => $credential->id,
+            'live_confirmation' => 'My BTC grid on binance',
+        ]))
+        ->assertSessionHasErrors('exchange_credential_id');
+
+    expect(Bot::count())->toBe(0);
+});
+
+it('rejects a malformed credential id without a server error', function () {
+    $user = User::factory()->create();
+
+    $this->actingAs($user)
+        ->post(route('bots.store'), botPayload([
+            'mode' => 'live',
+            'exchange_credential_id' => 'not-an-id',
+            'live_confirmation' => 'My BTC grid on binance',
+        ]))
+        ->assertSessionHasErrors('exchange_credential_id');
+
+    expect(Bot::count())->toBe(0);
 });
 
 it('rejects trailing and dynamic strategies without required parameters', function () {
@@ -787,4 +833,25 @@ it('shares money configuration with the create page', function () {
             ->where('money.usd_like_quotes', config('money.usd_like_quotes'))
             ->where('money.max_fraction_digits', config('money.max_fraction_digits'))
             ->where('money.default_price_fraction_digits', config('money.default_price_fraction_digits')));
+});
+
+it('lists only active labeled credentials on the create page', function () {
+    $user = User::factory()->create();
+    $active = ExchangeCredential::factory()->for($user)->real()->create([
+        'exchange' => 'binance',
+        'label' => 'Binance real',
+        'testnet' => false,
+    ]);
+    ExchangeCredential::factory()->for($user)->revoked()->create([
+        'exchange' => 'binance',
+        'label' => 'Old revoked key',
+    ]);
+
+    $this->actingAs($user)->get(route('bots.create'))
+        ->assertInertia(fn (Assert $page) => $page
+            ->has('credentials', 1)
+            ->where('credentials.0.id', $active->id)
+            ->where('credentials.0.label', 'Binance real')
+            ->where('credentials.0.testnet', false)
+            ->etc());
 });

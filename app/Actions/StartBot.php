@@ -5,11 +5,13 @@ namespace App\Actions;
 use App\Domain\Activity\ActivityRecorder;
 use App\Domain\Bot\Enums\BotStatus;
 use App\Domain\Exchange\Contracts\ExchangeClient;
+use App\Domain\Risk\Exceptions\LiveCredentialConflictException;
 use App\Domain\Risk\LiveCredentialPolicy;
 use App\Domain\Risk\LiveModeGuard;
 use App\Domain\Risk\ValueObjects\LiveStartConfirmation;
 use App\Models\Bot;
 use App\Models\ExchangeCredential;
+use App\Models\User;
 use App\Services\Engine\CommandPublisher;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Support\Facades\DB;
@@ -33,6 +35,10 @@ class StartBot
             return $bot;
         }
 
+        $credentialIdentity = $bot->isLive()
+            ? $this->credentialIdentity($bot->exchange_credential_id)
+            : null;
+
         if ($bot->isLive() && $bot->exchange_credential_id !== null) {
             $this->liveCredentials->assertCanStart($bot);
         }
@@ -42,7 +48,10 @@ class StartBot
         $previous = $bot->desired_status;
         $wasDesiredRunning = $previous === BotStatus::Running;
 
-        $updated = DB::transaction(function () use ($bot): int {
+        $updated = DB::transaction(function () use ($bot, $credentialIdentity): int {
+            // Lock order is users -> bots -> exchange_credentials everywhere.
+            User::query()->whereKey($bot->user_id)->lockForUpdate()->first();
+
             /** @var Bot $locked */
             $locked = Bot::query()->whereKey($bot->getKey())->lockForUpdate()->firstOrFail();
 
@@ -51,6 +60,11 @@ class StartBot
                     ->whereKey($locked->exchange_credential_id)
                     ->lockForUpdate()
                     ->first();
+            }
+
+            if ($credentialIdentity !== null
+                && $this->credentialIdentity($locked->exchange_credential_id) !== $credentialIdentity) {
+                throw LiveCredentialConflictException::changedDuringStart();
             }
 
             $this->liveCredentials->assertCanStart($locked);
@@ -91,5 +105,30 @@ class StartBot
         }
 
         return $bot->refresh();
+    }
+
+    /**
+     * @return array{id: int, testnet: bool, revoked_at: string|null, api_key: string|null, api_secret: string|null, passphrase: string|null}|null
+     */
+    private function credentialIdentity(?int $credentialId): ?array
+    {
+        if ($credentialId === null) {
+            return null;
+        }
+
+        $credential = ExchangeCredential::query()->find($credentialId);
+
+        if (! $credential instanceof ExchangeCredential) {
+            return null;
+        }
+
+        return [
+            'id' => (int) $credential->getKey(),
+            'testnet' => (bool) $credential->testnet,
+            'revoked_at' => $credential->revoked_at?->toIso8601String(),
+            'api_key' => $credential->getRawOriginal('api_key'),
+            'api_secret' => $credential->getRawOriginal('api_secret'),
+            'passphrase' => $credential->getRawOriginal('passphrase'),
+        ];
     }
 }

@@ -140,21 +140,26 @@ supplies the optional current-price button; it replaces only the center price an
 leaves the spacing model and order size unchanged. When the exchange is unreachable the
 form falls back to a manually entered center price.
 
-The form also receives the owner's credentials as `[{id, exchange, testnet}]`
-with no keys or secrets, plus an optional already-cached snapshot for the
-default exchange. A cold cache renders `snapshot: null` and the page requests
-`GET /exchange-credentials/{credential}/account-snapshot` asynchronously; page
-rendering never calls a private exchange endpoint. Snapshot symbols are offered
-as suggestions only when the snapshot is usable and no source run locks the
-symbol. Typing any `BASE/QUOTE` symbol remains available, and a cold, stale, or
-unavailable snapshot never blocks paper creation.
+The form also receives the owner's active credentials as
+`[{id, exchange, label, testnet}]` with no keys or secrets, plus an optional
+already-cached snapshot that is shown once the matching credential is selected.
+Live mode requires selecting one credential explicitly; the form states whether
+it is testnet or real. A revoked credential is absent from the selector and
+remains in the credentials list as history. Changing the exchange clears a
+credential that belongs to the previous exchange. A cold cache renders `snapshot: null` and the page
+requests `GET /exchange-credentials/{credential}/account-snapshot`
+asynchronously; page rendering never calls a private exchange endpoint. Snapshot
+symbols are offered as suggestions only when the snapshot is usable and no
+source run locks the symbol. Typing any `BASE/QUOTE` symbol remains available,
+and a cold, stale, or unavailable snapshot never blocks paper creation.
 
 The snapshot card shows the UTC capture time, stale/unavailable/partial/
 truncated state, and whole-account free/used/total balances. Testnet credentials
 label their balances as sandbox funds and the card states that the wallet is
-shared and only one active live bot may use that credential. Paper mode labels
-balances as reference only; they never seed paper capital or P&L. The
-`account-snapshot` throttle covers both snapshot routes.
+shared and that a user may run at most one active live bot per exchange and
+effective testnet mode. Paper mode labels balances as reference only; they never
+seed paper capital or P&L. The `account-snapshot` throttle covers both snapshot
+routes.
 
 Live capital prefill is the only mode that uses a balance. The page uses the
 selected symbol's quote asset and
@@ -405,17 +410,28 @@ Feature test: `tests/Feature/KillSwitchUiTest.php`.
 Routes: `exchange-credentials.index`, `exchange-credentials.create`,
 `exchange-credentials.store`, `exchange-credentials.edit`,
 `exchange-credentials.update`, `exchange-credentials.destroy`,
-`exchange-credentials.account-snapshot`, and
+`exchange-credentials.revoke`, `exchange-credentials.account-snapshot`, and
 `exchange-credentials.account-snapshot.refresh`.
 
-`index`, `create`, `store`, `edit`, `update`, and `destroy` are available; `show`
-is intentionally omitted. The two snapshot routes are read-only JSON endpoints
-described under the create page and in [exchanges.md](exchanges.md).
+`index`, `create`, `store`, `edit`, `update`, `revoke`, and `destroy` are
+available; `show` is intentionally omitted. The two snapshot routes are
+read-only JSON endpoints described under the create page and in
+[exchanges.md](exchanges.md).
 
 - API keys, secrets, and passphrases are encrypted at rest and never rendered.
-- List and edit responses expose only a masked key such as `abcd****5678`.
-- Saving the same exchange replaces the existing row instead of duplicating it.
-- Another user cannot view, update, or delete a credential.
+- List and edit responses expose a non-secret label, testnet or real status, and
+  a masked key such as `abcd****5678`.
+- A user may keep multiple labeled credentials per exchange; saving new secrets
+  rotates the selected row, and creating a credential adds a new row.
+- Revoking clears the stored secrets and keeps the label for bot history; a
+  revoked credential is removed from bot selectors.
+- Keys, the testnet flag, and revocation are refused while an active live bot is
+  bound, and also while a stopped live bot still has pending, open, or partially
+  filled orders; relabeling is always allowed. A revoked credential is read-only,
+  so save a new one instead.
+- Changing a live bot's bound credential requires a stopped bot with no
+  outstanding orders and no fills; a bot that has traded must be recreated for
+  the replacement account.
 - The form defaults to testnet and offers Binance only.
 
 Feature tests: `tests/Feature/ExchangeCredentialUiTest.php`,

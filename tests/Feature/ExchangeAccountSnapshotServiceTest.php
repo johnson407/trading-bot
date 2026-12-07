@@ -201,6 +201,17 @@ it('reports authentication failures without raw exchange details', function () {
         ->and(json_encode($result->toArray()))->not->toContain('secret');
 });
 
+it('refuses to read or cache a revoked credential', function () {
+    $credential = snapshotServiceCredential(['revoked_at' => now(), 'api_key' => '', 'api_secret' => '']);
+    $reader = new FakeExchangeAccountReader;
+    $service = new ExchangeAccountSnapshotService($reader);
+
+    expect(fn () => $service->read($credential))->toThrow(InvalidArgumentException::class)
+        ->and(fn () => $service->refresh($credential))->toThrow(InvalidArgumentException::class)
+        ->and(fn () => $service->cached($credential))->toThrow(InvalidArgumentException::class)
+        ->and($reader->calls)->toBe(0);
+});
+
 it('purges the cache when the credential is deleted through the action', function () {
     $credential = snapshotServiceCredential();
     $reader = new FakeExchangeAccountReader;
