@@ -1,8 +1,7 @@
 const DECIMAL_PATTERN = /^([+-]?)(\d+)(?:\.(\d+))?$/;
 const DECIMAL_SCALE = 18;
 const DECIMAL_FACTOR = 10n ** BigInt(DECIMAL_SCALE);
-const DEFAULT_UTILIZATION = 8n;
-const DEFAULT_UTILIZATION_FACTOR = 10n;
+const DEFAULT_UTILIZATION = '0.8';
 
 function parseDecimal(value) {
     if (typeof value === 'number') {
@@ -100,18 +99,26 @@ function truncateToPrecision(value, precision) {
     return fromScaled((scaled / quantum) * quantum);
 }
 
-function deriveOrderQuantity({ capital, levels, center, amountPrecision }) {
+function deriveOrderQuantity({
+    capital,
+    levels,
+    center,
+    amountPrecision,
+    utilization = DEFAULT_UTILIZATION,
+}) {
     const capitalScaled = toScaled(capital);
     const centerScaled = toScaled(center);
+    const utilizationScaled = toScaled(utilization);
     const levelCount = Number(levels);
 
     if (capitalScaled === null || capitalScaled <= 0n
         || centerScaled === null || centerScaled <= 0n
+        || utilizationScaled === null || utilizationScaled <= 0n
         || !Number.isInteger(levelCount) || levelCount < 1) {
         return '';
     }
 
-    const allocated = (capitalScaled * DEFAULT_UTILIZATION) / DEFAULT_UTILIZATION_FACTOR;
+    const allocated = (capitalScaled * utilizationScaled) / DECIMAL_FACTOR;
 
     if (allocated <= 0n) {
         return '';
@@ -124,6 +131,25 @@ function deriveOrderQuantity({ capital, levels, center, amountPrecision }) {
     }
 
     return truncateToPrecision(fromScaled(quantity), amountPrecision);
+}
+
+function clampDistance(value, precision, field, problems, precisionLabel = 'price') {
+    if (!isPositive(value)) {
+        return value ?? '';
+    }
+
+    const truncated = truncateToPrecision(value, precision);
+
+    if (!isPositive(truncated)) {
+        problems.push({
+            field,
+            message: `${field.replaceAll('_', ' ')} is too small for the symbol's ${precision}-decimal ${precisionLabel} precision.`,
+        });
+
+        return '';
+    }
+
+    return truncated;
 }
 
 /**
@@ -140,13 +166,15 @@ export function reanchorForSymbol({
     form,
     market,
     spacingType = form?.spacing_type ?? 'arithmetic',
+    utilization = DEFAULT_UTILIZATION,
     force = false,
     centerOnly = false,
 } = {}) {
     const current = { ...form };
+    const problems = [];
 
     if (!force && previousSymbol === nextSymbol) {
-        return current;
+        return { values: current, problems };
     }
 
     const last = market?.last;
@@ -157,6 +185,7 @@ export function reanchorForSymbol({
         ? (nextCenter * DECIMAL_FACTOR) / previousCenter
         : null;
     const amountPrecision = market?.amount_precision ?? null;
+    const pricePrecision = market?.price_precision ?? null;
 
     current.center_price = center;
 
@@ -172,31 +201,57 @@ export function reanchorForSymbol({
             current.spacing_value = '';
         }
 
-        return current;
+        return { values: current, problems };
     }
 
     // "Use current price" replaces only the center. The symbol did not change,
     // so the user's spacing model and order size must stay untouched.
     if (centerOnly) {
-        return current;
+        return { values: current, problems };
     }
 
     if (spacingType === 'geometric') {
         current.spacing_value = current.spacing_value ?? '';
     } else {
-        current.spacing_value = scaleValue(current.spacing_value, ratio);
+        current.spacing_value = clampDistance(
+            scaleValue(current.spacing_value, ratio),
+            pricePrecision,
+            'spacing_value',
+            problems,
+        );
     }
 
-    current.trailing_distance = scaleValue(current.trailing_distance, ratio);
-    current.min_spacing = scaleValue(current.min_spacing, ratio);
-    current.max_spacing = scaleValue(current.max_spacing, ratio);
-    current.initial_spacing = scaleValue(current.initial_spacing, ratio);
+    current.trailing_distance = clampDistance(
+        scaleValue(current.trailing_distance, ratio),
+        pricePrecision,
+        'trailing_distance',
+        problems,
+    );
+    current.min_spacing = clampDistance(
+        scaleValue(current.min_spacing, ratio),
+        pricePrecision,
+        'min_spacing',
+        problems,
+    );
+    current.max_spacing = clampDistance(
+        scaleValue(current.max_spacing, ratio),
+        pricePrecision,
+        'max_spacing',
+        problems,
+    );
+    current.initial_spacing = clampDistance(
+        scaleValue(current.initial_spacing, ratio),
+        pricePrecision,
+        'initial_spacing',
+        problems,
+    );
 
     const orderQuantity = deriveOrderQuantity({
         capital: current.capital_allocation,
         levels: current.level_count,
         center,
         amountPrecision,
+        utilization,
     });
 
     current.order_quantity = orderQuantity;
@@ -208,15 +263,24 @@ export function reanchorForSymbol({
     if (nextOrder === null) {
         current.max_order_quantity = '';
     } else if (previousOrder !== null && previousMax !== null) {
-        current.max_order_quantity = truncateToPrecision(
+        current.max_order_quantity = clampDistance(
             fromScaled((previousMax * nextOrder) / previousOrder),
             amountPrecision,
+            'max_order_quantity',
+            problems,
+            'amount',
         );
     } else {
-        current.max_order_quantity = orderQuantity;
+        current.max_order_quantity = clampDistance(
+            orderQuantity,
+            amountPrecision,
+            'max_order_quantity',
+            problems,
+            'amount',
+        );
     }
 
-    return current;
+    return { values: current, problems };
 }
 
 /**

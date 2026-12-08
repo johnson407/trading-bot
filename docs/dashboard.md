@@ -129,8 +129,19 @@ Quick-setup presets are symbol-agnostic: percentage spacing maps to geometric
 spacing, and order quantity is derived from
 `capital x utilization / (levels per side x center price)`. The four presets are
 `balanced`, `tight`, `wide` (simple grid) and `trailing` (trailing grid); they
-stay within the default 20-order and 1000-quote risk limits at a 1000 capital
-allocation. Martingale and dynamic grids remain advanced-only.
+stay within the default 20-order and 1000-quote risk limits at the default
+capital for a stablecoin quote (1000 quote units, raised to the symbol's
+viability floor when higher). Martingale and dynamic grids remain advanced-only.
+
+Capital is quote-denominated. A stablecoin-quoted pair uses its configured
+default raised to the viability floor; a pair quoted in another asset derives
+its default from the exchange minimums, center price, level count, and
+configured buffer. A quote change clears typed capital, re-derives untouched
+capital, and shows the required minimum. Asset-bearing labels use the symbol's
+quote or base asset. Changing the exchange re-fetches market data and re-anchors
+the center, arithmetic distances, and order size; distances are truncated to the
+symbol's price precision, and a value that rounds to zero blocks preview and
+save until it is corrected.
 
 The form shows a live ladder preview before saving. It calls
 `POST /bots/preview` (`bots.preview`), which asks the Go engine's internal plan

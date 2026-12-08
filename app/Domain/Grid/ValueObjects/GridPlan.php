@@ -113,6 +113,23 @@ final readonly class GridPlan
         );
     }
 
+    public function withProblem(GridPlanProblem $problem): self
+    {
+        return new self(
+            strategyKey: $this->strategyKey,
+            levels: $this->levels,
+            problems: [...$this->problems, $problem],
+            centerPrice: $this->centerPrice,
+            orderQuantity: $this->orderQuantity,
+            spacingType: $this->spacingType,
+            spacingValue: $this->spacingValue,
+            levelsPerSide: $this->levelsPerSide,
+            orderCount: $this->orderCount,
+            buyNotional: $this->buyNotional,
+            sellNotional: $this->sellNotional,
+        );
+    }
+
     /** @return list<GridPlanProblem> */
     public function errors(): array
     {

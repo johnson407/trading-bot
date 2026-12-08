@@ -133,38 +133,29 @@ export function liveCapitalPrefill({ result, symbol, reservePercent = '2', reser
     };
 }
 
-export function shouldApplyPrefill({ mode, sourceMode, capitalTouched }) {
-    return mode === 'live' && !sourceMode && !capitalTouched;
+export function canApplyLiveCapitalPrefill({
+    mode,
+    sourceMode,
+    capitalMode,
+    capitalUserInputRequired,
+} = {}) {
+    return mode === 'live'
+        && !sourceMode
+        && capitalMode !== 'typed'
+        && capitalMode !== 'source'
+        && !capitalUserInputRequired;
 }
 
-export function restorePaperCapital({ capital, capitalTouched, prefill, paperCapital }) {
-    if (prefill !== null && !capitalTouched && capital === prefill.display) {
-        return paperCapital;
+export function restorePaperCapital({ paperCapital, quote } = {}) {
+    if (paperCapital === null || paperCapital === undefined || quote === null || quote === undefined) {
+        return null;
     }
 
-    return capital;
-}
-
-/**
- * Drop a prefill that belongs to a different quote asset. When the visible
- * capital still shows that old prefill, clear it so a USDT amount is never
- * submitted as BTC capital (or vice versa).
- */
-export function reconcilePrefill({ prefill, symbol, capital, capitalTouched = false }) {
-    const quote = quoteAsset(symbol);
-
-    if (prefill === null || prefill === undefined) {
-        return { prefill: null, capital };
+    if (paperCapital.quote !== quote) {
+        return null;
     }
 
-    if (quote !== null && prefill.quote === quote) {
-        return { prefill, capital };
-    }
-
-    return {
-        prefill: null,
-        capital: !capitalTouched && capital === prefill.display ? '' : capital,
-    };
+    return paperCapital.amount;
 }
 
 export function symbolOptions(result, { sourceMode = false } = {}) {

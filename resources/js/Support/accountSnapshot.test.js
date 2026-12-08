@@ -3,13 +3,12 @@ import test from 'node:test';
 
 import {
     balanceContext,
+    canApplyLiveCapitalPrefill,
     capturedAtLabel,
     computeReserveCapital,
     liveCapitalPrefill,
     quoteAsset,
-    reconcilePrefill,
     restorePaperCapital,
-    shouldApplyPrefill,
     snapshotMatchesCredential,
     snapshotState,
     symbolOptions,
@@ -129,62 +128,49 @@ test('returns no prefill for a missing quote balance or unavailable balances', (
     assert.equal(liveCapitalPrefill({ result: null, symbol: 'ETH/USDT' }), null);
 });
 
-test('only applies the prefill in live mode and never to source runs', () => {
-    assert.equal(shouldApplyPrefill({ mode: 'paper', sourceMode: false, capitalTouched: false }), false);
-    assert.equal(shouldApplyPrefill({ mode: 'live', sourceMode: false, capitalTouched: false }), true);
-    assert.equal(shouldApplyPrefill({ mode: 'live', sourceMode: false, capitalTouched: true }), false);
-    assert.equal(shouldApplyPrefill({ mode: 'live', sourceMode: true, capitalTouched: false }), false);
+test('never applies a live prefill over typed-cleared required capital', () => {
+    assert.equal(canApplyLiveCapitalPrefill({
+        mode: 'live',
+        sourceMode: false,
+        capitalMode: 'required',
+        capitalUserInputRequired: true,
+    }), false);
+    assert.equal(canApplyLiveCapitalPrefill({
+        mode: 'live',
+        sourceMode: false,
+        capitalMode: 'typed',
+        capitalUserInputRequired: false,
+    }), false);
+    assert.equal(canApplyLiveCapitalPrefill({
+        mode: 'paper',
+        sourceMode: false,
+        capitalMode: 'auto',
+        capitalUserInputRequired: false,
+    }), false);
+    assert.equal(canApplyLiveCapitalPrefill({
+        mode: 'live',
+        sourceMode: false,
+        capitalMode: 'auto',
+        capitalUserInputRequired: false,
+    }), true);
 });
 
-test('restores paper capital on live to paper only while untouched', () => {
-    const prefill = { display: '980.00', raw: '980' };
+test('restores paper capital only when the quote matches', () => {
+    const paperCapital = { quote: 'USDT', amount: '1000' };
 
-    assert.equal(
-        restorePaperCapital({ capital: '980.00', capitalTouched: false, prefill, paperCapital: '1000' }),
-        '1000',
-    );
-    assert.equal(
-        restorePaperCapital({ capital: '1200.00', capitalTouched: true, prefill, paperCapital: '1000' }),
-        '1200.00',
-    );
-    assert.equal(
-        restorePaperCapital({ capital: '975.00', capitalTouched: false, prefill, paperCapital: '1000' }),
-        '975.00',
-    );
-    assert.equal(
-        restorePaperCapital({ capital: '980.00', capitalTouched: false, prefill: null, paperCapital: '1000' }),
-        '980.00',
-    );
+    assert.equal(restorePaperCapital({ paperCapital, quote: 'USDT' }), '1000');
+    assert.equal(restorePaperCapital({ paperCapital, quote: 'BTC' }), null);
+    assert.equal(restorePaperCapital({ paperCapital: null, quote: 'USDT' }), null);
+    assert.equal(restorePaperCapital({ paperCapital: { quote: 'USDT', amount: '' }, quote: 'USDT' }), '');
 });
 
-test('drops a prefill that belongs to the previous quote asset', () => {
-    const usdtPrefill = { quote: 'USDT', raw: '980', display: '980.00' };
-
-    assert.deepEqual(
-        reconcilePrefill({
-            prefill: usdtPrefill,
-            symbol: 'ETH/BTC',
-            capital: '980.00',
+test('does not restore a USDT paper amount into a BTC-quoted pair', () => {
+    assert.equal(
+        restorePaperCapital({
+            paperCapital: { quote: 'USDT', amount: '1000' },
+            quote: 'BTC',
         }),
-        { prefill: null, capital: '' },
-    );
-
-    assert.deepEqual(
-        reconcilePrefill({
-            prefill: usdtPrefill,
-            symbol: 'ETH/BTC',
-            capital: '1200.00',
-        }),
-        { prefill: null, capital: '1200.00' },
-    );
-
-    assert.deepEqual(
-        reconcilePrefill({
-            prefill: usdtPrefill,
-            symbol: 'ETH/USDT',
-            capital: '980.00',
-        }),
-        { prefill: usdtPrefill, capital: '980.00' },
+        null,
     );
 });
 

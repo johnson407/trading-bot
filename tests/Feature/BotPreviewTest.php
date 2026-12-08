@@ -1,5 +1,6 @@
 <?php
 
+use App\Domain\Exchange\ValueObjects\MarketData;
 use App\Models\Bot;
 use App\Models\Grid;
 use App\Models\Order;
@@ -7,7 +8,9 @@ use App\Models\RiskLimit;
 use App\Models\StrategyConfig;
 use App\Models\User;
 use App\Services\Exchange\ExchangeClientFactory;
+use App\Services\Exchange\MarketDataResolver;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Cache;
 use Tests\Fixtures\FakeExchangeClient;
 
 uses(RefreshDatabase::class);
@@ -85,6 +88,180 @@ it('returns the plan, limits and market data without writing records', function 
         ->and(Grid::count())->toBe(0)
         ->and(Order::count())->toBe(0)
         ->and(RiskLimit::count())->toBe(0);
+});
+
+it('rejects capital below the minimum viable floor in a preview', function () {
+    $user = User::factory()->create();
+
+    try {
+        app(MarketDataResolver::class)->prime(
+            'binance',
+            MarketData::make(
+                'BNB/BTC',
+                '0.008',
+                pricePrecision: 8,
+                amountPrecision: 8,
+                minAmount: '0.0001',
+                minNotional: '0.0001',
+            ),
+        );
+
+        $response = $this->actingAs($user)
+            ->postJson(route('bots.preview'), previewPayload([
+                'symbol' => 'BNB/BTC',
+                'center_price' => '0.008',
+                'spacing_value' => '0.0001',
+                'order_quantity' => '0.1',
+                'capital_allocation' => '0.001',
+            ]))
+            ->assertOk()
+            ->assertJsonPath('capital.quote', 'BTC')
+            ->assertJsonPath('capital.minimum', '0.0024')
+            ->assertJsonPath('capital.default', '0.003')
+            ->assertJsonPath('plan.errors.0.code', 'plan.minimum_capital')
+            ->assertJsonPath('plan.errors.0.field', 'capital_allocation');
+
+        expect($response->json('plan.errors.0.message'))->toContain('0.0024 BTC');
+    } finally {
+        Cache::flush();
+    }
+});
+
+it('accepts capital at the minimum viable floor in a preview', function () {
+    $user = User::factory()->create();
+
+    try {
+        app(MarketDataResolver::class)->prime(
+            'binance',
+            MarketData::make(
+                'BNB/BTC',
+                '0.008',
+                pricePrecision: 8,
+                amountPrecision: 8,
+                minAmount: '0.0001',
+                minNotional: '0.0001',
+            ),
+        );
+
+        $this->actingAs($user)
+            ->postJson(route('bots.preview'), previewPayload([
+                'symbol' => 'BNB/BTC',
+                'center_price' => '0.008',
+                'spacing_value' => '0.0001',
+                'order_quantity' => '0.1',
+                'capital_allocation' => '0.0024',
+            ]))
+            ->assertOk()
+            ->assertJsonPath('capital.minimum', '0.0024')
+            ->assertJsonPath('plan.errors', []);
+    } finally {
+        Cache::flush();
+    }
+});
+
+it('rejects an over-precision submitted distance in a preview', function () {
+    $user = User::factory()->create();
+    fakeMarket();
+
+    $this->actingAs($user)
+        ->postJson(route('bots.preview'), previewPayload([
+            'spacing_value' => '100.123',
+        ]))
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors('spacing_value');
+});
+
+it('accepts the trailing preset at a non-round center', function () {
+    $user = User::factory()->create();
+    $fake = new FakeExchangeClient(price: '50000.01');
+    app()->instance(
+        ExchangeClientFactory::class,
+        new ExchangeClientFactory(overrides: ['binance' => $fake]),
+    );
+
+    $this->actingAs($user)
+        ->postJson(route('bots.preview'), [
+            'preset_key' => 'trailing',
+            'exchange' => 'binance',
+            'symbol' => 'BTC/USDT',
+            'capital_allocation' => '1000',
+            'center_price' => '50000.01',
+        ])
+        ->assertOk()
+        ->assertJsonPath('values.trailing_distance', '750')
+        ->assertJsonPath('plan.errors', []);
+});
+
+it('ignores over-precision fields hidden by the selected strategy', function () {
+    $user = User::factory()->create();
+    fakeMarket();
+
+    $this->actingAs($user)
+        ->postJson(route('bots.preview'), previewPayload([
+            'min_spacing' => '50.123',
+            'max_spacing' => '500.123',
+            'initial_spacing' => '75.123',
+            'trailing_distance' => '200.123',
+        ]))
+        ->assertOk()
+        ->assertJsonPath('plan.errors', []);
+});
+
+it('does not apply create-only capital or precision gates to edit previews', function () {
+    $user = User::factory()->create();
+    $bot = Bot::factory()->for($user)->create([
+        'symbol' => 'BNB/BTC',
+        'exchange' => 'binance',
+        'strategy_key' => 'trailing-grid',
+        'capital_allocation' => '0.001',
+    ]);
+    StrategyConfig::factory()->for($bot)->create([
+        'strategy_key' => 'trailing-grid',
+        'configuration' => [
+            'center_price' => '0.008',
+            'levels_per_side' => 3,
+            'spacing_type' => 'arithmetic',
+            'spacing_value' => '0.0001',
+            'order_quantity' => '0.1',
+            'trailing_distance' => '0.000000001',
+        ],
+    ]);
+
+    try {
+        app(MarketDataResolver::class)->prime(
+            'binance',
+            MarketData::make(
+                'BNB/BTC',
+                '0.008',
+                pricePrecision: 8,
+                amountPrecision: 8,
+                minAmount: '0.0001',
+                minNotional: '0.0001',
+            ),
+        );
+
+        $response = $this->actingAs($user)->postJson(route('bots.preview'), [
+            'bot_id' => $bot->id,
+            'exchange' => 'binance',
+            'symbol' => 'BNB/BTC',
+            'strategy_key' => 'trailing-grid',
+            'capital_allocation' => '0.001',
+            'center_price' => '0.008',
+            'level_count' => 3,
+            'spacing_type' => 'arithmetic',
+            'spacing_value' => '0.0001',
+            'order_quantity' => '0.1',
+            'trailing_distance' => '0.000000001',
+        ]);
+
+        $response->assertOk()
+            ->assertJsonPath('capital', null);
+
+        expect(collect($response->json('plan.errors'))->pluck('code'))
+            ->not->toContain('plan.minimum_capital');
+    } finally {
+        Cache::flush();
+    }
 });
 
 it('returns a preview error instead of a validation failure for invalid geometry', function () {

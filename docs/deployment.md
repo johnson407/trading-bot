@@ -111,6 +111,10 @@ Releases that add running-paper reconcile require a two-phase rollout:
 2. Deploy the engine image that understands `reconcile`.
 3. Deploy the app image that publishes reconcile commands.
 
+Deploy the app and engine images together for bot-creation changes. The
+post-round duplicate-level rejection runs in the engine, so an app-only deploy
+leaves that guard disabled while the form and preview have already changed.
+
 Do not deploy the new app before the engine: an old engine would reset strategy
 state without cancelling open orders. The new engine also requires the column,
 so the migration must run before the engine image starts.

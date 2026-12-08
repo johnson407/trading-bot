@@ -12,6 +12,8 @@ use App\Domain\Support\Decimal;
 use App\Domain\Support\Symbol;
 use App\Http\Requests\Concerns\BuildsStrategyConfiguration;
 use App\Http\Requests\Concerns\PreparesSourceBacktestBot;
+use App\Http\Requests\Concerns\ResolvesSetupCapital;
+use App\Http\Requests\Concerns\ValidatesMarketPrecision;
 use App\Services\Engine\GridPlanClient;
 use App\Services\Exchange\MarketDataResolver;
 use Illuminate\Foundation\Http\FormRequest;
@@ -22,6 +24,8 @@ class StoreBotRequest extends FormRequest
 {
     use BuildsStrategyConfiguration;
     use PreparesSourceBacktestBot;
+    use ResolvesSetupCapital;
+    use ValidatesMarketPrecision;
 
     public function authorize(): bool
     {
@@ -40,21 +44,6 @@ class StoreBotRequest extends FormRequest
             return;
         }
 
-        // Quick setup trusts the selected preset, not the derived fields that
-        // happen to be in the browser when the form is submitted. Deriving here
-        // closes the race where a stale preview would otherwise be saved.
-        if ($this->filled('preset_key') && $this->filled('center_price') && $this->filled('capital_allocation')) {
-            try {
-                $this->merge(app(PresetResolver::class)->values(
-                    (string) $this->input('preset_key'),
-                    (string) $this->input('center_price'),
-                    (string) $this->input('capital_allocation'),
-                ));
-            } catch (\Throwable) {
-                // Let normal validation explain the invalid preset or values.
-            }
-        }
-
         $exchange = trim((string) ($this->input('exchange') ?? ''));
 
         if ($exchange === '') {
@@ -62,6 +51,24 @@ class StoreBotRequest extends FormRequest
         }
 
         $this->merge(['exchange' => $exchange]);
+
+        // Quick setup trusts the selected preset, not the derived fields that
+        // happen to be in the browser when the form is submitted. Deriving here
+        // closes the race where a stale preview would otherwise be saved.
+        if ($this->filled('preset_key') && $this->filled('center_price') && $this->filled('capital_allocation')) {
+            try {
+                $market = app(MarketDataResolver::class)->resolve($exchange, (string) $this->input('symbol'));
+
+                $this->merge(app(PresetResolver::class)->values(
+                    (string) $this->input('preset_key'),
+                    (string) $this->input('center_price'),
+                    (string) $this->input('capital_allocation'),
+                    $market?->pricePrecision,
+                ));
+            } catch (\Throwable) {
+                // Let normal validation explain the invalid preset or values.
+            }
+        }
     }
 
     /** @return array<string, mixed> */
@@ -153,8 +160,34 @@ class StoreBotRequest extends FormRequest
                 return;
             }
 
+            $planRequest = $this->gridPlanRequest();
+
+            if (! $this->isSourceBacked()) {
+                $this->validateMarketPrecision(
+                    $validator,
+                    $planRequest->market,
+                    $planRequest->strategyKey,
+                    $this->filled('preset_key'),
+                );
+
+                if ($validator->errors()->isNotEmpty()) {
+                    return;
+                }
+
+                $capitalPlan = $this->setupCapitalPlan($planRequest->market);
+
+                if ($capitalPlan->isBelowMinimum((string) $this->input('capital_allocation'))) {
+                    $validator->errors()->add(
+                        'capital_allocation',
+                        $capitalPlan->minimumMessage() ?? 'Capital allocation is below the minimum viable capital for this setup.',
+                    );
+
+                    return;
+                }
+            }
+
             try {
-                $plan = app(GridPlanClient::class)->evaluate($this->gridPlanRequest());
+                $plan = app(GridPlanClient::class)->evaluate($planRequest);
             } catch (GridPlanUnavailableException $exception) {
                 $validator->errors()->add('strategy_key', $exception->getMessage());
 

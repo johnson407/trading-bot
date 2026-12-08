@@ -41,13 +41,23 @@ class PresetResolver
      *     trailing_distance?: string
      * }
      */
-    public function values(string $key, Decimal|string $centerPrice, Decimal|string $capitalAllocation): array
-    {
+    public function values(
+        string $key,
+        Decimal|string $centerPrice,
+        Decimal|string $capitalAllocation,
+        ?int $pricePrecision = null,
+    ): array {
         $preset = $this->find($key);
 
         if ($preset === null) {
             throw new InvalidArgumentException("Unknown bot preset [{$key}].");
         }
+
+        // Venue precision can exceed the storage scale on very fine tick
+        // sizes; clamp so Decimal::round() cannot reject a valid preset.
+        $pricePrecision = $pricePrecision === null
+            ? null
+            : max(0, min($pricePrecision, Decimal::SCALE));
 
         $center = Decimal::of($centerPrice);
         $levels = (int) $preset['levels_per_side'];
@@ -70,10 +80,22 @@ class PresetResolver
         $defaults = $preset['strategy_defaults'] ?? [];
 
         if (isset($defaults['trailing_distance_percent'])) {
-            $values['trailing_distance'] = $center
+            $trailing = $center
                 ->mul(Decimal::of($defaults['trailing_distance_percent']))
-                ->div('100')
-                ->toString();
+                ->div('100');
+
+            if ($pricePrecision !== null) {
+                $truncated = $trailing->round($pricePrecision, Decimal::ROUND_DOWN);
+
+                // A trigger threshold may legitimately be smaller than one
+                // venue price unit; keep the original rather than truncating a
+                // positive distance to zero.
+                if ($truncated->isPositive()) {
+                    $trailing = $truncated;
+                }
+            }
+
+            $values['trailing_distance'] = $trailing->toString();
         }
 
         foreach ($defaults as $field => $value) {

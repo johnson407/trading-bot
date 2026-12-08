@@ -11,6 +11,10 @@ import {
     reanchorForSymbol,
 } from './botSetup.js';
 
+function reanchorValues(options) {
+    return reanchorForSymbol(options).values;
+}
+
 const derived = {
     strategy_key: 'simple-grid',
     level_count: 6,
@@ -128,7 +132,7 @@ function arithmeticForm(overrides = {}) {
 }
 
 test('reanchoring an arithmetic grid scales absolute prices and distances', () => {
-    const next = reanchorForSymbol({
+    const next = reanchorValues({
         previousSymbol: 'BTC/USDT',
         nextSymbol: 'BNB/BTC',
         form: arithmeticForm(),
@@ -148,7 +152,7 @@ test('reanchoring an arithmetic grid scales absolute prices and distances', () =
 });
 
 test('reanchoring a geometric grid keeps the spacing fraction', () => {
-    const next = reanchorForSymbol({
+    const next = reanchorValues({
         previousSymbol: 'BTC/USDT',
         nextSymbol: 'BNB/BTC',
         form: arithmeticForm({ spacing_type: 'geometric', spacing_value: '0.004' }),
@@ -163,7 +167,7 @@ test('reanchoring a geometric grid keeps the spacing fraction', () => {
 });
 
 test('reanchoring derives order quantity at the market amount precision', () => {
-    const next = reanchorForSymbol({
+    const next = reanchorValues({
         previousSymbol: 'BTC/USDT',
         nextSymbol: 'BTC/USDT',
         force: true,
@@ -181,7 +185,7 @@ test('reanchoring derives order quantity at the market amount precision', () => 
 });
 
 test('reanchoring without a reported amount precision keeps the derived quantity untruncated', () => {
-    const next = reanchorForSymbol({
+    const next = reanchorValues({
         previousSymbol: 'BTC/USDT',
         nextSymbol: 'BNB/BTC',
         form: arithmeticForm({ capital_allocation: '1', level_count: 8 }),
@@ -205,7 +209,7 @@ test('using the current price replaces only the center and keeps the spacing mod
         max_order_quantity: '0.01',
     });
 
-    const next = reanchorForSymbol({
+    const next = reanchorValues({
         previousSymbol: 'BTC/USDT',
         nextSymbol: 'BTC/USDT',
         force: true,
@@ -226,7 +230,7 @@ test('using the current price replaces only the center and keeps the spacing mod
 });
 
 test('reanchoring clears dependent fields when market data is missing', () => {
-    const next = reanchorForSymbol({
+    const next = reanchorValues({
         previousSymbol: 'BTC/USDT',
         nextSymbol: 'BNB/BTC',
         form: arithmeticForm(),
@@ -243,7 +247,7 @@ test('reanchoring clears dependent fields when market data is missing', () => {
     assert.equal(next.initial_spacing, '');
     assert.equal(next.max_order_quantity, '');
 
-    const geometric = reanchorForSymbol({
+    const geometric = reanchorValues({
         previousSymbol: 'BTC/USDT',
         nextSymbol: 'BNB/BTC',
         form: arithmeticForm({ spacing_type: 'geometric', spacing_value: '0.004' }),
@@ -256,7 +260,7 @@ test('reanchoring clears dependent fields when market data is missing', () => {
 });
 
 test('reanchoring a dynamic grid scales or clears initial spacing', () => {
-    const scaled = reanchorForSymbol({
+    const scaled = reanchorValues({
         previousSymbol: 'BTC/USDT',
         nextSymbol: 'BNB/BTC',
         form: arithmeticForm({ strategy_key: 'dynamic-grid', initial_spacing: '75' }),
@@ -265,7 +269,7 @@ test('reanchoring a dynamic grid scales or clears initial spacing', () => {
 
     assert.equal(scaled.initial_spacing, '0.000012');
 
-    const cleared = reanchorForSymbol({
+    const cleared = reanchorValues({
         previousSymbol: 'BTC/USDT',
         nextSymbol: 'BNB/BTC',
         form: arithmeticForm({ strategy_key: 'dynamic-grid', initial_spacing: '75' }),
@@ -286,7 +290,7 @@ test('treats the form as pending until market anchoring catches up with the symb
 test('reanchoring leaves the form unchanged when the symbol is unchanged', () => {
     const form = arithmeticForm();
 
-    assert.deepEqual(reanchorForSymbol({
+    assert.deepEqual(reanchorValues({
         previousSymbol: 'BTC/USDT',
         nextSymbol: 'BTC/USDT',
         form,
@@ -297,7 +301,7 @@ test('reanchoring leaves the form unchanged when the symbol is unchanged', () =>
 
 test('a symbol change without editing the center sends the new market values to preview', () => {
     const form = arithmeticForm();
-    const next = reanchorForSymbol({
+    const next = reanchorValues({
         previousSymbol: 'BTC/USDT',
         nextSymbol: 'BNB/BTC',
         form,
@@ -310,6 +314,50 @@ test('a symbol change without editing the center sends the new market values to 
     assert.equal(payload.center_price, '0.008');
     assert.notEqual(payload.center_price, '50000');
     assert.equal(payload.order_quantity, '0.8');
+});
+
+test('reanchoring uses the selected preset utilization for order size', () => {
+    const next = reanchorValues({
+        previousSymbol: 'BTC/USDT',
+        nextSymbol: 'BNB/BTC',
+        form: arithmeticForm({
+            capital_allocation: '0.048',
+            center_price: '50000',
+            order_quantity: '0.001',
+        }),
+        market: { last: '0.008', price_precision: 6, amount_precision: 8 },
+        spacingType: 'arithmetic',
+        utilization: '0.5',
+    });
+
+    assert.equal(next.order_quantity, '0.5');
+});
+
+test('reanchoring truncates scaled distances to the symbol price precision', () => {
+    const next = reanchorValues({
+        previousSymbol: 'BTC/USDT',
+        nextSymbol: 'BNB/BTC',
+        form: arithmeticForm(),
+        market: { last: '0.008', price_precision: 5, amount_precision: 8 },
+        spacingType: 'arithmetic',
+    });
+
+    assert.equal(next.spacing_value, '0.00001');
+    assert.equal(next.trailing_distance, '0.00003');
+});
+
+test('reanchoring reports distances that truncate to zero', () => {
+    const result = reanchorForSymbol({
+        previousSymbol: 'BTC/USDT',
+        nextSymbol: 'BNB/BTC',
+        form: arithmeticForm(),
+        market: { last: '0.008', price_precision: 2, amount_precision: 8 },
+        spacingType: 'arithmetic',
+    });
+
+    assert.equal(result.values.spacing_value, '');
+    assert.ok(result.problems.some((problem) => problem.field === 'spacing_value'));
+    assert.ok(result.problems.some((problem) => problem.field === 'min_spacing'));
 });
 
 test('create page keeps the live confirmation strings', () => {
@@ -327,7 +375,7 @@ test('create page blocks preview and save while a symbol change is pending', () 
     assert.ok(source.includes('marketAnchoringPending'));
     assert.ok(source.includes('const marketPending = computed'));
     assert.ok(source.includes('resetPreview();'));
-    assert.ok(source.includes("if (!priceReady.value || marketPending.value)"));
+    assert.ok(source.includes("if (!priceReady.value || marketPending.value || hasSetupProblems.value)"));
     assert.ok(source.includes('requestSymbol !== form.symbol'));
-    assert.ok(source.includes(':disabled="form.processing || !priceReady || marketPending"'));
+    assert.ok(source.includes(':disabled="form.processing || !priceReady || marketPending || hasSetupProblems"'));
 });

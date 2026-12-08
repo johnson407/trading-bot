@@ -11,5 +11,10 @@ it('documents dynamic-grid spacing hysteresis', function () {
         ->toContain('replace the ladder')
         ->toContain('prices shared with the new ladder are eligible for fresh orders')
         ->toContain('initial_spacing')
-        ->toContain('backtest observation is one candle close');
+        ->toContain('backtest observation is one candle close')
+        ->toContain('0.00075 BTC')
+        ->toContain('0.0009375 BTC')
+        ->toContain('plan.precision')
+        ->toContain('share the same venue')
+        ->toContain('price are rejected with `plan.precision`');
 });

@@ -214,6 +214,34 @@ func TestEvaluateRejectsPriceThatRoundsToZero(t *testing.T) {
 	}
 }
 
+func TestEvaluateRejectsDuplicateLevelsAfterPriceRounding(t *testing.T) {
+	request := simpleGridRequest()
+	request.Configuration["center_price"] = "0.008"
+	request.Configuration["levels_per_side"] = 2
+	request.Configuration["spacing_value"] = "0.0001"
+	request.Configuration["order_quantity"] = "0.001"
+	pricePrecision := 3
+	request.Market = &plan.Market{PricePrecision: &pricePrecision}
+
+	response := plan.Evaluate(request)
+
+	if len(response.Errors) != 1 || response.Errors[0].Code != "plan.precision" {
+		t.Fatalf("errors = %+v, want one precision error", response.Errors)
+	}
+	if response.Errors[0].Field == nil || *response.Errors[0].Field != "spacing_value" {
+		t.Errorf("field = %v, want spacing_value", response.Errors[0].Field)
+	}
+	if !strings.Contains(response.Errors[0].Message, "collapse") {
+		t.Errorf("message = %q, want a collapse hint", response.Errors[0].Message)
+	}
+	if len(response.Levels) != 4 {
+		t.Fatalf("levels = %d, want 4", len(response.Levels))
+	}
+	if response.Levels[0].Price != "0.007" || response.Levels[1].Price != "0.007" {
+		t.Errorf("buy levels = %s/%s, want duplicate 0.007", response.Levels[0].Price, response.Levels[1].Price)
+	}
+}
+
 func TestEvaluateRejectsQuantityThatRoundsToZero(t *testing.T) {
 	request := simpleGridRequest()
 	request.Configuration["order_quantity"] = "0.001"
