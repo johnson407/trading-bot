@@ -2,6 +2,8 @@
 
 namespace App\Http\Controllers;
 
+use App\Actions\CreateBacktestRun;
+use App\Actions\CreateBacktestRunOutcome;
 use App\Domain\Backtest\Enums\BacktestStatus;
 use App\Domain\Backtest\Enums\Timeframe;
 use App\Domain\Support\Decimal;
@@ -10,9 +12,7 @@ use App\Http\Requests\StoreBacktestRequest;
 use App\Http\Resources\BacktestFillResource;
 use App\Http\Resources\BacktestRunResource;
 use App\Models\BacktestRun;
-use App\Services\Backtest\BacktestPeriodValidator;
-use App\Services\Backtest\BacktestSnapshotBuilder;
-use App\Services\Engine\CommandPublisher;
+use App\Models\User;
 use App\Services\Exchange\MarketDataResolver;
 use DateTimeImmutable;
 use DateTimeZone;
@@ -21,10 +21,8 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
-use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
-use Throwable;
 
 class BacktestController extends Controller
 {
@@ -98,72 +96,36 @@ class BacktestController extends Controller
 
     public function store(
         StoreBacktestRequest $request,
-        BacktestSnapshotBuilder $snapshots,
-        BacktestPeriodValidator $periods,
-        CommandPublisher $commands,
+        CreateBacktestRun $createBacktestRun,
     ): RedirectResponse {
-        $bot = $request->user()->bots()->find($request->integer('bot_id'));
+        $user = $request->user();
+        abort_unless($user instanceof User, 403);
+
+        $bot = $user->bots()->find($request->integer('bot_id'));
 
         abort_if($bot === null, 403);
 
         $this->authorize('view', $bot);
 
-        $timeframe = Timeframe::fromConfig((string) $request->validated('timeframe'));
-        $startAt = $this->utc((string) $request->validated('start_at'));
-        $endAt = $this->utc((string) $request->validated('end_at'));
+        $name = $request->validated('name');
 
-        $periodError = $periods->validate($timeframe, $startAt, $endAt);
+        $result = $createBacktestRun->handle(
+            $user,
+            $bot,
+            Timeframe::fromConfig((string) $request->validated('timeframe')),
+            $this->utc((string) $request->validated('start_at')),
+            $this->utc((string) $request->validated('end_at')),
+            is_string($name) ? $name : null,
+        );
 
-        if ($periodError !== null) {
-            throw ValidationException::withMessages([
-                $periodError['field'] => $periodError['message'],
-            ]);
-        }
-
-        try {
-            $snapshot = $snapshots->build($bot, $timeframe, $startAt, $endAt);
-        } catch (Throwable $exception) {
-            throw ValidationException::withMessages([
-                'bot_id' => $exception->getMessage(),
-            ]);
-        }
-
-        $run = BacktestRun::query()->create([
-            'user_id' => $request->user()->id,
-            'bot_id' => $bot->id,
-            'name' => (string) ($request->validated('name') ?: $bot->name.' backtest'),
-            'exchange' => $bot->exchange,
-            'symbol' => $bot->symbol,
-            'strategy_key' => $bot->strategy_key,
-            'timeframe' => $timeframe->value,
-            'start_at' => $startAt,
-            'end_at' => $endAt,
-            'capital_allocation' => $bot->capital_allocation,
-            'fee_rate' => $bot->fee_rate ?? '0',
-            'config_snapshot' => $snapshot,
-            'status' => BacktestStatus::Pending,
-            'progress' => 0,
-        ]);
-
-        try {
-            $commands->publish('backtest.run', $request->user()->id, $bot->id, [
-                'backtest_run_id' => $run->id,
-            ]);
-        } catch (Throwable $exception) {
-            $run->forceFill([
-                'status' => BacktestStatus::Failed,
-                'error' => 'The backtest job could not be queued.',
-                'finished_at' => now('UTC'),
-            ])->save();
-
-            return redirect()
-                ->route('backtests.show', $run)
-                ->withErrors(['backtest' => 'The backtest job could not be queued.']);
-        }
-
-        return redirect()
-            ->route('backtests.show', $run)
-            ->with('status', 'Backtest queued. Results will appear as the replay progresses.');
+        return match ($result->outcome) {
+            CreateBacktestRunOutcome::PublishFailed => redirect()
+                ->route('backtests.show', $result->run)
+                ->withErrors(['backtest' => CreateBacktestRun::PUBLISH_FAILED_MESSAGE]),
+            CreateBacktestRunOutcome::Queued => redirect()
+                ->route('backtests.show', $result->run)
+                ->with('status', 'Backtest queued. Results will appear as the replay progresses.'),
+        };
     }
 
     public function show(BacktestRun $run, MarketDataResolver $markets): Response
