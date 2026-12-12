@@ -304,7 +304,15 @@ kill-switch row. Their output links to [docs/live-trading.md](live-trading.md).
 | Transport security | `APP_URL` uses HTTPS outside local/testing, or a private/loopback LAN address not exposed publicly |
 | Horizon | `horizon:status` reports running |
 | Scheduler heartbeat | Present and no older than the three-minute grace |
-| Conflicting live credentials | No credential has more than one active live bot |
+| Conflicting live credentials | No credential, and no user/exchange/effective-testnet slot, has more than one active live bot |
+
+### Deploying the credential migration
+
+The app entrypoint applies the migration that adds `exchange_credentials.revoked_at`.
+The engine waits up to 60 seconds for that column at startup and exits with a
+pending-migration error if it never appears. Deploy the migration and the new
+engine image before using revocation in the UI; an old engine would not filter
+revoked credentials.
 
 ### Production controls before live
 

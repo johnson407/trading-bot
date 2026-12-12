@@ -147,6 +147,24 @@ it('uses testnet credentials and sandbox mode', function () {
         ->and($fake->sandbox)->toBeTrue();
 });
 
+it('applies the global sandbox switch to a real credential', function () {
+    config(['trading.exchange.sandbox' => true]);
+
+    $fake = new FakeCcxtClient;
+    $captured = null;
+    $client = new CcxtExchangeClient(clientFactory: function (array $options) use (&$captured, $fake) {
+        $captured = $options;
+
+        return $fake;
+    });
+    $bot = botWithCredential(testnet: false);
+
+    $client->balances($bot);
+
+    expect($captured['sandbox'])->toBeTrue()
+        ->and($fake->sandbox)->toBeTrue();
+});
+
 it('maps the exchange-reported fee asset and normalizes its case', function () {
     $client = new CcxtExchangeClient(clientFactory: fn () => new FakeCcxtClient);
 

@@ -28,6 +28,7 @@ it('documents every dashboard route that exists', function () {
         'exchange-credentials.edit',
         'exchange-credentials.update',
         'exchange-credentials.destroy',
+        'exchange-credentials.revoke',
         'exchange-credentials.account-snapshot',
         'exchange-credentials.account-snapshot.refresh',
         'backtest-sweeps.index',

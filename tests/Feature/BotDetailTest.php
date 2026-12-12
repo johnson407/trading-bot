@@ -3,6 +3,7 @@
 use App\Domain\Exchange\ValueObjects\MarketData;
 use App\Models\BacktestRun;
 use App\Models\Bot;
+use App\Models\ExchangeCredential;
 use App\Models\Fill;
 use App\Models\Grid;
 use App\Models\GridLevel;
@@ -316,5 +317,20 @@ it('shares engine publish errors with the bot detail page', function () {
         ->assertOk()
         ->assertInertia(fn (Assert $page) => $page
             ->where('errors.engine', $message)
+            ->etc());
+});
+
+it('shows the bound credential label and testnet status', function () {
+    $user = User::factory()->create();
+    $credential = ExchangeCredential::factory()->for($user)->create([
+        'label' => 'Binance testnet',
+        'testnet' => true,
+    ]);
+    $bot = Bot::factory()->for($user)->create(['exchange_credential_id' => $credential->id]);
+
+    $this->actingAs($user)->get(route('bots.show', $bot))->assertOk()
+        ->assertInertia(fn (Assert $page) => $page
+            ->where('bot.credential_label', 'Binance testnet')
+            ->where('bot.credential_testnet', true)
             ->etc());
 });

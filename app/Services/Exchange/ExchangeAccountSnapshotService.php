@@ -9,6 +9,7 @@ use App\Domain\Exchange\ValueObjects\AccountSnapshot;
 use App\Domain\Exchange\ValueObjects\AccountSnapshotResult;
 use App\Models\ExchangeCredential;
 use Illuminate\Support\Facades\Cache;
+use InvalidArgumentException;
 use Throwable;
 
 class ExchangeAccountSnapshotService
@@ -20,6 +21,7 @@ class ExchangeAccountSnapshotService
      */
     public function cached(ExchangeCredential $credential): ?AccountSnapshotResult
     {
+        $this->assertUsable($credential);
         $snapshot = $this->stored($credential);
 
         return $snapshot === null ? null : $this->resultFor($snapshot);
@@ -31,6 +33,7 @@ class ExchangeAccountSnapshotService
      */
     public function read(ExchangeCredential $credential): AccountSnapshotResult
     {
+        $this->assertUsable($credential);
         $snapshot = $this->stored($credential);
 
         if ($snapshot !== null && $this->isFresh($snapshot)) {
@@ -46,6 +49,7 @@ class ExchangeAccountSnapshotService
      */
     public function refresh(ExchangeCredential $credential): AccountSnapshotResult
     {
+        $this->assertUsable($credential);
         $snapshot = $this->stored($credential);
         $retryAfter = $this->cooldownRemaining($credential);
 
@@ -72,6 +76,13 @@ class ExchangeAccountSnapshotService
     public function cooldownKey(ExchangeCredential $credential): string
     {
         return 'exchange-account-refresh:'.$credential->id.':'.($credential->updated_at?->getTimestamp() ?? 0);
+    }
+
+    private function assertUsable(ExchangeCredential $credential): void
+    {
+        if ($credential->isRevoked()) {
+            throw new InvalidArgumentException('A revoked exchange credential cannot provide an account snapshot.');
+        }
     }
 
     private function attempt(ExchangeCredential $credential, ?AccountSnapshot $cached): AccountSnapshotResult

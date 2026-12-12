@@ -8,6 +8,7 @@ defineProps({
 
 const form = useForm({
     exchange: 'binance',
+    label: '',
     api_key: '',
     api_secret: '',
     passphrase: '',
@@ -27,6 +28,13 @@ const submit = () => form.post(route('exchange-credentials.store'));
         <div class="py-8">
             <div class="mx-auto max-w-2xl px-4 sm:px-6 lg:px-8">
                 <form class="space-y-4 rounded-lg bg-slate-800 p-6 shadow" @submit.prevent="submit">
+                    <div>
+                        <label class="block text-sm font-medium text-slate-200">Label</label>
+                        <input v-model="form.label" type="text" maxlength="64" placeholder="e.g. Binance real"
+                            class="mt-1 block w-full rounded-md border-slate-500" />
+                        <p class="mt-1 text-xs text-slate-400">A non-secret name shown wherever this credential is listed or selected.</p>
+                        <p v-if="form.errors.label" class="mt-1 text-sm text-rose-300">{{ form.errors.label }}</p>
+                    </div>
                     <div>
                         <label class="block text-sm font-medium text-slate-200">Exchange</label>
                         <select v-model="form.exchange" class="mt-1 block w-full rounded-md border-slate-500">

@@ -17,9 +17,14 @@ const props = defineProps({
     editable: { type: Boolean, default: false },
     runningPaper: { type: Boolean, default: false },
     requiresConfirmation: { type: Boolean, default: false },
+    credentials: { type: Array, default: () => [] },
     preview: { type: Object, default: null },
     diff: { type: Array, default: () => [] },
 });
+
+const availableCredentials = computed(() =>
+    props.credentials.filter((credential) => credential.exchange === props.bot.exchange),
+);
 
 const quote = computed(() => props.bot.quote_asset ?? null);
 const pricePrecision = computed(() => props.bot.price_precision ?? null);
@@ -42,6 +47,7 @@ const form = useForm({
     capital_allocation: displayCapitalAllocation,
     fee_rate: props.bot.fee_rate ?? '0',
     tick_interval_seconds: props.bot.tick_interval_seconds ?? 10,
+    exchange_credential_id: props.bot.exchange_credential_id ?? null,
     center_price: props.configuration.center_price ?? '0',
     level_count: props.configuration.levels_per_side ?? 1,
     spacing_type: props.configuration.spacing_type ?? 'arithmetic',
@@ -225,6 +231,22 @@ const submit = () => form
                             <InputLabel for="name" value="Name" />
                             <TextInput id="name" v-model="form.name" class="mt-1 block w-full" required />
                             <InputError class="mt-2" :message="form.errors.name" />
+                        </div>
+
+                        <div>
+                            <InputLabel for="exchange_credential_id" value="Exchange credential" />
+                            <select id="exchange_credential_id" v-model="form.exchange_credential_id"
+                                class="mt-1 block w-full rounded-md border-slate-500">
+                                <option :value="null">No credential (paper only)</option>
+                                <option v-for="credential in availableCredentials" :key="credential.id" :value="credential.id">
+                                    {{ credential.label }} · {{ credential.testnet ? 'testnet' : 'real' }}
+                                    <template v-if="credential.revoked"> (revoked)</template>
+                                </option>
+                            </select>
+                            <p class="mt-1 text-xs text-slate-400">
+                                A live bot's credential can change only while the bot is stopped with no open orders.
+                            </p>
+                            <InputError class="mt-2" :message="form.errors.exchange_credential_id" />
                         </div>
 
                         <div>

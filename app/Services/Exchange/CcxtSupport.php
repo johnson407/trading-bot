@@ -25,11 +25,20 @@ final class CcxtSupport
             $options['password'] = (string) $credential->passphrase;
         }
 
-        if ($credential->testnet) {
+        if (self::testnet($credential)) {
             $options['sandbox'] = true;
         }
 
         return $options;
+    }
+
+    /**
+     * The global sandbox switch forces every credential onto testnet, matching
+     * the Go engine's credential.Testnet || factory.Sandbox rule.
+     */
+    public static function testnet(ExchangeCredential $credential): bool
+    {
+        return $credential->testnet || (bool) config('trading.exchange.sandbox', false);
     }
 
     public static function precisionToDecimals(mixed $precision): int
@@ -84,7 +93,7 @@ final class CcxtSupport
 
     public static function configureSandbox(object $client, ExchangeCredential $credential): object
     {
-        if ($credential->testnet && method_exists($client, 'set_sandbox_mode')) {
+        if (self::testnet($credential) && method_exists($client, 'set_sandbox_mode')) {
             $client->set_sandbox_mode(true);
         }
 

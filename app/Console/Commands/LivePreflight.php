@@ -104,13 +104,26 @@ class LivePreflight extends Command
             'Run schedule:work and confirm scheduler:heartbeat runs every minute.',
         );
 
-        $conflicts = $credentials->conflictingCredentialIds();
+        $credentialConflicts = $credentials->conflictingCredentialIds();
+        $slotConflicts = $credentials->conflictingLiveSlots();
+        $conflicts = $credentialConflicts === [] && $slotConflicts === [];
+
+        $details = [];
+
+        if ($credentialConflicts !== []) {
+            $details[] = 'Credentials with multiple active live bots: '.implode(', ', $credentialConflicts);
+        }
+
+        if ($slotConflicts !== []) {
+            $details[] = 'Slots with multiple active live bots: '.implode('; ', $slotConflicts);
+        }
+
         $this->addCheck(
             'Live credential conflicts',
-            $conflicts === [],
-            $conflicts === []
-                ? 'No credential has more than one active live bot.'
-                : 'Credentials with multiple active live bots: '.implode(', ', $conflicts),
+            $conflicts,
+            $conflicts
+                ? 'No credential or user/exchange/testnet slot has more than one active live bot.'
+                : implode(' ', $details),
             'Stop the extra live bots before enabling or starting another one.',
         );
 

@@ -46,10 +46,12 @@ use App\Services\Exchange\ExchangeAccountSnapshotService;
 use App\Services\Exchange\MarketDataResolver;
 use App\Services\GridActivity\GridActivityService;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
+use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
@@ -70,7 +72,7 @@ class BotController extends Controller
         }
 
         $bots = $query
-            ->with('activeGrid')
+            ->with(['activeGrid', 'credential'])
             ->withCount(['orders as open_orders_count' => fn ($query) => $query->whereIn('status', ['pending', 'open', 'partially_filled'])])
             ->latest()
             ->get();
@@ -123,17 +125,20 @@ class BotController extends Controller
         }
 
         $credentials = $user->exchangeCredentials()
+            ->active()
             ->orderBy('id')
-            ->get(['id', 'exchange', 'testnet'])
+            ->get(['id', 'exchange', 'label', 'testnet'])
             ->map(fn ($credential) => [
                 'id' => $credential->id,
                 'exchange' => $credential->exchange,
+                'label' => $credential->label,
                 'testnet' => (bool) $credential->testnet,
             ])
             ->values();
 
         $defaultExchange = (string) config('trading.default_exchange', 'binance');
         $defaultCredential = $user->exchangeCredentials()
+            ->active()
             ->where('exchange', $defaultExchange)
             ->first();
 
@@ -245,6 +250,30 @@ class BotController extends Controller
         ];
     }
 
+    private function editCredentials(Bot $bot): Collection
+    {
+        $credentials = $bot->user->exchangeCredentials()
+            ->active()
+            ->orderBy('id')
+            ->get(['id', 'exchange', 'label', 'testnet', 'revoked_at']);
+
+        $current = $bot->credential;
+
+        if ($current !== null && $current->isRevoked() && ! $credentials->contains('id', $current->id)) {
+            $credentials->push($current);
+        }
+
+        return $credentials
+            ->map(fn ($credential) => [
+                'id' => $credential->id,
+                'exchange' => $credential->exchange,
+                'label' => $credential->label,
+                'testnet' => (bool) $credential->testnet,
+                'revoked' => $credential->isRevoked(),
+            ])
+            ->values();
+    }
+
     private function applyMarketPrecision(Bot $bot, MarketDataResolver $markets): void
     {
         $market = $markets->cached($bot->exchange, $bot->symbol);
@@ -290,7 +319,7 @@ class BotController extends Controller
             ]);
         } catch (LiveCredentialConflictException $exception) {
             throw ValidationException::withMessages([
-                'mode' => $exception->getMessage(),
+                'exchange_credential_id' => $exception->getMessage(),
             ]);
         }
 
@@ -377,6 +406,7 @@ class BotController extends Controller
 
         $bot->load([
             'activeGrid.levels',
+            'credential',
             'orders' => fn ($query) => $query->whereIn('status', [
                 OrderStatus::Pending->value,
                 OrderStatus::Open->value,
@@ -468,6 +498,7 @@ class BotController extends Controller
         RiskLimitService $riskLimits,
     ): Response {
         $this->authorize('view', $bot);
+        $bot->loadMissing('credential');
 
         $config = $bot->strategyConfig()->first();
         $configuration = $config === null ? [] : $config->configuration;
@@ -505,6 +536,7 @@ class BotController extends Controller
             'editable' => $editable,
             'runningPaper' => $runningPaper,
             'requiresConfirmation' => $runningPaper,
+            'credentials' => $this->editCredentials($bot),
             'diff' => [],
             'preview' => $configuration === [] ? null : [
                 'plan' => $plan?->toArray(),
@@ -539,9 +571,31 @@ class BotController extends Controller
                 ? (int) $request->validated('tick_interval_seconds')
                 : null,
             tickIntervalProvided: $request->has('tick_interval_seconds'),
+            exchangeCredentialId: $request->has('exchange_credential_id')
+                ? ($request->validated('exchange_credential_id') !== null
+                    ? (int) $request->validated('exchange_credential_id')
+                    : null)
+                : null,
+            exchangeCredentialIdProvided: $request->has('exchange_credential_id'),
         );
 
-        $outcome = $updateBot->handle($bot, $actor, $input);
+        $outcome = (function () use ($updateBot, $bot, $actor, $input) {
+            try {
+                return $updateBot->handle($bot, $actor, $input);
+            } catch (LiveCredentialConflictException $exception) {
+                throw ValidationException::withMessages([
+                    'exchange_credential_id' => $exception->getMessage(),
+                ]);
+            } catch (QueryException $exception) {
+                if (in_array((string) $exception->getCode(), ['40001', '40P01', '23503'], true)) {
+                    throw ValidationException::withMessages([
+                        'exchange_credential_id' => 'The exchange credential changed while saving. Review it and try again.',
+                    ]);
+                }
+
+                throw $exception;
+            }
+        })();
 
         return match ($outcome) {
             BotUpdateOutcome::Noop => redirect()->route('bots.show', $bot)->with('status', 'No changes.'),

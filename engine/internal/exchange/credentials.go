@@ -36,12 +36,12 @@ func (l CredentialLoader) Fingerprint(ctx context.Context, botID int64) (string,
 		`SELECT b.exchange, c.api_key, c.api_secret, COALESCE(c.passphrase, ''), c.testnet
 		 FROM exchange_credentials c
 		 JOIN bots b ON b.exchange_credential_id = c.id
-		 WHERE b.id = $1`,
+		 WHERE b.id = $1 AND c.revoked_at IS NULL`,
 		botID,
 	).Scan(&venue, &apiKey, &apiSecret, &passphrase, &testnet)
 	if err != nil {
 		if err == pgx.ErrNoRows {
-			return "", fmt.Errorf("no exchange credential is linked to bot %d", botID)
+			return "", fmt.Errorf("no usable exchange credential is linked to bot %d", botID)
 		}
 
 		return "", fmt.Errorf("load exchange credential fingerprint: %w", err)
@@ -67,12 +67,12 @@ func (l CredentialLoader) Load(ctx context.Context, botID int64) (Credential, er
 		`SELECT c.api_key, c.api_secret, c.passphrase, c.testnet
 		 FROM exchange_credentials c
 		 JOIN bots b ON b.exchange_credential_id = c.id
-		 WHERE b.id = $1`,
+		 WHERE b.id = $1 AND c.revoked_at IS NULL`,
 		botID,
 	).Scan(&apiKey, &apiSecret, &passphrase, &testnet)
 	if err != nil {
 		if err == pgx.ErrNoRows {
-			return Credential{}, fmt.Errorf("no exchange credential is linked to bot %d", botID)
+			return Credential{}, fmt.Errorf("no usable exchange credential is linked to bot %d", botID)
 		}
 
 		return Credential{}, fmt.Errorf("load exchange credential: %w", err)
@@ -88,9 +88,21 @@ func (l CredentialLoader) Load(ctx context.Context, botID int64) (Credential, er
 		return Credential{}, err
 	}
 
+	if err := usableCredential(credential); err != nil {
+		return Credential{}, fmt.Errorf("exchange credential linked to bot %d: %w", botID, err)
+	}
+
 	credential.Testnet = testnet
 
 	return credential, nil
+}
+
+func usableCredential(credential Credential) error {
+	if credential.APIKey == "" || credential.APISecret == "" {
+		return fmt.Errorf("exchange credential is revoked or has empty secrets")
+	}
+
+	return nil
 }
 
 // DecryptCredential decrypts the three Laravel `encrypted` columns. Errors are

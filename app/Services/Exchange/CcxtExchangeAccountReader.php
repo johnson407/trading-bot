@@ -60,7 +60,7 @@ class CcxtExchangeAccountReader implements ExchangeAccountReader
         return AccountSnapshot::make(
             $credential->id,
             $credential->exchange,
-            (bool) $credential->testnet,
+            CcxtSupport::testnet($credential),
             new DateTimeImmutable('now', new DateTimeZone('UTC')),
             $markets,
             $balances,

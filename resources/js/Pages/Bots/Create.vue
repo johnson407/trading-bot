@@ -71,6 +71,7 @@ const form = useForm({
     symbol: 'BTC/USDT',
     strategy_key: props.strategies[0]?.key ?? 'simple-grid',
     mode: 'paper',
+    exchange_credential_id: null,
     capital_allocation: '',
     fee_rate: props.feeRate ?? '0',
     center_price: '',
@@ -124,8 +125,11 @@ const paperCapital = ref(
 const livePrefillHint = ref('');
 const setupProblems = ref([]);
 
+const availableCredentials = computed(() =>
+    props.credentials.filter((item) => item.exchange === form.exchange),
+);
 const credential = computed(() =>
-    props.credentials.find((item) => item.exchange === form.exchange) ?? null,
+    availableCredentials.value.find((item) => item.id === form.exchange_credential_id) ?? null,
 );
 const snapshotMarkets = computed(() => symbolOptions(accountSnapshot.value, { sourceMode: sourceMode.value }));
 const snapshotBalances = computed(() => accountSnapshot.value?.snapshot?.balances ?? []);
@@ -628,14 +632,50 @@ watch(
             return;
         }
 
+        if (! availableCredentials.value.some((item) => item.id === form.exchange_credential_id)) {
+            form.exchange_credential_id = null;
+        }
+
+        const hadLivePrefill = capitalPrefill.value !== null;
+
         accountSnapshot.value = null;
         snapshotError.value = '';
         marketData.value = null;
         capitalPrefill.value = null;
         setupProblems.value = [];
         resetPreview();
+
+        // Switching live exchanges invalidates a prefill from the old account.
+        // Keep policy or user-retained capital when there was no live prefill.
+        if (form.mode === 'live'
+            && hadLivePrefill
+            && capitalMode.value !== 'typed'
+            && !capitalUserInputRequired.value) {
+            const quote = quoteAsset(form.symbol);
+            const restored = restorePaperCapital({
+                paperCapital: paperCapital.value,
+                quote,
+            });
+
+            if (restored !== null) {
+                form.capital_allocation = restored;
+                capitalMode.value = paperCapital.value?.mode ?? 'auto';
+                capitalQuote.value = quote;
+                capitalAutoDerived.value = Boolean(paperCapital.value?.autoDerived);
+            }
+        }
+
         void loadAccountSnapshot();
         void fetchMarketForSymbol(form.symbol, { previousSymbol: form.symbol, force: true });
+    },
+);
+
+watch(
+    () => form.exchange_credential_id,
+    () => {
+        accountSnapshot.value = null;
+        snapshotError.value = '';
+        void loadAccountSnapshot();
     },
 );
 
@@ -906,6 +946,29 @@ const submit = () => {
                                 <option v-for="exchange in exchanges" :key="exchange" :value="exchange">{{ exchange }}</option>
                             </select>
                             <InputError class="mt-2" :message="form.errors.exchange" />
+                        </div>
+
+                        <div v-if="!sourceMode">
+                            <InputLabel for="exchange_credential_id" value="Exchange credential" />
+                            <select id="exchange_credential_id" v-model="form.exchange_credential_id"
+                                class="mt-1 block w-full rounded-md border-slate-500">
+                                <option :value="null">No credential (paper only)</option>
+                                <option v-for="item in availableCredentials" :key="item.id" :value="item.id">
+                                    {{ item.label }} · {{ item.testnet ? 'testnet' : 'real' }}
+                                </option>
+                            </select>
+                            <p v-if="form.mode === 'live'" class="mt-2 text-xs text-slate-400">
+                                Live mode requires a credential. Testnet and real credentials are separate; the selected
+                                credential decides where orders go unless the global sandbox switch forces testnet.
+                                <Link v-if="availableCredentials.length === 0" :href="route('exchange-credentials.index')"
+                                    class="ml-1 text-blue-300 underline hover:text-blue-200">
+                                    Add an exchange credential
+                                </Link>
+                            </p>
+                            <p v-else class="mt-2 text-xs text-slate-400">
+                                Optional for paper bots; it only scopes the read-only account snapshot.
+                            </p>
+                            <InputError class="mt-2" :message="form.errors.exchange_credential_id" />
                         </div>
 
                         <div v-if="sourceMode">

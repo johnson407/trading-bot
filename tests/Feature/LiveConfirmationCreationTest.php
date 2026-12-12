@@ -9,13 +9,13 @@ uses(RefreshDatabase::class);
 
 function livePayload(User $user, array $overrides = []): array
 {
-    if (! $user->exchangeCredentials()->where('exchange', 'binance')->exists()) {
-        ExchangeCredential::factory()->for($user)->create(['exchange' => 'binance']);
-    }
+    $credential = $user->exchangeCredentials()->where('exchange', 'binance')->first()
+        ?? ExchangeCredential::factory()->for($user)->create(['exchange' => 'binance']);
 
     return array_replace([
         'name' => 'Live BTC grid',
         'exchange' => 'binance',
+        'exchange_credential_id' => $credential->id,
         'symbol' => 'BTC/USDT',
         'strategy_key' => 'simple-grid',
         'mode' => 'live',
@@ -67,4 +67,24 @@ it('does not require confirmation for a paper bot', function () {
         ->assertSessionHasNoErrors();
 
     expect(Bot::query()->count())->toBe(1);
+});
+
+it('uses the same confirmation phrase regardless of the credential label', function () {
+    $user = User::factory()->create();
+    $first = ExchangeCredential::factory()->for($user)->create(['exchange' => 'binance']);
+    $second = ExchangeCredential::factory()->for($user)->create([
+        'exchange' => 'binance',
+        'label' => 'Binance second label',
+    ]);
+
+    $this->actingAs($user)
+        ->post(route('bots.store'), livePayload($user, [
+            'exchange_credential_id' => $second->id,
+            'live_confirmation' => 'Live BTC grid on binance',
+        ]))
+        ->assertRedirect(route('bots.index'))
+        ->assertSessionHasNoErrors();
+
+    expect(Bot::query()->firstOrFail()->exchange_credential_id)->toBe($second->id)
+        ->and($first->id)->not->toBe($second->id);
 });
