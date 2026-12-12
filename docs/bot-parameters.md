@@ -51,6 +51,24 @@ order_quantity = capital_allocation * utilization / (levels_per_side * center_pr
 Presets are symbol-agnostic, so the derived quantity still has to clear the
 exchange minimums for the chosen pair.
 
+Capital is quote-scoped. For a configured stablecoin quote (`USD`, `USDT`,
+`USDC`, `BUSD`, `FDUSD`, `TUSD`, `DAI`), the untouched default is 1000 quote
+units, raised to the venue's viability floor when the floor is higher. For any
+other quote, the default is the viability floor multiplied by
+`config/bot_setup.php`'s `viability_buffer` (`1.25`). The floor is the level
+count times the larger of the exchange minimum notional and, for quick setup,
+the minimum-amount notional (`center × min_amount`), divided by the preset
+utilization. Advanced setup uses the submitted order notional instead. A non-positive venue minimum is
+treated as unavailable: a plain quote stays empty, while a configured
+stablecoin still uses its default. Capital below the floor is rejected on
+`capital_allocation`. A same-quote symbol change keeps an untouched or typed
+amount and rejects it if the new floor is higher; a quote change clears typed
+capital and re-derives untouched capital. An auto-derived default re-derives
+when a preset, level count, order size, or center price changes, but not merely
+because the same-quote market refreshed. For example, six levels at a `0.008`
+center with a `0.0001` minimum notional and a `0.8` preset utilization produce a
+`0.00075 BTC` floor; the default is `0.0009375 BTC` after the `1.25` buffer.
+
 The advanced form is the same explicit field set described below. Switching from
 quick to advanced preserves the derived values.
 
@@ -130,9 +148,11 @@ engine evaluation endpoint:
   names the market price, the ratio, and the quote asset so a decimal-place or
   wrong-quote mistake is obvious. Prices and quantities are truncated to the
   market's precision before those minimum checks, matching the values a live
-  exchange would accept. Missing market data is not an error: a save without a
-  warm preview cache resolves market data once for this check, and a failed
-  fetch skips it.
+  exchange would accept. After rounding, two levels that share the same venue
+  price are rejected with `plan.precision` on `spacing_value`; distinct raw
+  prices can collapse at a coarse price precision. Missing market data is not
+  an error: a save without a warm preview cache resolves market data once for
+  this check, and a failed fetch skips it.
 - **Advisories never stop saving.** These are setups that can run but deserve a
   look: more orders than `max_open_orders`, buy notional above
   `max_position_notional`, a center price more than 50% away from the market but

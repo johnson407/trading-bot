@@ -3,6 +3,7 @@
 use App\Domain\Exchange\Contracts\ExchangeClient;
 use App\Domain\Exchange\ValueObjects\MarketData;
 use App\Http\Requests\StoreBotRequest;
+use App\Models\BacktestRun;
 use App\Models\Bot;
 use App\Models\ExchangeCredential;
 use App\Models\Order;
@@ -91,6 +92,55 @@ it('derives quick-setup values from the preset on the server', function () {
             'spacing_value' => '0.004',
             'order_quantity' => '0.0026666666666667',
         ]);
+});
+
+it('stores the trailing preset at a non-round center', function () {
+    $user = User::factory()->create();
+    $fake = new FakeExchangeClient(price: '50000.01');
+    app()->instance(
+        ExchangeClientFactory::class,
+        new ExchangeClientFactory(overrides: ['binance' => $fake]),
+    );
+
+    try {
+        $this->actingAs($user)
+            ->post(route('bots.store'), botPayload([
+                'preset_key' => 'trailing',
+                'center_price' => '50000.01',
+            ]))
+            ->assertRedirect(route('bots.index'))
+            ->assertSessionHasNoErrors();
+
+        $bot = Bot::where('user_id', $user->id)->firstOrFail();
+
+        expect(StrategyConfig::where('bot_id', $bot->id)->firstOrFail()->configuration['trailing_distance'])
+            ->toBe('750');
+    } finally {
+        Cache::flush();
+    }
+});
+
+it('ignores over-precision fields hidden by the selected strategy', function () {
+    $user = User::factory()->create();
+
+    try {
+        app(MarketDataResolver::class)->prime(
+            'binance',
+            MarketData::make('BTC/USDT', '50000', pricePrecision: 2, amountPrecision: 6),
+        );
+
+        $this->actingAs($user)
+            ->post(route('bots.store'), botPayload([
+                'min_spacing' => '50.123',
+                'max_spacing' => '500.123',
+                'initial_spacing' => '75.123',
+                'trailing_distance' => '200.123',
+            ]))
+            ->assertRedirect(route('bots.index'))
+            ->assertSessionHasNoErrors();
+    } finally {
+        Cache::flush();
+    }
 });
 
 it('accepts a dynamic grid without the shared spacing fields', function () {
@@ -443,7 +493,7 @@ it('rejects an order below the exchange minimum when market data is cached', fun
         app(MarketDataResolver::class)->prime('binance', $market);
 
         $this->actingAs($user)
-            ->post(route('bots.store'), botPayload())
+            ->post(route('bots.store'), botPayload(['capital_allocation' => '6000']))
             ->assertSessionHasErrors('order_quantity');
 
         expect(Bot::count())->toBe(0);
@@ -499,6 +549,7 @@ it('creates a bot when the plan only produces advisories', function () {
         app(MarketDataResolver::class)->prime('binance', MarketData::make('BTC/USDT', '50000'));
 
         $payload = botPayload([
+            'capital_allocation' => '24000',
             'center_price' => '100000',
             'level_count' => 12,
             'order_quantity' => '0.02',
@@ -667,6 +718,152 @@ it('keeps a BNB/BTC symbol through the plan and order attribution', function () 
     }
 });
 
+it('rejects capital below the minimum viable floor on store', function () {
+    $user = User::factory()->create();
+
+    try {
+        app(MarketDataResolver::class)->prime(
+            'binance',
+            MarketData::make(
+                'BNB/BTC',
+                '0.008',
+                pricePrecision: 8,
+                amountPrecision: 8,
+                minAmount: '0.0001',
+                minNotional: '0.0001',
+            ),
+        );
+
+        $this->actingAs($user)
+            ->post(route('bots.store'), botPayload([
+                'symbol' => 'BNB/BTC',
+                'center_price' => '0.008',
+                'level_count' => 3,
+                'spacing_value' => '0.0001',
+                'order_quantity' => '0.1',
+                'capital_allocation' => '0.001',
+            ]))
+            ->assertSessionHasErrors('capital_allocation');
+
+        expect(Bot::count())->toBe(0);
+    } finally {
+        Cache::flush();
+    }
+});
+
+it('accepts capital at the minimum viable floor on store', function () {
+    $user = User::factory()->create();
+
+    try {
+        app(MarketDataResolver::class)->prime(
+            'binance',
+            MarketData::make(
+                'BNB/BTC',
+                '0.008',
+                pricePrecision: 8,
+                amountPrecision: 8,
+                minAmount: '0.0001',
+                minNotional: '0.0001',
+            ),
+        );
+
+        $this->actingAs($user)
+            ->post(route('bots.store'), botPayload([
+                'symbol' => 'BNB/BTC',
+                'center_price' => '0.008',
+                'level_count' => 3,
+                'spacing_value' => '0.0001',
+                'order_quantity' => '0.1',
+                'capital_allocation' => '0.0024',
+            ]))
+            ->assertRedirect(route('bots.index'))
+            ->assertSessionHasNoErrors();
+
+        expect(Bot::where('user_id', $user->id)->firstOrFail()->capital_allocation)
+            ->toBe('0.0024000000000000');
+    } finally {
+        Cache::flush();
+    }
+});
+
+it('rejects an over-precision submitted distance on store', function () {
+    $user = User::factory()->create();
+    fakeMarket();
+
+    $this->actingAs($user)
+        ->post(route('bots.store'), botPayload(['spacing_value' => '100.123']))
+        ->assertSessionHasErrors('spacing_value');
+
+    expect(Bot::count())->toBe(0);
+});
+
+it('skips the capital floor for source-backed creation', function () {
+    $user = User::factory()->create();
+    $run = BacktestRun::factory()
+        ->for($user)
+        ->completedSource()
+        ->state(function (array $attributes): array {
+            $snapshot = $attributes['config_snapshot'];
+            $snapshot['strategy']['configuration']['order_quantity'] = '20';
+
+            return ['config_snapshot' => $snapshot];
+        })
+        ->create();
+    $fake = new FakeExchangeClient(price: '100');
+
+    app()->instance(
+        ExchangeClientFactory::class,
+        new ExchangeClientFactory(overrides: ['binance' => $fake]),
+    );
+
+    try {
+        $this->actingAs($user)
+            ->post(route('bots.store'), [
+                'source_backtest_run_id' => $run->id,
+                'name' => 'Source capital',
+            ])
+            ->assertRedirect(route('bots.index'))
+            ->assertSessionHasNoErrors();
+
+        expect(Bot::where('user_id', $user->id)->firstOrFail()->capital_allocation)
+            ->toBe('1000.0000000000000000');
+    } finally {
+        Cache::flush();
+    }
+});
+
+it('skips market precision for read-only source snapshots', function () {
+    $user = User::factory()->create();
+    $run = BacktestRun::factory()
+        ->for($user)
+        ->completedSource()
+        ->state(function (array $attributes): array {
+            $snapshot = $attributes['config_snapshot'];
+            $snapshot['strategy']['configuration']['spacing_value'] = '1.123456789';
+
+            return ['config_snapshot' => $snapshot];
+        })
+        ->create();
+    $fake = new FakeExchangeClient(price: '100');
+
+    app()->instance(
+        ExchangeClientFactory::class,
+        new ExchangeClientFactory(overrides: ['binance' => $fake]),
+    );
+
+    try {
+        $this->actingAs($user)
+            ->post(route('bots.store'), [
+                'source_backtest_run_id' => $run->id,
+                'name' => 'Source precision',
+            ])
+            ->assertRedirect(route('bots.index'))
+            ->assertSessionHasNoErrors();
+    } finally {
+        Cache::flush();
+    }
+});
+
 it('previews a BNB/BTC setup with its own market precision', function () {
     $user = User::factory()->create();
 
@@ -811,17 +1008,35 @@ it('re-anchors the create form instead of submitting the fixed BTC/USDT placehol
         ->toContain("center_price: ''")
         ->toContain("spacing_value: ''")
         ->toContain("order_quantity: ''")
+        ->toContain("capital_allocation: ''")
         ->toContain('placeholder="50000"')
         ->toContain('placeholder="100"')
         ->toContain('reanchorForSymbol')
         ->toContain('fetchMarketForSymbol')
         ->toContain('previousSymbol')
+        ->toContain('force: true')
         ->toContain('!symbolWatcherReady.value || sourceMode.value')
         ->toContain('marketAnchoringPending')
         ->toContain('const marketPending = computed')
         ->toContain('resetPreview()')
-        ->toContain(':disabled="form.processing || !priceReady || marketPending"')
-        ->not->toContain("center_price: '50000'");
+        ->toContain('capitalMode')
+        ->toContain('capitalQuote')
+        ->toContain('paperCapital')
+        ->toContain('setupCapitalPlan')
+        ->toContain('transitionCapital')
+        ->toContain('capitalAutoDerived')
+        ->toContain('rederiveAutoDerived')
+        ->toContain('if (form.capital_allocation !== previousCapital')
+        ->toContain('setupProblems')
+        ->toContain('hasSetupProblems')
+        ->toContain('marketAmountPrecision')
+        ->toContain('formatCapital')
+        ->toContain('`Capital allocation (${quoteLabel})`')
+        ->toContain('`Center price (${quoteLabel})`')
+        ->toContain('`Order quantity (${baseLabel})`')
+        ->toContain(':disabled="form.processing || !priceReady || marketPending || hasSetupProblems"')
+        ->not->toContain("center_price: '50000'")
+        ->not->toContain("capital_allocation: '1000'");
 });
 
 it('shares money configuration with the create page', function () {
@@ -833,6 +1048,17 @@ it('shares money configuration with the create page', function () {
             ->where('money.usd_like_quotes', config('money.usd_like_quotes'))
             ->where('money.max_fraction_digits', config('money.max_fraction_digits'))
             ->where('money.default_price_fraction_digits', config('money.default_price_fraction_digits')));
+});
+
+it('shares setup capital configuration with the create page', function () {
+    $user = User::factory()->create();
+
+    $this->actingAs($user)
+        ->get(route('bots.create'))
+        ->assertInertia(fn (Assert $page) => $page
+            ->where('setupCapital.quote_capital_defaults', config('bot_setup.quote_capital_defaults'))
+            ->where('setupCapital.viability_buffer', config('bot_setup.viability_buffer'))
+            ->where('setupCapital.default_utilization', config('bot_setup.default_utilization')));
 });
 
 it('lists only active labeled credentials on the create page', function () {

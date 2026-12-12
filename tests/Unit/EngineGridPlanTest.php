@@ -3,6 +3,7 @@
 use App\Domain\Exchange\ValueObjects\MarketData;
 use App\Domain\Grid\Enums\GridPlanProblemSeverity;
 use App\Domain\Grid\ValueObjects\GridPlan;
+use App\Domain\Grid\ValueObjects\GridPlanProblem;
 use App\Domain\Grid\ValueObjects\GridPlanRequest;
 use App\Domain\Support\Decimal;
 use App\Services\Engine\GridPlanClient;
@@ -30,6 +31,28 @@ function gridPlanConfiguration(): array
         'order_quantity' => '0.001',
     ];
 }
+
+it('appends a problem without changing the evaluated plan', function () {
+    $plan = evaluateGridPlan();
+    $problem = new GridPlanProblem(
+        code: 'plan.minimum_capital',
+        field: 'capital_allocation',
+        message: 'Capital allocation is below the minimum viable capital.',
+    );
+
+    $withProblem = $plan->withProblem($problem);
+
+    expect($withProblem->problems)->toHaveCount(count($plan->problems) + 1)
+        ->and($withProblem->errors())->toHaveCount(1)
+        ->and($withProblem->errors()[0]->code)->toBe('plan.minimum_capital')
+        ->and($withProblem->errors()[0]->field)->toBe('capital_allocation')
+        ->and($withProblem->levels)->toBe($plan->levels)
+        ->and($withProblem->centerPrice->toString())->toBe($plan->centerPrice->toString())
+        ->and($withProblem->orderQuantity->toString())->toBe($plan->orderQuantity->toString())
+        ->and($withProblem->buyNotional->toString())->toBe($plan->buyNotional->toString())
+        ->and($withProblem->sellNotional->toString())->toBe($plan->sellNotional->toString())
+        ->and($withProblem->orderCount)->toBe($plan->orderCount);
+});
 
 it('evaluates an arithmetic ladder with per-level sizes and totals', function () {
     $plan = evaluateGridPlan();
@@ -97,6 +120,22 @@ it('reports a hard stop for duplicate level prices', function () {
     expect($plan->isValid())->toBeFalse()
         ->and($plan->errors()[0]->field)->toBe('spacing_value')
         ->and($plan->errors()[0]->message)->toContain('duplicate');
+});
+
+it('rejects duplicate levels after market price rounding', function () {
+    $plan = evaluateGridPlan([
+        'center_price' => '0.008',
+        'levels_per_side' => 2,
+        'spacing_value' => '0.0001',
+    ], [
+        'symbol' => 'BNB/BTC',
+        'market' => MarketData::make('BNB/BTC', '0.008', pricePrecision: 3),
+    ]);
+
+    expect($plan->isValid())->toBeFalse()
+        ->and($plan->errors()[0]->code)->toBe('plan.precision')
+        ->and($plan->errors()[0]->field)->toBe('spacing_value')
+        ->and($plan->errors()[0]->message)->toContain('collapse');
 });
 
 it('rejects a quantity below the exchange minimum amount', function () {

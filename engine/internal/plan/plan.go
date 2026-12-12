@@ -285,6 +285,8 @@ func applyMarketPrecision(market *Market, levels []Level, orderQuantity decimal.
 	}
 
 	adjusted := make([]Level, 0, len(levels))
+	seenPrices := make(map[string]struct{}, len(levels))
+	duplicatePrice := false
 
 	for _, level := range levels {
 		price := decimal.MustParse(level.Price)
@@ -304,6 +306,22 @@ func applyMarketPrecision(market *Market, levels []Level, orderQuantity decimal.
 				priceRounded = true
 			}
 			price = decimal.Zero()
+		}
+
+		if price.IsPositive() {
+			key := price.String()
+			if _, exists := seenPrices[key]; exists {
+				if !duplicatePrice {
+					problems = append(problems, Problem{
+						Code:    "plan.precision",
+						Field:   field("spacing_value"),
+						Message: fmt.Sprintf("Two grid levels collapse to the same price %s at %d decimal places; increase spacing.", key, pricePlaces),
+					})
+					duplicatePrice = true
+				}
+			} else {
+				seenPrices[key] = struct{}{}
+			}
 		}
 
 		quantity := decimal.MustParse(level.Quantity)

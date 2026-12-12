@@ -11,16 +11,21 @@ use App\Domain\Support\Decimal;
 use App\Domain\Support\Symbol;
 use App\Http\Requests\Concerns\BuildsStrategyConfiguration;
 use App\Http\Requests\Concerns\PreparesSourceBacktestBot;
+use App\Http\Requests\Concerns\ResolvesSetupCapital;
+use App\Http\Requests\Concerns\ValidatesMarketPrecision;
 use App\Models\Bot;
 use App\Services\Exchange\MarketDataResolver;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\Validator;
 use Throwable;
 
 class PreviewBotRequest extends FormRequest
 {
     use BuildsStrategyConfiguration;
     use PreparesSourceBacktestBot;
+    use ResolvesSetupCapital;
+    use ValidatesMarketPrecision;
 
     public function authorize(): bool
     {
@@ -56,7 +61,8 @@ class PreviewBotRequest extends FormRequest
         }
 
         try {
-            $values = app(PresetResolver::class)->values($presetKey, $center, $capital);
+            $market = app(MarketDataResolver::class)->resolve((string) $this->input('exchange'), (string) $this->input('symbol'));
+            $values = app(PresetResolver::class)->values($presetKey, $center, $capital, $market?->pricePrecision);
         } catch (Throwable) {
             return;
         }
@@ -114,6 +120,31 @@ class PreviewBotRequest extends FormRequest
             'recalculation_interval_seconds' => ['nullable', 'integer', 'min:1'],
             'spacing_hysteresis_percent' => ['nullable', 'numeric', 'regex:/^\d+(\.\d+)?$/', 'min:0', 'max:90'],
         ];
+    }
+
+    public function withValidator(Validator $validator): void
+    {
+        $validator->after(function (Validator $validator) {
+            if ($validator->errors()->isNotEmpty()) {
+                return;
+            }
+
+            // Edit previews must agree with UpdateBotRequest, which keeps the
+            // existing bot's capital and precision untouched. Source-backed
+            // snapshots are read-only, so their historical distances are not
+            // revalidated either.
+            if ($this->previewBot() !== null || $this->isSourceBacked()) {
+                return;
+            }
+
+            $planRequest = $this->gridPlanRequest();
+            $this->validateMarketPrecision(
+                $validator,
+                $planRequest->market,
+                $planRequest->strategyKey,
+                $this->filled('preset_key'),
+            );
+        });
     }
 
     /** @return array<string, mixed> */

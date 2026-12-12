@@ -15,19 +15,19 @@ import {
 } from '@/Support/botSetup.js';
 import {
     balanceContext,
+    canApplyLiveCapitalPrefill,
     capturedAtLabel,
     isPositiveDecimal,
     liveCapitalPrefill,
-    reconcilePrefill,
     restorePaperCapital,
-    shouldApplyPrefill,
     snapshotMatchesCredential,
     snapshotState,
     symbolOptions,
     unavailableMessage,
 } from '@/Support/accountSnapshot.js';
 import { formatMoney, submittedMoney } from '@/Support/money.js';
-import { quoteAsset } from '@/Support/symbol.js';
+import { capitalLevelsPerSide, setupCapitalPlan, transitionCapital } from '@/Support/setupCapital.js';
+import { baseAsset, quoteAsset } from '@/Support/symbol.js';
 import { strategyOptions } from '@/Support/strategies.js';
 import { Head, Link, useForm } from '@inertiajs/vue3';
 import axios from 'axios';
@@ -37,6 +37,7 @@ const props = defineProps({
     strategies: { type: Array, default: () => [] },
     exchanges: { type: Array, default: () => [] },
     presets: { type: Object, default: () => ({}) },
+    setupCapital: { type: Object, default: () => ({}) },
     feeRate: { type: String, default: '0' },
     sourceRun: { type: Object, default: null },
     initial: { type: Object, default: null },
@@ -71,7 +72,7 @@ const form = useForm({
     strategy_key: props.strategies[0]?.key ?? 'simple-grid',
     mode: 'paper',
     exchange_credential_id: null,
-    capital_allocation: '1000',
+    capital_allocation: '',
     fee_rate: props.feeRate ?? '0',
     center_price: '',
     level_count: 6,
@@ -110,10 +111,19 @@ const marketPending = computed(() => marketAnchoringPending({
 const accountSnapshot = ref(props.snapshot ?? null);
 const snapshotLoading = ref(false);
 const snapshotError = ref('');
+const marketData = ref(null);
 const capitalPrefill = ref(null);
-const capitalTouched = ref(false);
-const paperCapital = ref(form.capital_allocation);
+const capitalMode = ref(sourceMode.value ? 'source' : 'auto');
+const capitalUserInputRequired = ref(false);
+const capitalAutoDerived = ref(false);
+const capitalQuote = ref(quoteAsset(form.symbol));
+const paperCapital = ref(
+    sourceMode.value
+        ? null
+        : { quote: quoteAsset(form.symbol), amount: form.capital_allocation, mode: 'auto', autoDerived: false },
+);
 const livePrefillHint = ref('');
+const setupProblems = ref([]);
 
 const availableCredentials = computed(() =>
     props.credentials.filter((item) => item.exchange === form.exchange),
@@ -136,6 +146,26 @@ const prefillQuote = computed(() => capitalPrefill.value?.quote ?? null);
 
 const strategyChoices = computed(() => strategyOptions(props.strategies.map((strategy) => strategy.key)));
 const selectedPreset = computed(() => props.presets[presetKey.value] ?? null);
+const quoteLabel = computed(() => previewQuote.value ?? 'quote');
+const baseLabel = computed(() => baseAsset(form.symbol) ?? 'base');
+const spacingValueLabel = computed(() => (
+    form.spacing_type === 'geometric' ? 'Spacing value (fraction)' : `Spacing value (${quoteLabel.value})`
+));
+const hasSetupProblems = computed(() => setupProblems.value.length > 0);
+const capitalPlan = computed(() => setupCapitalPlan({
+    symbol: form.symbol,
+    market: marketData.value,
+    centerPrice: form.center_price,
+    levelsPerSide: capitalLevelsPerSide({
+        quick: setupMode.value === 'quick',
+        presetLevels: selectedPreset.value?.levels_per_side,
+        formLevels: form.level_count,
+    }),
+    orderQuantity: form.order_quantity,
+    quick: setupMode.value === 'quick',
+    presetUtilization: selectedPreset.value?.utilization ?? props.setupCapital?.default_utilization ?? '0.8',
+    config: props.setupCapital ?? {},
+}));
 const selectedStrategy = computed(() => strategyChoices.value.find((strategy) => strategy.key === form.strategy_key));
 const isTrailing = computed(() => form.strategy_key === 'trailing-grid');
 const isMartingale = computed(() => form.strategy_key === 'martingale-grid');
@@ -161,7 +191,7 @@ function resetPreview() {
 }
 
 async function fetchPreview() {
-    if (!priceReady.value || marketPending.value) {
+    if (!priceReady.value || marketPending.value || hasSetupProblems.value) {
         return;
     }
 
@@ -185,6 +215,19 @@ async function fetchPreview() {
 
         if (setupMode.value === 'quick' && data.values) {
             applyValues(data.values);
+        }
+
+        // The server policy is authoritative; consume its default when the
+        // field is still empty. If this changes the amount, evaluate again so
+        // the displayed plan matches the capital that will be submitted.
+        const previousCapital = form.capital_allocation;
+        applyCapitalPlan(data.capital ?? capitalPlan.value);
+
+        if (form.capital_allocation !== previousCapital
+            && !hasSetupProblems.value
+            && priceReady.value
+            && !marketPending.value) {
+            schedulePreview();
         }
     } catch (error) {
         if (requestId !== previewRequest || requestSymbol !== form.symbol) {
@@ -233,6 +276,7 @@ async function fetchMarketForSymbol(symbol, { previousSymbol = null, force = fal
         }
 
         marketAvailable.value = data.available;
+        marketData.value = data.available ? data.market : null;
         marketAmountPrecision.value = data.available ? (data.market?.amount_precision ?? null) : null;
         anchoredSymbol.value = symbol;
         applyLiveCapitalPrefill();
@@ -243,16 +287,19 @@ async function fetchMarketForSymbol(symbol, { previousSymbol = null, force = fal
             centerOnly,
             market: data.available ? data.market : null,
         });
+        applyCapitalPlan();
     } catch {
         if (requestId !== marketRequest) {
             return;
         }
 
         marketAvailable.value = false;
+        marketData.value = null;
         marketAmountPrecision.value = null;
         anchoredSymbol.value = symbol;
         applyLiveCapitalPrefill();
         applyMarketAnchoring({ previousSymbol, force, centerOnly, market: null });
+        applyCapitalPlan();
     } finally {
         if (requestId === marketRequest) {
             marketLoading.value = false;
@@ -261,23 +308,25 @@ async function fetchMarketForSymbol(symbol, { previousSymbol = null, force = fal
 }
 
 function applyMarketAnchoring({ previousSymbol, force, centerOnly = false, market }) {
-    const next = reanchorForSymbol({
+    const { values, problems } = reanchorForSymbol({
         previousSymbol,
         nextSymbol: form.symbol,
         form,
         market,
         spacingType: form.spacing_type,
+        utilization: selectedPreset.value?.utilization ?? props.setupCapital?.default_utilization ?? '0.8',
         force,
         centerOnly,
     });
 
+    setupProblems.value = problems;
     applyingValues.value = true;
-    Object.assign(form, next);
+    Object.assign(form, values);
 
     nextTick(() => {
         applyingValues.value = false;
 
-        if (priceReady.value) {
+        if (priceReady.value && !hasSetupProblems.value) {
             schedulePreview();
         }
     });
@@ -372,28 +421,19 @@ async function refreshAccountSnapshot() {
 }
 
 function applyLiveCapitalPrefill() {
-    if (!shouldApplyPrefill({
-        mode: form.mode,
-        sourceMode: sourceMode.value,
-        capitalTouched: capitalTouched.value,
-    })) {
-        if (form.mode !== 'live' || sourceMode.value) {
-            livePrefillHint.value = '';
-        }
+    if (form.mode !== 'live' || sourceMode.value) {
+        livePrefillHint.value = '';
 
         return;
     }
 
-    const reconciled = reconcilePrefill({
-        prefill: capitalPrefill.value,
-        symbol: form.symbol,
-        capital: form.capital_allocation,
-        capitalTouched: capitalTouched.value,
-    });
-    capitalPrefill.value = reconciled.prefill;
-
-    if (reconciled.capital !== form.capital_allocation) {
-        form.capital_allocation = reconciled.capital;
+    if (! canApplyLiveCapitalPrefill({
+        mode: form.mode,
+        sourceMode: sourceMode.value,
+        capitalMode: capitalMode.value,
+        capitalUserInputRequired: capitalUserInputRequired.value,
+    })) {
+        return;
     }
 
     const next = liveCapitalPrefill({
@@ -414,16 +454,146 @@ function applyLiveCapitalPrefill() {
         return;
     }
 
+    if (previewQuote.value !== null && next.quote !== previewQuote.value) {
+        return;
+    }
+
     livePrefillHint.value = '';
     capitalPrefill.value = next;
     form.capital_allocation = next.display;
+    capitalQuote.value = next.quote;
+    capitalAutoDerived.value = false;
+    capitalUserInputRequired.value = false;
+
+    if (capitalMode.value === 'required') {
+        capitalMode.value = 'auto';
+    }
+}
+
+function applyCapitalPlan(plan = capitalPlan.value, { rederiveAutoDerived = false } = {}) {
+    if (sourceMode.value || capitalMode.value === 'typed' || capitalUserInputRequired.value) {
+        return;
+    }
+
+    if (form.mode === 'live' && capitalPrefill.value !== null && capitalPrefill.value.quote === plan.quote) {
+        return;
+    }
+
+    const next = transitionCapital(
+        {
+            mode: capitalMode.value,
+            quote: capitalQuote.value,
+            amount: form.capital_allocation,
+            paper: paperCapital.value,
+            autoDerived: capitalAutoDerived.value,
+        },
+        {
+            type: 'market',
+            plan,
+            hasPrefill: form.mode === 'live' && capitalPrefill.value !== null,
+            rederiveAutoDerived,
+        },
+    );
+
+    capitalMode.value = next.mode;
+    capitalQuote.value = next.quote;
+    capitalAutoDerived.value = next.autoDerived;
+    form.capital_allocation = next.amount;
+}
+
+function handleCapitalQuoteChange(symbol) {
+    const nextQuote = quoteAsset(symbol);
+
+    if (nextQuote === null) {
+        return;
+    }
+
+    const wasTyped = capitalMode.value === 'typed';
+    const quoteChanged = nextQuote !== capitalQuote.value;
+    const next = transitionCapital(
+        {
+            mode: capitalMode.value,
+            quote: capitalQuote.value,
+            amount: form.capital_allocation,
+            paper: paperCapital.value,
+            autoDerived: capitalAutoDerived.value,
+        },
+        { type: 'quote-change', quote: nextQuote },
+    );
+
+    capitalMode.value = next.mode;
+    capitalQuote.value = next.quote;
+    capitalAutoDerived.value = next.autoDerived;
+    form.capital_allocation = next.amount;
+
+    if (quoteChanged) {
+        capitalUserInputRequired.value = wasTyped && next.mode === 'required';
+        capitalPrefill.value = null;
+        livePrefillHint.value = '';
+    }
+}
+
+function markCapitalTyped() {
+    capitalMode.value = 'typed';
+    capitalUserInputRequired.value = false;
+    capitalAutoDerived.value = false;
+    capitalPrefill.value = null;
+}
+
+function formatCapital(value) {
+    if (value === null || value === undefined || previewQuote.value === null) {
+        return '';
+    }
+
+    return formatMoney(value, {
+        quote: previewQuote.value,
+        precision: marketAmountPrecision.value,
+    });
+}
+
+function clearSetupProblem(field) {
+    setupProblems.value = setupProblems.value.filter((problem) => problem.field !== field);
+}
+
+function activeStrategyKey() {
+    return setupMode.value === 'quick'
+        ? (selectedPreset.value?.strategy ?? form.strategy_key)
+        : form.strategy_key;
+}
+
+function clearInactiveDistanceFields() {
+    const strategy = activeStrategyKey();
+
+    if (strategy !== 'trailing-grid') {
+        form.trailing_distance = '';
+    }
+
+    if (strategy !== 'dynamic-grid') {
+        form.min_spacing = '';
+        form.max_spacing = '';
+        form.initial_spacing = '';
+    } else {
+        form.spacing_value = '';
+    }
+
+    setupProblems.value = [];
+}
+
+function selectSetupMode(mode) {
+    setupMode.value = mode;
+    clearInactiveDistanceFields();
 }
 
 watch(
     () => form.mode,
     (mode, previous) => {
         if (mode === 'live' && previous !== 'live') {
-            paperCapital.value = form.capital_allocation;
+            paperCapital.value = {
+                quote: capitalQuote.value ?? quoteAsset(form.symbol),
+                amount: form.capital_allocation,
+                mode: capitalMode.value,
+                autoDerived: capitalAutoDerived.value,
+            };
             capitalPrefill.value = null;
             applyLiveCapitalPrefill();
 
@@ -431,14 +601,26 @@ watch(
         }
 
         if (mode !== 'live' && previous === 'live') {
-            form.capital_allocation = restorePaperCapital({
-                capital: form.capital_allocation,
-                capitalTouched: capitalTouched.value,
-                prefill: capitalPrefill.value,
+            const quote = quoteAsset(form.symbol);
+            const restored = restorePaperCapital({
                 paperCapital: paperCapital.value,
+                quote,
             });
+
             capitalPrefill.value = null;
             livePrefillHint.value = '';
+
+            if (restored !== null) {
+                form.capital_allocation = restored;
+                capitalMode.value = paperCapital.value?.mode ?? 'auto';
+                capitalQuote.value = quote;
+                capitalAutoDerived.value = Boolean(paperCapital.value?.autoDerived);
+            } else {
+                capitalMode.value = 'auto';
+                capitalQuote.value = quote;
+                capitalAutoDerived.value = false;
+                applyCapitalPlan();
+            }
         }
     },
 );
@@ -446,17 +628,45 @@ watch(
 watch(
     () => form.exchange,
     () => {
+        if (sourceMode.value) {
+            return;
+        }
+
         if (! availableCredentials.value.some((item) => item.id === form.exchange_credential_id)) {
             form.exchange_credential_id = null;
         }
 
+        const hadLivePrefill = capitalPrefill.value !== null;
+
         accountSnapshot.value = null;
         snapshotError.value = '';
+        marketData.value = null;
+        capitalPrefill.value = null;
+        setupProblems.value = [];
+        resetPreview();
 
-        if (form.mode === 'live' && !capitalTouched.value) {
-            form.capital_allocation = paperCapital.value;
-            capitalPrefill.value = null;
+        // Switching live exchanges invalidates a prefill from the old account.
+        // Keep policy or user-retained capital when there was no live prefill.
+        if (form.mode === 'live'
+            && hadLivePrefill
+            && capitalMode.value !== 'typed'
+            && !capitalUserInputRequired.value) {
+            const quote = quoteAsset(form.symbol);
+            const restored = restorePaperCapital({
+                paperCapital: paperCapital.value,
+                quote,
+            });
+
+            if (restored !== null) {
+                form.capital_allocation = restored;
+                capitalMode.value = paperCapital.value?.mode ?? 'auto';
+                capitalQuote.value = quote;
+                capitalAutoDerived.value = Boolean(paperCapital.value?.autoDerived);
+            }
         }
+
+        void loadAccountSnapshot();
+        void fetchMarketForSymbol(form.symbol, { previousSymbol: form.symbol, force: true });
     },
 );
 
@@ -469,8 +679,6 @@ watch(
     },
 );
 
-watch(() => form.symbol, applyLiveCapitalPrefill);
-
 watch(
     () => form.symbol,
     (next, previous) => {
@@ -478,6 +686,17 @@ watch(
             return;
         }
 
+        if (quoteAsset(next) === null) {
+            marketData.value = null;
+            setupProblems.value = [];
+            resetPreview();
+
+            return;
+        }
+
+        handleCapitalQuoteChange(next);
+        marketData.value = null;
+        setupProblems.value = [];
         resetPreview();
         void fetchMarketForSymbol(next, { previousSymbol: previous, force: false });
     },
@@ -492,6 +711,53 @@ onMounted(() => {
 });
 
 void loadAccountSnapshot();
+
+watch(
+    [() => form.capital_allocation, capitalMode, capitalQuote, capitalAutoDerived],
+    () => {
+        if (form.mode !== 'paper' || sourceMode.value) {
+            return;
+        }
+
+        paperCapital.value = {
+            quote: capitalQuote.value,
+            amount: form.capital_allocation,
+            mode: capitalMode.value,
+            autoDerived: capitalAutoDerived.value,
+        };
+    },
+);
+
+// Re-derive only when a default input actually changes. A same-quote symbol
+// or exchange change keeps the amount because the market response never asks
+// for re-derivation by itself.
+watch(
+    () => [presetKey.value, form.level_count, form.order_quantity, form.center_price],
+    () => {
+        if (!applyingValues.value && !sourceMode.value && capitalAutoDerived.value) {
+            applyCapitalPlan(undefined, { rederiveAutoDerived: true });
+        }
+    },
+    { flush: 'sync' },
+);
+
+for (const field of [
+    'spacing_value',
+    'trailing_distance',
+    'min_spacing',
+    'max_spacing',
+    'initial_spacing',
+    'max_order_quantity',
+]) {
+    watch(
+        () => form[field],
+        () => {
+            if (!applyingValues.value) {
+                clearSetupProblem(field);
+            }
+        },
+    );
+}
 
 watch(
     () => [
@@ -514,7 +780,7 @@ watch(
         form.spacing_hysteresis_percent,
     ],
     () => {
-        if (!applyingValues.value && priceReady.value && !marketPending.value) {
+        if (!applyingValues.value && !hasSetupProblems.value && priceReady.value && !marketPending.value) {
             schedulePreview();
         }
     },
@@ -524,7 +790,7 @@ watch(
 onBeforeUnmount(() => clearTimeout(previewTimer));
 
 const submit = () => {
-    if (!priceReady.value || marketPending.value) {
+    if (!priceReady.value || marketPending.value || hasSetupProblems.value) {
         return;
     }
 
@@ -536,7 +802,7 @@ const submit = () => {
             form.mode === 'live' &&
             capitalPrefill.value !== null &&
             capitalPrefill.value.quote === previewQuote.value &&
-            !capitalTouched.value
+            capitalMode.value !== 'typed'
         ) {
             // The untouched field shows the two-decimal presentation, but the
             // server stores the exact raw reserve result.
@@ -576,7 +842,7 @@ const submit = () => {
                         type="button"
                         class="rounded-md px-4 py-2 text-sm font-medium"
                         :class="setupMode === 'quick' ? 'bg-emerald-600 text-white' : 'bg-slate-800 text-slate-300'"
-                        @click="setupMode = 'quick'"
+                        @click="selectSetupMode('quick')"
                     >
                         Quick setup
                     </button>
@@ -584,7 +850,7 @@ const submit = () => {
                         type="button"
                         class="rounded-md px-4 py-2 text-sm font-medium"
                         :class="setupMode === 'advanced' ? 'bg-emerald-600 text-white' : 'bg-slate-800 text-slate-300'"
-                        @click="setupMode = 'advanced'"
+                        @click="selectSetupMode('advanced')"
                     >
                         Advanced
                     </button>
@@ -627,11 +893,11 @@ const submit = () => {
                         </div>
                         <div v-if="form.range_low">
                             <dt class="uppercase tracking-wide text-emerald-300">Range low</dt>
-                            <dd class="font-mono">{{ form.range_low }}</dd>
+                            <dd class="font-mono">{{ form.range_low }} {{ quoteLabel }}</dd>
                         </div>
                         <div v-if="form.range_high">
                             <dt class="uppercase tracking-wide text-emerald-300">Range high</dt>
-                            <dd class="font-mono">{{ form.range_high }}</dd>
+                            <dd class="font-mono">{{ form.range_high }} {{ quoteLabel }}</dd>
                         </div>
                     </dl>
                 </div>
@@ -797,11 +1063,23 @@ const submit = () => {
                         </ul>
                     </div>
 
+                    <div
+                        v-if="setupProblems.length"
+                        class="rounded-md border border-amber-700 bg-amber-950 p-4 text-sm text-amber-100"
+                    >
+                        <p class="font-semibold">Fix these setup values before preview or save:</p>
+                        <ul class="mt-2 list-disc space-y-1 pl-5">
+                            <li v-for="problem in setupProblems" :key="problem.field">
+                                {{ problem.message }}
+                            </li>
+                        </ul>
+                    </div>
+
                     <template v-if="setupMode === 'quick'">
                         <div class="space-y-4 border-t border-slate-700 pt-6">
                             <div>
                                 <InputLabel for="preset_key" value="Setup preset" />
-                                <select id="preset_key" v-model="presetKey" class="mt-1 block w-full rounded-md border-slate-500">
+                                <select id="preset_key" v-model="presetKey" class="mt-1 block w-full rounded-md border-slate-500" @change="clearInactiveDistanceFields">
                                     <option v-for="preset in presetChoices" :key="preset.key" :value="preset.key">
                                         {{ preset.label }}
                                     </option>
@@ -814,15 +1092,26 @@ const submit = () => {
 
                             <div class="grid gap-6 md:grid-cols-2">
                                 <div>
-                                    <InputLabel for="capital_allocation" value="Capital allocation (quote)" />
+                                    <InputLabel for="capital_allocation" :value="`Capital allocation (${quoteLabel})`" />
                                     <TextInput
                                         id="capital_allocation"
                                         v-model="form.capital_allocation"
                                         class="mt-1 block w-full"
                                         required
                                         :readonly="sourceMode"
-                                        @input="capitalTouched = true"
+                                        @input="markCapitalTyped"
                                     />
+                                    <p v-if="capitalPlan.minimum || capitalPlan.default" class="mt-1 text-xs text-slate-400">
+                                        <span v-if="capitalPlan.minimum">
+                                            Minimum <span class="font-mono">{{ formatCapital(capitalPlan.minimum) }}</span>
+                                        </span>
+                                        <span v-if="capitalPlan.default">
+                                            <span v-if="capitalPlan.minimum">· </span>Default <span class="font-mono">{{ formatCapital(capitalPlan.default) }}</span>
+                                        </span>
+                                    </p>
+                                    <p v-if="capitalMode === 'required'" class="mt-1 text-xs text-amber-300">
+                                        Enter a capital amount in {{ quoteLabel }}.
+                                    </p>
                                     <p class="mt-1 text-xs text-slate-400">
                                         Seeded into the bot's quote balance and spread across the ladder.
                                     </p>
@@ -842,7 +1131,7 @@ const submit = () => {
                                 </div>
 
                                 <div>
-                                    <InputLabel for="center_price" value="Center price" />
+                                    <InputLabel for="center_price" :value="`Center price (${quoteLabel})`" />
                                     <div class="mt-1 flex gap-2">
                                         <TextInput id="center_price" v-model="form.center_price" class="block w-full" placeholder="50000" required :readonly="sourceMode" />
                                         <button
@@ -874,7 +1163,7 @@ const submit = () => {
                                 >
                                     {{ selectedStrategy?.label ?? form.strategy_key }}
                                 </div>
-                                <select v-else id="strategy_key" v-model="form.strategy_key" class="mt-1 block w-full rounded-md border-slate-500">
+                                <select v-else id="strategy_key" v-model="form.strategy_key" class="mt-1 block w-full rounded-md border-slate-500" @change="clearInactiveDistanceFields">
                                     <option v-for="strategy in strategyChoices" :key="strategy.key" :value="strategy.key">
                                         {{ strategy.label }}
                                     </option>
@@ -887,15 +1176,26 @@ const submit = () => {
 
                             <div class="grid gap-6 md:grid-cols-2">
                                 <div>
-                                    <InputLabel for="capital_allocation" value="Capital allocation (quote)" />
+                                    <InputLabel for="capital_allocation" :value="`Capital allocation (${quoteLabel})`" />
                                     <TextInput
                                         id="capital_allocation"
                                         v-model="form.capital_allocation"
                                         class="mt-1 block w-full"
                                         required
                                         :readonly="sourceMode"
-                                        @input="capitalTouched = true"
+                                        @input="markCapitalTyped"
                                     />
+                                    <p v-if="capitalPlan.minimum || capitalPlan.default" class="mt-1 text-xs text-slate-400">
+                                        <span v-if="capitalPlan.minimum">
+                                            Minimum <span class="font-mono">{{ formatCapital(capitalPlan.minimum) }}</span>
+                                        </span>
+                                        <span v-if="capitalPlan.default">
+                                            <span v-if="capitalPlan.minimum">· </span>Default <span class="font-mono">{{ formatCapital(capitalPlan.default) }}</span>
+                                        </span>
+                                    </p>
+                                    <p v-if="capitalMode === 'required'" class="mt-1 text-xs text-amber-300">
+                                        Enter a capital amount in {{ quoteLabel }}.
+                                    </p>
                                     <p v-if="form.mode === 'live' && !sourceMode" class="mt-1 text-xs text-slate-400">
                                         <template v-if="prefillQuote">
                                             Prefilled from the free {{ prefillQuote }} balance minus
@@ -914,7 +1214,7 @@ const submit = () => {
                                 </div>
 
                                 <div>
-                                    <InputLabel for="center_price" value="Center price" />
+                                    <InputLabel for="center_price" :value="`Center price (${quoteLabel})`" />
                                     <div class="mt-1 flex gap-2">
                                         <TextInput id="center_price" v-model="form.center_price" class="block w-full" placeholder="50000" required :readonly="sourceMode" />
                                         <button
@@ -960,14 +1260,14 @@ const submit = () => {
                                     </div>
 
                                     <div>
-                                        <InputLabel for="spacing_value" value="Spacing value" />
+                                        <InputLabel for="spacing_value" :value="spacingValueLabel" />
                                         <TextInput id="spacing_value" v-model="form.spacing_value" class="mt-1 block w-full" placeholder="100" required :readonly="sourceMode" />
                                         <InputError class="mt-2" :message="form.errors.spacing_value" />
                                     </div>
                                 </template>
 
                                 <div>
-                                    <InputLabel for="order_quantity" value="Order quantity (base)" />
+                                    <InputLabel for="order_quantity" :value="`Order quantity (${baseLabel})`" />
                                     <TextInput id="order_quantity" v-model="form.order_quantity" class="mt-1 block w-full" required :readonly="sourceMode" />
                                     <p class="mt-1 text-xs text-slate-400">
                                         Base-asset amount for each level. The preview shows the resulting notional.
@@ -976,7 +1276,7 @@ const submit = () => {
                                 </div>
 
                                 <div v-if="isTrailing">
-                                    <InputLabel for="trailing_distance" value="Trailing distance" />
+                                    <InputLabel for="trailing_distance" :value="`Trailing distance (${quoteLabel})`" />
                                     <TextInput id="trailing_distance" v-model="form.trailing_distance" class="mt-1 block w-full" :readonly="sourceMode" />
                                     <InputError class="mt-2" :message="form.errors.trailing_distance" />
                                 </div>
@@ -988,7 +1288,7 @@ const submit = () => {
                                         <InputError class="mt-2" :message="form.errors.size_multiplier" />
                                     </div>
                                     <div>
-                                        <InputLabel for="max_order_quantity" value="Max order quantity" />
+                                        <InputLabel for="max_order_quantity" :value="`Max order quantity (${baseLabel})`" />
                                         <TextInput id="max_order_quantity" v-model="form.max_order_quantity" class="mt-1 block w-full" :readonly="sourceMode" />
                                         <InputError class="mt-2" :message="form.errors.max_order_quantity" />
                                     </div>
@@ -1001,17 +1301,17 @@ const submit = () => {
 
                                 <template v-if="isDynamic">
                                     <div>
-                                        <InputLabel for="min_spacing" value="Minimum spacing" />
+                                        <InputLabel for="min_spacing" :value="`Minimum spacing (${quoteLabel})`" />
                                         <TextInput id="min_spacing" v-model="form.min_spacing" class="mt-1 block w-full" :readonly="sourceMode" />
                                         <InputError class="mt-2" :message="form.errors.min_spacing" />
                                     </div>
                                     <div>
-                                        <InputLabel for="max_spacing" value="Maximum spacing" />
+                                        <InputLabel for="max_spacing" :value="`Maximum spacing (${quoteLabel})`" />
                                         <TextInput id="max_spacing" v-model="form.max_spacing" class="mt-1 block w-full" :readonly="sourceMode" />
                                         <InputError class="mt-2" :message="form.errors.max_spacing" />
                                     </div>
                                     <div>
-                                        <InputLabel for="initial_spacing" value="Initial spacing (optional)" />
+                                        <InputLabel for="initial_spacing" :value="`Initial spacing (${quoteLabel}, optional)`" />
                                         <TextInput id="initial_spacing" v-model="form.initial_spacing" class="mt-1 block w-full" :readonly="sourceMode" />
                                         <InputError class="mt-2" :message="form.errors.initial_spacing" />
                                     </div>
@@ -1061,7 +1361,7 @@ const submit = () => {
 
                     <div class="flex items-center justify-end gap-4">
                         <Link :href="route('bots.index')" class="text-sm text-slate-300 underline">Cancel</Link>
-                        <PrimaryButton :disabled="form.processing || !priceReady || marketPending">Create bot</PrimaryButton>
+                        <PrimaryButton :disabled="form.processing || !priceReady || marketPending || hasSetupProblems">Create bot</PrimaryButton>
                     </div>
                 </form>
             </div>

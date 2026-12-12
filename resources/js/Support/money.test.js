@@ -16,6 +16,11 @@ test('formats fixed-scale USD-like amounts', () => {
     assert.equal(formatMoney('1000.0000000000000000', { quote: 'USD' }), '1000.00');
 });
 
+test('renders setup capital at the quote asset precision', () => {
+    assert.equal(formatMoney('0.00075', { quote: 'BTC', precision: 8 }), '0.00075');
+    assert.equal(formatMoney('1000', { quote: 'USDT', precision: 8 }), '1000.00');
+});
+
 test('rounds half up to two decimals for USD-like quotes', () => {
     assert.equal(formatMoney('500.126', { quote: 'USDT' }), '500.13');
     assert.equal(formatMoney('1.005', { quote: 'USDT' }), '1.01');

@@ -17,6 +17,7 @@ use App\Domain\Bot\Enums\BotStatus;
 use App\Domain\Exchange\ValueObjects\MarketData;
 use App\Domain\Grid\Exceptions\GridPlanUnavailableException;
 use App\Domain\Grid\PresetResolver;
+use App\Domain\Grid\ValueObjects\GridPlanProblem;
 use App\Domain\Grid\ValueObjects\GridPlanRequest;
 use App\Domain\Order\Enums\OrderStatus;
 use App\Domain\Portfolio\InventoryLedger;
@@ -146,6 +147,11 @@ class BotController extends Controller
             'exchanges' => array_values(config('trading.exchanges', ['binance'])),
             'presets' => $presets->all(),
             'feeRate' => (string) config('trading.paper.fee_rate', '0'),
+            'setupCapital' => [
+                'quote_capital_defaults' => (array) config('bot_setup.quote_capital_defaults', []),
+                'viability_buffer' => (string) config('bot_setup.viability_buffer', '1.25'),
+                'default_utilization' => (string) config('bot_setup.default_utilization', '0.8'),
+            ],
             'sourceRun' => $sourceRun,
             'initial' => $initial,
             'credentials' => $credentials,
@@ -165,9 +171,15 @@ class BotController extends Controller
         $bot = $request->previewBot();
         $proposed = $request->proposedEdit();
         $diff = $bot !== null && $proposed !== null ? BotEditDiff::between($bot, $proposed) : [];
+        $planRequest = $request->gridPlanRequest();
+        // Edit previews match UpdateBotRequest: existing bots keep their stored
+        // capital and distances rather than being blocked by create-only gates.
+        $capitalPlan = $bot !== null || $request->isSourceBacked()
+            ? null
+            : $request->setupCapitalPlan($planRequest->market);
 
         try {
-            $plan = $plans->evaluate($request->gridPlanRequest());
+            $plan = $plans->evaluate($planRequest);
         } catch (GridPlanUnavailableException $exception) {
             return response()->json([
                 'message' => $exception->getMessage(),
@@ -177,6 +189,14 @@ class BotController extends Controller
 
         if ($request->centerUnchanged()) {
             $plan = $plan->withStoredCenterExemption();
+        }
+
+        if ($capitalPlan !== null && $capitalPlan->isBelowMinimum((string) $request->input('capital_allocation'))) {
+            $plan = $plan->withProblem(new GridPlanProblem(
+                code: 'plan.minimum_capital',
+                field: 'capital_allocation',
+                message: $capitalPlan->minimumMessage() ?? 'Capital allocation is below the minimum viable capital for this setup.',
+            ));
         }
 
         $limits = $request->effectiveLimits();
@@ -189,6 +209,7 @@ class BotController extends Controller
             'limits' => $this->limitsPayload($limits),
             'market' => $market === null ? null : $this->marketPayload($market),
             'values' => $request->concreteValues(),
+            'capital' => $capitalPlan?->toArray(),
             'diff' => $diff,
         ]);
     }

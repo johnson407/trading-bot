@@ -27,6 +27,24 @@ it('ships a preset catalog with the required keys', function () {
     }
 });
 
+it('truncates a derived trailing distance to the resolved price precision', function () {
+    $values = app(PresetResolver::class)->values('trailing', '50000.01', '1000', 2);
+
+    expect($values['trailing_distance'])->toBe('750');
+});
+
+it('clamps venue price precision to the decimal storage scale', function () {
+    $values = app(PresetResolver::class)->values('trailing', '50000.01', '1000', 18);
+
+    expect($values['trailing_distance'])->toBe('750.00015');
+});
+
+it('keeps a positive derived trailing distance when truncation would reach zero', function () {
+    $values = app(PresetResolver::class)->values('trailing', '0.01', '1000', 2);
+
+    expect($values['trailing_distance'])->toBe('0.00015');
+});
+
 it('derives every preset within the default risk limits', function () {
     $center = Decimal::of('50000');
     $capital = Decimal::of('1000');
