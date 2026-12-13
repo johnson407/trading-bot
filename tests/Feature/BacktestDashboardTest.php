@@ -40,7 +40,8 @@ it('creates and queues a backtest from an owned bot', function () {
 
     $run = BacktestRun::query()->first();
 
-    $response->assertRedirect(route('backtests.show', $run));
+    $response->assertRedirect(route('backtests.show', $run))
+        ->assertSessionHas('status', 'Backtest queued. Results will appear as the replay progresses.');
     expect($run)->not->toBeNull()
         ->and($run->status)->toBe(BacktestStatus::Pending)
         ->and($run->config_snapshot['bot']['name'])->toBe($bot->name)
@@ -50,6 +51,44 @@ it('creates and queues a backtest from an owned bot', function () {
     expect($published)->toHaveCount(1)
         ->and($published[0]['payload']['backtest_run_id'])->toBe($run->id);
     expect(RiskLimit::query()->count())->toBe(0);
+});
+
+it('reports a backtest publish failure instead of claiming it was queued', function () {
+    $user = User::factory()->create();
+    $bot = ownedBot($user);
+    app(CommandPublisher::class)->fail = true;
+
+    $response = $this->actingAs($user)->post(route('backtests.store'), [
+        'bot_id' => $bot->id,
+        'timeframe' => '15m',
+        'start_at' => now('UTC')->subDay()->format('Y-m-d'),
+        'end_at' => now('UTC')->format('Y-m-d'),
+    ]);
+
+    $run = BacktestRun::query()->firstOrFail();
+
+    $response->assertRedirect(route('backtests.show', $run))
+        ->assertSessionHasErrors(['backtest' => 'The backtest job could not be queued.'])
+        ->assertSessionMissing('status');
+
+    expect($run->status)->toBe(BacktestStatus::Failed)
+        ->and($run->error)->toBe('The backtest job could not be queued.')
+        ->and($run->finished_at)->not->toBeNull();
+});
+
+it('passes the submitted name through to the run', function () {
+    $user = User::factory()->create();
+    $bot = ownedBot($user);
+
+    $this->actingAs($user)->post(route('backtests.store'), [
+        'bot_id' => $bot->id,
+        'timeframe' => '15m',
+        'start_at' => now('UTC')->subDay()->format('Y-m-d'),
+        'end_at' => now('UTC')->format('Y-m-d'),
+        'name' => 'Dashboard run',
+    ])->assertRedirect();
+
+    expect(BacktestRun::query()->firstOrFail()->name)->toBe('Dashboard run');
 });
 
 it('does not let another user backtest a bot they do not own', function () {
