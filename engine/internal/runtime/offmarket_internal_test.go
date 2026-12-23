@@ -60,6 +60,10 @@ func (f *liveStartFake) OpenOrders(context.Context, string) ([]exchange.Order, e
 	return nil, nil
 }
 
+func (f *liveStartFake) OrderTrades(context.Context, string, string) ([]exchange.Trade, error) {
+	return nil, nil
+}
+
 func (f *liveStartFake) Rules(context.Context, string) (exchange.Rules, error) {
 	return exchange.Rules{}, nil
 }

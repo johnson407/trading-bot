@@ -61,6 +61,14 @@ func (g GuardedClient) OpenOrders(ctx context.Context, symbol string) ([]Order, 
 	return g.Client.OpenOrders(ctx, symbol)
 }
 
+func (g GuardedClient) OrderTrades(ctx context.Context, symbol, exchangeOrderID string) ([]Trade, error) {
+	if g.Client == nil {
+		return nil, ErrLiveDisabled
+	}
+
+	return g.Client.OrderTrades(ctx, symbol, exchangeOrderID)
+}
+
 func (g GuardedClient) Rules(ctx context.Context, symbol string) (Rules, error) {
 	if g.Client == nil {
 		return Rules{}, ErrLiveDisabled

@@ -136,6 +136,12 @@ func TestArchivedBotIgnoresInFlightWrites(t *testing.T) {
 		FilledQuantity:  decimal.MustParse("1"),
 		AveragePrice:    decimal.MustParse("100"),
 	}
+	rt.liveExecutor.clients = func(context.Context, *Bot) (exchange.Client, error) {
+		return &parityClient{trades: []exchange.Trade{{
+			TradeID: "archive-race-trade", OrderID: remote.ExchangeOrderID, Side: exchange.SideBuy,
+			Price: decimal.MustParse("100"), Quantity: decimal.MustParse("1"),
+		}}}, nil
+	}
 	if err := rt.applyLiveOrder(ctx, nil, bot, orderID, decimal.Zero(), remote); err != nil {
 		t.Fatalf("applyLiveOrder: %v", err)
 	}

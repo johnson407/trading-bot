@@ -335,6 +335,12 @@ func (c *countingClient) OpenOrders(context.Context, string) ([]Order, error) {
 	return nil, nil
 }
 
+func (c *countingClient) OrderTrades(context.Context, string, string) ([]Trade, error) {
+	c.calls.Add(1)
+
+	return nil, nil
+}
+
 func (c *countingClient) Rules(context.Context, string) (Rules, error) {
 	c.calls.Add(1)
 

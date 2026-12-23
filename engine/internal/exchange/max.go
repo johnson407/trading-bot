@@ -159,6 +159,17 @@ func (m *MAX) OpenOrders(ctx context.Context, symbol string) ([]Order, error) {
 	return orders, nil
 }
 
+// OrderTrades is unsupported because MAX live remains blocked in this build.
+// Returning an explicit error prevents guessing a fee asset.
+func (m *MAX) OrderTrades(context.Context, string, string) ([]Trade, error) {
+	return nil, &Error{
+		Type:      ErrorUnsupported,
+		Exchange:  m.Exchange(),
+		Operation: "myTrades",
+		Message:   "trade lookup is unsupported for MAX",
+	}
+}
+
 func (m *MAX) Rules(ctx context.Context, symbol string) (Rules, error) {
 	body, err := m.public(ctx, http.MethodGet, "/api/v3/info/markets", url.Values{})
 	if err != nil {
