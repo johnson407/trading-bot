@@ -8,21 +8,28 @@ import (
 
 	"github.com/johnson407/trading-bot/engine/internal/decimal"
 	"github.com/johnson407/trading-bot/engine/internal/exchange"
-	"github.com/johnson407/trading-bot/engine/internal/execution"
 	"github.com/johnson407/trading-bot/engine/internal/strategy"
 )
 
 // fakeLiveStore is the no-database venue store used by the executor parity
 // case. It records placements and applies venue fills with the shared kernel.
 type fakeLiveStore struct {
-	placed       []strategy.OrderIntent
-	lastOrderID  int64
-	lastClientID string
-	applied      int
+	placed          []strategy.OrderIntent
+	lastOrderID     int64
+	lastClientID    string
+	applied         int
+	applyCalls      int
+	appliedTrades   []exchange.Trade
+	appliedFillIDs  []string
+	seen            map[string]bool
+	legacyConflict  bool
+	existing        *intentOrder
+	touchQuantities []decimal.Decimal
+	openOrders      []openOrder
 }
 
 func (s *fakeLiveStore) LatestIntentOrder(context.Context, int64, int64, strategy.OrderIntent) (*intentOrder, error) {
-	return nil, nil
+	return s.existing, nil
 }
 
 func (s *fakeLiveStore) NextGeneration(context.Context, int64, int64, strategy.OrderIntent) (int, error) {
@@ -42,7 +49,10 @@ func (s *fakeLiveStore) GridLevelID(context.Context, int64, int) (int64, bool, e
 	return 0, false, nil
 }
 
-func (s *fakeLiveStore) TouchPendingOrder(context.Context, int64) error { return nil }
+func (s *fakeLiveStore) TouchPendingOrder(_ context.Context, _ int64, quantity decimal.Decimal) error {
+	s.touchQuantities = append(s.touchQuantities, quantity)
+	return nil
+}
 
 func (s *fakeLiveStore) RejectLiveOrder(context.Context, int64, string) error { return nil }
 
@@ -54,39 +64,42 @@ func (s *fakeLiveStore) LoadRiskLimits(context.Context, int64, int64) (int, deci
 	return 20, decimal.MustParse("1000")
 }
 
-func (s *fakeLiveStore) ApplyLiveCancel(ctx context.Context, bot *Bot, orderID int64, previousFilled decimal.Decimal, remote exchange.Order) (bool, error) {
-	return s.ApplyLiveOrder(ctx, bot, orderID, previousFilled, remote)
+func (s *fakeLiveStore) ApplyLiveCancel(ctx context.Context, bot *Bot, orderID int64, previousFilled decimal.Decimal, remote exchange.Order, trades []exchange.Trade) (bool, error) {
+	return s.ApplyLiveOrder(ctx, bot, orderID, previousFilled, remote, trades)
 }
 
-func (s *fakeLiveStore) ApplyLiveOrder(_ context.Context, bot *Bot, _ int64, _ decimal.Decimal, remote exchange.Order) (bool, error) {
-	if !remote.FilledQuantity.IsPositive() {
+func (s *fakeLiveStore) ApplyLiveOrder(_ context.Context, bot *Bot, orderID int64, previousFilled decimal.Decimal, remote exchange.Order, trades []exchange.Trade) (bool, error) {
+	s.applyCalls++
+	if s.legacyConflict {
+		return false, ErrLegacyFillConflict
+	}
+	if s.seen == nil {
+		s.seen = map[string]bool{}
+	}
+	filtered := make([]exchange.Trade, 0, len(trades))
+	for _, trade := range trades {
+		id := liveTradeFillID(remote.ClientOrderID, trade.TradeID)
+		if s.seen[id] {
+			continue
+		}
+		s.seen[id] = true
+		s.appliedFillIDs = append(s.appliedFillIDs, id)
+		filtered = append(filtered, trade)
+	}
+	if len(filtered) == 0 {
 		return false, nil
 	}
-	portfolio := execution.Portfolio{
-		Base:         bot.Base,
-		Quote:        bot.Quote,
-		AverageEntry: bot.AverageEntry,
-		RealizedPnL:  bot.Realized,
-		Fees:         bot.Fees,
+
+	change := BuildLiveOrderChange(bot, orderID, previousFilled, remote, filtered)
+	if change.Err != nil {
+		return false, change.Err
 	}
-	fee := decimal.Zero()
-	if remote.Fee != nil {
-		fee = *remote.Fee
+	for _, fill := range change.Fills {
+		bot.Base, bot.Quote, bot.AverageEntry, bot.Realized, bot.Fees = fill.Base, fill.Quote, fill.AverageEntry, fill.RealizedPnL, fill.Fees
 	}
-	fill := execution.Fill{
-		ClientOrderID: remote.ClientOrderID,
-		Side:          execution.Side(remote.Side),
-		Price:         remote.AveragePrice,
-		Quantity:      remote.FilledQuantity,
-		Fee:           fee,
-		QuoteFee:      fee,
-	}
-	if err := portfolio.Apply(fill); err != nil {
-		return false, err
-	}
-	bot.Base, bot.Quote, bot.AverageEntry, bot.Realized, bot.Fees = portfolio.Base, portfolio.Quote, portfolio.AverageEntry, portfolio.RealizedPnL, portfolio.Fees
-	s.applied++
-	return true, nil
+	s.appliedTrades = append(s.appliedTrades, filtered...)
+	s.applied += len(change.Fills)
+	return len(change.Fills) > 0, nil
 }
 
 func (s *fakeLiveStore) CloseMissingLiveOrder(context.Context, int64, *int64, string, string) error {
@@ -95,10 +108,19 @@ func (s *fakeLiveStore) CloseMissingLiveOrder(context.Context, int64, *int64, st
 
 func (s *fakeLiveStore) RunningLiveBotIDs(context.Context) ([]int64, error) { return nil, nil }
 
-func (s *fakeLiveStore) OpenOrders(context.Context, int64) ([]openOrder, error) { return nil, nil }
+func (s *fakeLiveStore) OpenOrders(context.Context, int64) ([]openOrder, error) {
+	return s.openOrders, nil
+}
 
 type parityClient struct {
-	placed []exchange.PlaceRequest
+	placed     []exchange.PlaceRequest
+	trades     []exchange.Trade
+	tradeErr   error
+	tradeCalls int
+	balances   []exchange.Balance
+	balanceErr error
+	lookupErr  error
+	openOrders []exchange.Order
 }
 
 func (c *parityClient) Exchange() string { return "binance" }
@@ -121,16 +143,34 @@ func (c *parityClient) Order(context.Context, string, string) (exchange.Order, e
 }
 
 func (c *parityClient) OrderByClientID(context.Context, string, string) (exchange.Order, error) {
+	if c.lookupErr != nil {
+		return exchange.Order{}, c.lookupErr
+	}
 	return exchange.Order{}, nil
 }
 
-func (c *parityClient) OpenOrders(context.Context, string) ([]exchange.Order, error) { return nil, nil }
+func (c *parityClient) OpenOrders(context.Context, string) ([]exchange.Order, error) {
+	return c.openOrders, nil
+}
+
+func (c *parityClient) OrderTrades(context.Context, string, string) ([]exchange.Trade, error) {
+	c.tradeCalls++
+	if c.tradeErr != nil {
+		return nil, c.tradeErr
+	}
+	return c.trades, nil
+}
 
 func (c *parityClient) Rules(context.Context, string) (exchange.Rules, error) {
 	return exchange.Rules{Symbol: "BTC/USDT", MinAmount: decimal.MustParse("0.0001"), MinNotional: decimal.MustParse("1"), PricePrecision: 2, AmountPrecision: 4}, nil
 }
 
-func (c *parityClient) Balances(context.Context) ([]exchange.Balance, error) { return nil, nil }
+func (c *parityClient) Balances(context.Context) ([]exchange.Balance, error) {
+	if c.balanceErr != nil {
+		return nil, c.balanceErr
+	}
+	return c.balances, nil
+}
 
 type fakeCommandStore struct{}
 
@@ -178,8 +218,13 @@ func TestLiveExecutorVenueParityWithoutDatabase(t *testing.T) {
 	}
 
 	fee := decimal.MustParse("0.095")
+	client.trades = []exchange.Trade{{
+		TradeID: "1", Side: exchange.SideBuy, Price: decimal.MustParse("95"),
+		Quantity: decimal.MustParse("1"), Fee: &fee, FeeCurrency: "USDT",
+	}}
 	fill := exchange.Order{
-		ClientOrderID: store.lastClientID, Status: exchange.StatusFilled, Side: exchange.SideBuy,
+		ClientOrderID: store.lastClientID, ExchangeOrderID: "ex-" + store.lastClientID,
+		Status: exchange.StatusFilled, Side: exchange.SideBuy,
 		Price: decimal.MustParse("95"), AveragePrice: decimal.MustParse("95"),
 		Quantity: decimal.MustParse("1"), FilledQuantity: decimal.MustParse("1"),
 		Fee: &fee, FeeCurrency: "USDT",

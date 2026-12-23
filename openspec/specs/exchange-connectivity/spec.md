@@ -356,7 +356,7 @@ When testnet or sandbox is enabled, the engine SHALL send private requests only 
 
 ### Requirement: Fill fee currency follows the traded pair
 
-The fee currency of a fill SHALL default to the bot's quote asset, never to `USDT` or another fixed asset. A paper fill SHALL record its fee in the quote asset. A live fill SHALL preserve a fee asset reported by the exchange, and SHALL use the quote asset when the exchange reports a fee amount without an asset or omits the fill-level fee detail. When neither a reported fee asset nor a canonical bot symbol is available, the adapter SHALL fail closed rather than assuming `USDT`.
+The fee currency of a fill SHALL default to the bot's quote asset, never `USDT`. Paper fills use the quote asset. Live fills SHALL preserve the venue trade fee asset; a fee amount without an asset SHALL record an empty fee currency and change no inventory, realized P&L, or fees paid. Configured-rate fallback uses the quote asset only when no fee is reported. Failed retrieval SHALL fabricate no fee or currency; missing asset and symbol SHALL fail closed.
 
 #### Scenario: Paper BNB/BTC fill fee
 
@@ -365,8 +365,13 @@ The fee currency of a fill SHALL default to the bot's quote asset, never to `USD
 
 #### Scenario: Live response omits fee detail
 
-- **WHEN** a Binance order response for `BNB/BTC` reports a commission amount but no `fills` array with a commission asset
+- **WHEN** a Binance order snapshot for `BNB/BTC` omits fill commission detail and no venue trade record supplies a fee asset
 - **THEN** the fee currency is `BTC`, not `USDT`
+
+#### Scenario: Venue trade reports fee without an asset
+
+- **WHEN** a retrieved live trade reports a fee amount without a fee asset
+- **THEN** the fill records the fee with an empty fee currency and does not change inventory, realized P&L, or fees paid
 
 #### Scenario: Exchange reports a third-asset fee
 
@@ -481,3 +486,27 @@ When a live bot's bound credential is missing, revoked, undecryptable, or has em
 #### Scenario: No fallback credential
 - **WHEN** a live bot's credential cannot be used and another credential exists for the same exchange
 - **THEN** the engine does not switch to the other credential
+
+### Requirement: Live fill venue trade retrieval
+
+The engine SHALL obtain live fill quantity, price, fee, fee asset, and venue trade ID from venue trade records. Each trade SHALL persist once under an order-scoped fill identifier. Configured-rate fallback SHALL apply only when a retrieved trade or order reports no fee. If trade retrieval fails or returns no trade for a positive newly filled quantity, local filled quantity and inventory SHALL remain unchanged, no fee SHALL be fabricated, and synchronization SHALL retry with backoff.
+
+#### Scenario: Filled order discovered during synchronization
+
+- **WHEN** live order synchronization sees an order whose executed quantity advanced and the exchange trade record reports commission in the base asset
+- **THEN** the engine records the trade with its venue trade identifier, quantity, price, fee amount, and base-asset fee currency
+
+#### Scenario: Multiple partial fills across synchronizations
+
+- **WHEN** two venue trades for the same order are observed on consecutive synchronizations
+- **THEN** each trade is applied once with its own fee, no cumulative fee is double-counted, and the order's total filled quantity still matches the venue
+
+#### Scenario: Venue reports no fee
+
+- **WHEN** neither the venue trade record nor the order reports a fee and the bot has a configured fee rate
+- **THEN** the engine falls back to the configured rate in the quote asset
+
+#### Scenario: Venue trade lookup fails or lags
+
+- **WHEN** an order snapshot advances its executed quantity but venue trade retrieval fails or returns no trades for the new quantity
+- **THEN** local filled quantity and inventory remain unchanged, no fallback fee is fabricated, and a later synchronization retries

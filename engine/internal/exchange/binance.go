@@ -216,6 +216,132 @@ func (b *Binance) OpenOrders(ctx context.Context, symbol string) ([]Order, error
 	return orders, nil
 }
 
+func (b *Binance) OrderTrades(ctx context.Context, symbol, exchangeOrderID string) ([]Trade, error) {
+	if strings.TrimSpace(exchangeOrderID) == "" {
+		return nil, &Error{Type: ErrorRejected, Exchange: b.Exchange(), Operation: "myTrades", Message: "missing order identifier"}
+	}
+
+	const (
+		tradePageLimit = 1000
+		maxTradePages  = 100
+	)
+	var (
+		trades       []Trade
+		seenTradeIDs = map[string]struct{}{}
+		fromID       string
+	)
+	for page := 0; page < maxTradePages; page++ {
+		params := url.Values{}
+		params.Set("symbol", binanceSymbol(symbol))
+		params.Set("orderId", exchangeOrderID)
+		params.Set("limit", strconv.Itoa(tradePageLimit))
+		if fromID != "" {
+			params.Set("fromId", fromID)
+		}
+
+		body, err := b.signed(ctx, http.MethodGet, "/api/v3/myTrades", params)
+		if err != nil {
+			return nil, err
+		}
+
+		var raw []map[string]any
+		if err := decodeJSON(body, &raw); err != nil {
+			return nil, b.invalidResponse("myTrades", err)
+		}
+
+		for _, entry := range raw {
+			trade, err := tradeFromMap(entry, exchangeOrderID)
+			if err != nil {
+				return nil, b.invalidResponse("myTrades", err)
+			}
+			if _, duplicate := seenTradeIDs[trade.TradeID]; duplicate {
+				return nil, b.invalidResponse("myTrades", fmt.Errorf("duplicate trade id %q", trade.TradeID))
+			}
+			seenTradeIDs[trade.TradeID] = struct{}{}
+			trades = append(trades, trade)
+		}
+
+		if len(raw) < tradePageLimit {
+			return trades, nil
+		}
+
+		lastID, parseErr := strconv.ParseInt(trades[len(trades)-1].TradeID, 10, 64)
+		if parseErr != nil || lastID < 0 || lastID == int64(^uint64(0)>>1) {
+			return nil, b.invalidResponse("myTrades", fmt.Errorf("trade id %q cannot be paginated", trades[len(trades)-1].TradeID))
+		}
+		fromID = strconv.FormatInt(lastID+1, 10)
+	}
+
+	return nil, b.invalidResponse("myTrades", fmt.Errorf("trade history exceeds %d pages", maxTradePages))
+}
+
+func tradeFromMap(raw map[string]any, expectedOrderID string) (Trade, error) {
+	tradeID := strings.TrimSpace(stringValue(raw["id"]))
+	if tradeID == "" {
+		return Trade{}, fmt.Errorf("trade id is missing")
+	}
+	orderID := strings.TrimSpace(stringValue(raw["orderId"]))
+	if orderID == "" {
+		return Trade{}, fmt.Errorf("trade %s is missing orderId", tradeID)
+	}
+	if expected := strings.TrimSpace(expectedOrderID); orderID != expected {
+		return Trade{}, fmt.Errorf("trade %s belongs to order %s, not %s", tradeID, orderID, expected)
+	}
+	buyer, ok := raw["isBuyer"].(bool)
+	if !ok {
+		return Trade{}, fmt.Errorf("trade %s is missing isBuyer", tradeID)
+	}
+	side := SideSell
+	if buyer {
+		side = SideBuy
+	}
+
+	priceRaw, ok := raw["price"]
+	if !ok || priceRaw == nil {
+		return Trade{}, fmt.Errorf("trade %s is missing price", tradeID)
+	}
+	price, err := number(priceRaw)
+	if err != nil {
+		return Trade{}, err
+	}
+	if !price.IsPositive() {
+		return Trade{}, fmt.Errorf("trade %s has non-positive price", tradeID)
+	}
+
+	quantityRaw, ok := raw["qty"]
+	if !ok || quantityRaw == nil {
+		return Trade{}, fmt.Errorf("trade %s is missing qty", tradeID)
+	}
+	quantity, err := number(quantityRaw)
+	if err != nil {
+		return Trade{}, err
+	}
+	if !quantity.IsPositive() {
+		return Trade{}, fmt.Errorf("trade %s has non-positive qty", tradeID)
+	}
+
+	trade := Trade{
+		TradeID:     tradeID,
+		OrderID:     orderID,
+		Side:        side,
+		Price:       price,
+		Quantity:    quantity,
+		FeeCurrency: stringValue(raw["commissionAsset"]),
+	}
+	if raw["commission"] != nil {
+		fee, feeErr := number(raw["commission"])
+		if feeErr != nil {
+			return Trade{}, feeErr
+		}
+		trade.Fee = &fee
+	}
+	if millis := int64Value(raw["time"]); millis > 0 {
+		trade.TradedAt = time.UnixMilli(millis).UTC()
+	}
+
+	return trade, nil
+}
+
 func (b *Binance) Rules(ctx context.Context, symbol string) (Rules, error) {
 	params := url.Values{}
 	params.Set("symbol", binanceSymbol(symbol))

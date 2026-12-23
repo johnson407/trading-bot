@@ -55,7 +55,7 @@ The stale check SHALL continue to use the effective threshold `max(180s, interva
 
 ### Requirement: Queued and idempotent work
 
-Tick evaluation, order placement, order synchronization, and backtest execution SHALL run in the engine. Re-delivery of the same command or the same placement intent SHALL NOT create duplicate orders, duplicate fills, or duplicate inventory changes.
+Tick evaluation, order placement, order synchronization, and backtest execution SHALL run in the engine. Re-delivery of the same command or the same placement intent SHALL NOT create duplicate orders, duplicate fills, or duplicate inventory changes. Observing the same venue trade identifier again during order synchronization SHALL NOT create a duplicate fill or inventory change.
 
 #### Scenario: Duplicate job delivery
 
@@ -66,6 +66,11 @@ Tick evaluation, order placement, order synchronization, and backtest execution 
 
 - **WHEN** engine work for a bot is delayed
 - **THEN** the bot continues from its last persisted state without skipping inventory or order updates
+
+#### Scenario: Re-delivered venue trade
+
+- **WHEN** live order synchronization observes a venue trade identifier that was already persisted
+- **THEN** the duplicate trade is ignored and inventory does not change
 
 ### Requirement: Restart recovery
 
@@ -100,6 +105,11 @@ On engine start the system SHALL resume bots that were running and reload their 
 
 - **WHEN** reconcile sees a live order as partially filled
 - **THEN** inventory is updated for the filled quantity, the remainder stays open, and no invented fill is recorded
+
+#### Scenario: Reconcile uses venue trade fees
+
+- **WHEN** reconcile sees a live order fill whose venue trade record reports commission in the base asset
+- **THEN** the fill records the venue trade identifier, fee amount, and fee asset, and base inventory reflects the fee (net base on buys; quantity plus fee on sells)
 
 #### Scenario: Reconcile respects rate limits
 
@@ -508,7 +518,7 @@ After cutover, `activity_logs` SHALL be insert-only except for the alert-process
 
 ### Requirement: Engine-owned live placement
 
-Live order placement SHALL be performed by the Go engine when `TRADING_LIVE_ENABLED` is true. A closed gate SHALL pause or refuse a live bot and SHALL NOT run it as paper.
+Live order placement SHALL run in the Go engine when `TRADING_LIVE_ENABLED` is true; a closed gate SHALL pause or refuse a live bot and SHALL NOT run it as paper. A live sell SHALL be capped to the lesser of local unreserved base after fees and venue free base minus earlier batch sells, floored to venue step, and skipped below minimums; unreadable venue balance defers sells. An insufficient-balance rejection SHALL mark the order rejected and pause safely with no phantom open order.
 
 #### Scenario: Engine places live orders
 
@@ -519,6 +529,21 @@ Live order placement SHALL be performed by the Go engine when `TRADING_LIVE_ENAB
 
 - **WHEN** a live bot is running or is started and `TRADING_LIVE_ENABLED` is false
 - **THEN** the engine does not place live orders and does not convert the bot to paper mode
+
+#### Scenario: Live sell is capped to free base
+
+- **WHEN** a live sell intent is larger than the lesser of local unreserved base after fees and venue free base minus sells placed earlier in the same placement batch
+- **THEN** the engine places only the capped quantity floored to the venue amount step, or places nothing when it is below venue minimums
+
+#### Scenario: Unreadable venue balance defers live sells
+
+- **WHEN** the venue free base balance cannot be read during live placement
+- **THEN** the engine submits no sell order
+
+#### Scenario: Insufficient-balance rejection pauses safely
+
+- **WHEN** the venue rejects a live sell for insufficient balance
+- **THEN** the order is recorded as rejected, critical live-order rejection and failure-threshold events are recorded, the bot pauses with open orders canceled, and no phantom open order remains
 
 ### Requirement: Archived bots are excluded from runtime execution
 

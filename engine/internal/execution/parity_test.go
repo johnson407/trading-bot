@@ -119,6 +119,7 @@ type accountingFill struct {
 	Quantity string `json:"quantity"`
 	Fee      string `json:"fee"`
 	QuoteFee string `json:"quote_fee"`
+	BaseFee  string `json:"base_fee"`
 }
 
 type accountingCase struct {
@@ -304,6 +305,7 @@ func runParityFixture(path string) error {
 				Quantity: decimal.MustParse(fill.Quantity),
 				Fee:      decimal.MustParse(fill.Fee),
 				QuoteFee: decimal.MustParse(fill.QuoteFee),
+				BaseFee:  decimalOrZero(fill.BaseFee),
 			}); err != nil {
 				return err
 			}
@@ -353,6 +355,7 @@ func runParityFixture(path string) error {
 			Quantity: decimal.MustParse(testCase.Fill.Quantity),
 			Fee:      decimal.MustParse(testCase.Fill.Fee),
 			QuoteFee: decimal.MustParse(testCase.Fill.QuoteFee),
+			BaseFee:  decimalOrZero(testCase.Fill.BaseFee),
 		}); err != nil {
 			return err
 		}
@@ -497,6 +500,14 @@ func portfolioValues(portfolio execution.Portfolio) map[string]any {
 		"realized_pnl":  portfolio.RealizedPnL.String(),
 		"fees":          portfolio.Fees.String(),
 	}
+}
+
+func decimalOrZero(raw string) decimal.Decimal {
+	if raw == "" {
+		return decimal.Zero()
+	}
+
+	return decimal.MustParse(raw)
 }
 
 func optionalDecimal(raw string) *decimal.Decimal {

@@ -514,10 +514,22 @@ admission, grid reconciliation, and portfolio accounting rules.
   ladder cancels every open order from the previous grid and places the full
   desired ladder, including prices shared by both ladders.
 - **Portfolio accounting.** Buys update weighted average entry; sells realize
-  profit or loss against that average; quote-denominated fees reduce quote
-  inventory, realized profit or loss, and increase fees paid. Paper and replay
-  start flat with the allocated quote capital; live starts from the bot's loaded
-  inventory.
+  profit or loss against that average. Quote-denominated fees reduce quote
+  inventory; base-denominated fees reduce base inventory (buys receive
+  `quantity - fee`; sells dispose `quantity + fee`), reduce realized profit or
+  loss at fill-price value on buys and average-entry cost on sells, and increase
+  fees paid at fill-price value; third-asset fees are recorded only. Paper and
+  replay start flat with the allocated quote capital; live starts from the bot's
+  loaded inventory.
+
+Live fills are sourced from venue trade records for each filled order. Each
+trade is persisted once under an order-scoped fill identifier with its reported
+fee and fee asset; a failed or empty trade lookup leaves the fill pending rather
+than fabricating a fallback fee. Live sell placement caps the submitted quantity
+to the lesser of local unreserved base after fees and venue free base minus
+sells placed earlier in the placement batch, floors to the venue amount step,
+and skips below venue minimums; an unreadable balance defers sells for that
+placement pass.
 
 The live-enabled gate, credential check, balance check, confirmation string,
 kill switch, and auto-resume rules stay outside the kernel.

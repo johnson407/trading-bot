@@ -16,7 +16,10 @@ import (
 	symbolpkg "github.com/johnson407/trading-bot/engine/internal/symbol"
 )
 
-var errLiveStoreMissing = errors.New("live store is not configured")
+var (
+	errLiveStoreMissing = errors.New("live store is not configured")
+	errLiveFillDeferred = errors.New("live fill reconciliation deferred")
+)
 
 // LiveExecutor owns live placement, cancellation, order sync, and venue-fill
 // application. All persistence goes through its LiveStore; it holds no
@@ -127,6 +130,10 @@ func (e *LiveExecutor) place(ctx context.Context, r *Runtime, bot *Bot, active *
 	} else {
 		maxOpen, maxNotional = e.store.LoadRiskLimits(ctx, bot.ID, bot.UserID)
 	}
+	baseCurrency, err := symbolpkg.Base(bot.Symbol)
+	if err != nil {
+		return 0, err
+	}
 	atPrice, atSequence, openBuyNotional, reservedSell := orderRiskState(open)
 	operatorCanceled := operatorDisarmedSequences(active)
 	openBuyFee := openBuyNotional.Mul(bot.FeeRate)
@@ -135,6 +142,10 @@ func (e *LiveExecutor) place(ctx context.Context, r *Runtime, bot *Bot, active *
 	positionLimitSkips := 0
 	projectedNotional := ""
 	skips := &orderSkips{}
+	var baseBalance decimal.Decimal
+	baseBalanceLoaded := false
+	baseBalanceFailed := false
+	sellsPlaced := decimal.Zero()
 	defer func() {
 		r.recordPositionLimitSkips(ctx, bot, positionLimitSkips, projectedNotional)
 		r.recordInvalidOrderSkips(ctx, bot, skips)
@@ -174,11 +185,73 @@ placementLoop:
 		if intent.GridLevelSequence != nil && (atSequence[*intent.GridLevelSequence] || operatorCanceled[*intent.GridLevelSequence]) {
 			continue
 		}
+
+		if intent.Side == strategy.SideSell {
+			localAvailable := bot.Base.Sub(reservedSell)
+			if localAvailable.IsNegative() {
+				localAvailable = decimal.Zero()
+			}
+
+			if !baseBalanceLoaded && !baseBalanceFailed {
+				balances, balanceErr := client.Balances(ctx)
+				if balanceErr != nil {
+					baseBalanceFailed = true
+					e.recordOrderSyncError(bot.ID, balanceErr)
+					e.logger.Warn("live sell balance lookup failed; deferring sells", "bot_id", bot.ID, "error_type", fmt.Sprintf("%T", balanceErr))
+				} else {
+					baseBalance = decimal.Zero()
+					for _, balance := range balances {
+						if strings.EqualFold(balance.Asset, baseCurrency) {
+							baseBalance = balance.Free
+							break
+						}
+					}
+					baseBalanceLoaded = true
+				}
+			}
+			if baseBalanceFailed || !baseBalanceLoaded {
+				continue
+			}
+
+			exchangeAvailable := baseBalance.Sub(sellsPlaced)
+			if exchangeAvailable.IsNegative() {
+				exchangeAvailable = decimal.Zero()
+			}
+			available := localAvailable
+			if exchangeAvailable.LessThan(available) {
+				available = exchangeAvailable
+			}
+			capped, capOK := roundOrderValue(available, rules.AmountStep, rules.AmountPrecision)
+			if !capOK {
+				skips.add("quantity_precision")
+				continue
+			}
+			if capped.LessThan(intent.Quantity) {
+				intent.Quantity = capped
+			}
+			if !intent.Quantity.IsPositive() {
+				if err := e.touchPendingSellQuantity(ctx, bot, active, intent, intent.Quantity); err != nil {
+					return placed, err
+				}
+				continue
+			}
+		}
+
 		if rules.MinAmount.IsPositive() && intent.Quantity.LessThan(rules.MinAmount) {
+			if intent.Side == strategy.SideSell {
+				if err := e.touchPendingSellQuantity(ctx, bot, active, intent, intent.Quantity); err != nil {
+					return placed, err
+				}
+			}
 			skips.add("below_min_amount")
 			continue
 		}
 		if rules.MinNotional.IsPositive() && intent.Price.Mul(intent.Quantity).LessThan(rules.MinNotional) {
+			if intent.Side == strategy.SideSell {
+				if err := e.touchPendingSellQuantity(ctx, bot, active, intent, intent.Quantity); err != nil {
+					return placed, err
+				}
+			}
 			skips.add("below_min_notional")
 			continue
 		}
@@ -254,6 +327,9 @@ placementLoop:
 				remote, lookupErr := client.OrderByClientID(ctx, bot.Symbol, existing.ClientID)
 				if lookupErr == nil {
 					if err := e.apply(ctx, nil, r, bot, existing.ID, existing.Filled, remote); err != nil {
+						if errors.Is(err, errLiveFillDeferred) {
+							continue
+						}
 						return placed, err
 					}
 					continue
@@ -301,7 +377,7 @@ placementLoop:
 			if !inserted {
 				continue
 			}
-		} else if err := e.store.TouchPendingOrder(ctx, orderID); err != nil {
+		} else if err := e.store.TouchPendingOrder(ctx, orderID, intent.Quantity); err != nil {
 			return placed, err
 		}
 
@@ -322,6 +398,9 @@ placementLoop:
 				remote, lookupErr := client.OrderByClientID(ctx, bot.Symbol, clientID)
 				if lookupErr == nil {
 					if applyErr := e.apply(ctx, nil, r, bot, orderID, decimal.Zero(), remote); applyErr != nil {
+						if errors.Is(applyErr, errLiveFillDeferred) {
+							continue
+						}
 						return placed, applyErr
 					}
 					continue
@@ -346,7 +425,7 @@ placementLoop:
 			continue
 		}
 
-		if err := e.apply(ctx, nil, r, bot, orderID, decimal.Zero(), order); err != nil {
+		if err := e.apply(ctx, nil, r, bot, orderID, decimal.Zero(), order); err != nil && !errors.Is(err, errLiveFillDeferred) {
 			return placed, err
 		}
 
@@ -359,11 +438,31 @@ placementLoop:
 			openBuyFee = openBuyNotional.Mul(bot.FeeRate)
 		} else {
 			reservedSell = reservedSell.Add(intent.Quantity)
+			sellsPlaced = sellsPlaced.Add(intent.Quantity)
 		}
 		placed++
 	}
 
 	return placed, nil
+}
+
+// touchPendingSellQuantity keeps a persisted pending sell aligned with the
+// capped quantity when the capped order is skipped below venue minimums. It
+// leaves non-pending rows and missing intents untouched.
+func (e *LiveExecutor) touchPendingSellQuantity(ctx context.Context, bot *Bot, active *gridState, intent strategy.OrderIntent, quantity decimal.Decimal) error {
+	if active == nil || intent.Side != strategy.SideSell {
+		return nil
+	}
+
+	existing, err := e.store.LatestIntentOrder(ctx, bot.ID, active.ID, intent)
+	if err != nil {
+		return err
+	}
+	if existing == nil || existing.Status != "pending" {
+		return nil
+	}
+
+	return e.store.TouchPendingOrder(ctx, existing.ID, quantity)
 }
 
 // placementFailure counts rejected placements instead of repeating a critical
@@ -405,12 +504,69 @@ func (e *LiveExecutor) applyWith(ctx context.Context, stats *tickStats, r *Runti
 		return errLiveStoreMissing
 	}
 
+	var trades []exchange.Trade
+	if remote.FilledQuantity.GreaterThan(previousFilled) {
+		client, clientErr := e.cancelClient(ctx, bot)
+		if clientErr != nil {
+			e.recordOrderSyncError(bot.ID, clientErr)
+			e.logger.Warn("live trade lookup client unavailable; leaving fill pending", "bot_id", bot.ID, "error_type", fmt.Sprintf("%T", clientErr))
+
+			return fmt.Errorf("%w: trade lookup client unavailable", errLiveFillDeferred)
+		}
+
+		fetched, tradeErr := client.OrderTrades(ctx, bot.Symbol, remote.ExchangeOrderID)
+		if tradeErr != nil {
+			e.recordOrderSyncError(bot.ID, tradeErr)
+			e.logger.Warn("live order trade lookup failed; leaving fill pending", "bot_id", bot.ID, "error_type", fmt.Sprintf("%T", tradeErr))
+
+			return fmt.Errorf("%w: trade lookup failed", errLiveFillDeferred)
+		}
+
+		sum := decimal.Zero()
+		seenTradeIDs := make(map[string]struct{}, len(fetched))
+		for _, trade := range fetched {
+			tradeID := strings.TrimSpace(trade.TradeID)
+			if tradeID == "" {
+				e.logger.Warn("live order venue trade is missing an ID; leaving fill pending",
+					"bot_id", bot.ID, "client_order_id", remote.ClientOrderID)
+
+				return fmt.Errorf("%w: venue trade is missing an ID", errLiveFillDeferred)
+			}
+			if _, duplicate := seenTradeIDs[tradeID]; duplicate {
+				e.logger.Warn("live order venue trades contain a duplicate ID; leaving fill pending",
+					"bot_id", bot.ID, "client_order_id", remote.ClientOrderID)
+
+				return fmt.Errorf("%w: duplicate venue trade ID", errLiveFillDeferred)
+			}
+			seenTradeIDs[tradeID] = struct{}{}
+			sum = sum.Add(trade.Quantity)
+		}
+		if len(fetched) == 0 || !sum.Equals(remote.FilledQuantity) {
+			e.logger.Warn("live order venue trades are incomplete; leaving fill pending",
+				"bot_id", bot.ID, "client_order_id", remote.ClientOrderID)
+
+			return fmt.Errorf("%w: venue trades are incomplete", errLiveFillDeferred)
+		}
+		trades = fetched
+	}
+
 	var applied bool
 	var err error
 	if operatorCancel {
-		applied, err = e.store.ApplyLiveCancel(ctx, bot, orderID, previousFilled, remote)
+		applied, err = e.store.ApplyLiveCancel(ctx, bot, orderID, previousFilled, remote, trades)
 	} else {
-		applied, err = e.store.ApplyLiveOrder(ctx, bot, orderID, previousFilled, remote)
+		applied, err = e.store.ApplyLiveOrder(ctx, bot, orderID, previousFilled, remote, trades)
+	}
+	if errors.Is(err, ErrLegacyFillConflict) {
+		if bot.Status != "paused" {
+			if pauseErr := r.pause(ctx, stats, bot, pauseCauseReconciliation,
+				"Live order has legacy synthetic fills that conflict with venue trade fills.",
+				"bot.reconciliation_conflict", "", "critical"); pauseErr != nil {
+				return pauseErr
+			}
+		}
+
+		return nil
 	}
 	if err != nil {
 		return err
@@ -508,6 +664,9 @@ func (e *LiveExecutor) syncLocked(ctx context.Context, r *Runtime, bot *Bot, for
 		}
 
 		if err := e.apply(ctx, nil, r, bot, local.ID, local.FilledQuantity, remote); err != nil {
+			if errors.Is(err, errLiveFillDeferred) {
+				continue
+			}
 			return err
 		}
 	}

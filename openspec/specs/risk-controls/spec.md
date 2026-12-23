@@ -32,7 +32,7 @@ Each bot SHALL enforce a configured maximum position size and maximum number of 
 
 #### Scenario: Defer an uncovered sell
 
-- **WHEN** a strategy requests a sell larger than the base inventory not reserved by open sells
+- **WHEN** a paper strategy requests a sell larger than the base inventory not reserved by open sells
 - **THEN** the sell is not placed, the decision is reported as `risk.insufficient_inventory`, and no risk event is recorded for the expected deferral
 
 #### Scenario: Serialize concurrent sell reservations
@@ -180,7 +180,7 @@ Creating or starting a live bot SHALL require an explicit confirmation phrase co
 
 ### Requirement: Live fill fees
 
-Live fills SHALL record the fee reported by the exchange, prorated across partial fills without double-counting a cumulative fee. An unreported fee SHALL fall back to the bot's configured fee rate; an explicit zero SHALL remain zero; a negative fee SHALL be credited as a rebate. Only a fee denominated in the quote asset SHALL reduce realized profit and loss or increase fees paid.
+Live fills SHALL record fee and fee asset from the venue trade, applying each trade once. Unreported fees fall back to the bot's fee rate; explicit zero stays zero; negative fees are rebates. A base-asset fee SHALL reduce base inventory (buys receive net base; sells dispose quantity plus fee), reduce realized P&L at fill price on buys and average-entry cost on sells, and increase fees paid at fill price. Quote fees keep existing behavior. Third-asset fees SHALL be recorded only.
 
 #### Scenario: Record an exchange fee
 
@@ -189,7 +189,7 @@ Live fills SHALL record the fee reported by the exchange, prorated across partia
 
 #### Scenario: Fall back to the configured rate
 
-- **WHEN** a live fill is synchronized and the exchange reports no fee while the bot has a fee rate
+- **WHEN** a live fill is synchronized and the venue reports no fee while the bot has a fee rate
 - **THEN** the fee is computed from the filled notional and the bot fee rate
 
 #### Scenario: Keep an explicit zero fee
@@ -205,12 +205,12 @@ Live fills SHALL record the fee reported by the exchange, prorated across partia
 #### Scenario: Fee denominated in the base asset
 
 - **WHEN** the exchange reports a fee in the base asset
-- **THEN** the fill records the fee and its currency, and base quantity, quote inventory, realized profit and loss, and fees paid are unchanged
+- **THEN** the fill records the fee and its currency, base inventory reflects the fee (buys receive net base; sells dispose quantity plus fee), realized profit and loss is reduced at fill-price value on buys and average-entry cost on sells, and fees paid increases at fill-price value
 
 #### Scenario: Fee denominated in a third asset
 
 - **WHEN** the exchange reports a fee in an asset other than the base or quote asset
-- **THEN** the fill records the fee and its currency, and quote inventory, realized profit and loss, and fees paid are unchanged
+- **THEN** the fill records the fee and its currency, and base inventory, quote inventory, realized profit and loss, and fees paid are unchanged
 
 ### Requirement: Risk limit configuration
 
@@ -641,3 +641,22 @@ Changing the credential bound to a live bot SHALL be rejected unless the bot is 
 #### Scenario: Restart repeats live checks
 - **WHEN** the user starts the bot after changing its credential
 - **THEN** the confirmation phrase, live gate, and balance check run again for the newly bound credential
+
+### Requirement: Live sell quantity bounds
+
+A live sell SHALL be capped to the lesser of local unreserved base after fees and venue free base minus sells placed earlier in the batch, floored to venue step, and skipped below minimums; unreadable venue balance defers sells without submitting a sell.
+
+#### Scenario: Cap an oversized live sell
+
+- **WHEN** a live sell intent exceeds the lesser of local unreserved base after fees and venue free base minus sells placed earlier in the batch
+- **THEN** the submitted quantity is capped down to that bound and floored to the venue amount step instead of submitting the full intent
+
+#### Scenario: Skip a live sell below venue minimums
+
+- **WHEN** a capped live sell quantity falls below the venue minimum amount or notional
+- **THEN** no sell is submitted and no rejected order is created
+
+#### Scenario: Unreadable venue balance defers sells
+
+- **WHEN** the live placement pass cannot read the venue free base balance
+- **THEN** no sell is submitted in that pass
