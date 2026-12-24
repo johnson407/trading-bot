@@ -216,60 +216,6 @@ Operators SHALL be able to pin a specific image tag, return to the latest image,
 - **WHEN** the NAS reboots
 - **THEN** deployment state and logs remain available
 
-### Requirement: Runtime configuration and secrets
-
-Production secrets and environment configuration SHALL be supplied at runtime,
-not baked into images. Except for the one-time drill reset, the application key
-SHALL remain stable. The production database SHALL start empty; development data
-or exchange credentials SHALL NOT be copied into it. The composition SHALL
-require a non-empty internal engine token, and the engine SHALL refuse to start
-before any trading worker when its listener is reachable beyond loopback without
-a token.
-
-#### Scenario: Secrets are not in the image
-
-- **WHEN** a production image is inspected
-- **THEN** it contains no production application key, database password,
-  exchange credential, or registry token
-
-#### Scenario: Key remains stable
-
-- **WHEN** a new image is deployed after the reset
-- **THEN** the existing application key is reused so encrypted data remains
-  readable
-
-#### Scenario: Fresh production database
-
-- **WHEN** the production database is first created
-- **THEN** it contains no development rows, and the first account is created
-  through registration or an explicit command
-
-#### Scenario: Missing token blocks the composition
-
-- **WHEN** the production composition is started without
-  `ENGINE_INTERNAL_TOKEN`
-- **THEN** Compose rejects the configuration before any container starts
-
-#### Scenario: Non-Compose engine fails closed before trading
-
-- **WHEN** a production engine starts outside the production composition with a
-  listener reachable beyond loopback and no internal token
-- **THEN** it exits with a configuration error before starting the command
-  consumer, scheduler, market feed, or any tick
-
-#### Scenario: Token is supplied at runtime
-
-- **WHEN** the production composition is configured with an internal token
-- **THEN** Laravel and the engine receive the same token from runtime
-  configuration, and the engine accepts an authenticated plan request
-
-#### Scenario: Application key is preserved across cleanup
-
-- **WHEN** in-place cleanup returns the stack to the production baseline
-- **THEN** the existing application key is preserved and reused across
-  subsequent deployments; rotation is only for an intentional fresh database
-  reset, never a routine cleanup step
-
 ### Requirement: Registry access
 
 The NAS SHALL authenticate to the private registry with read-only package credentials sufficient to pull images. Registry credentials SHALL NOT grant write access to packages or access to repository contents.
@@ -399,7 +345,136 @@ The system SHALL provide a read-only `live:preflight` command. Required checks: 
 - **WHEN** default `live:preflight` runs after the operator enables the gate and before any live bot starts
 - **THEN** the command exits non-zero if the application gate or engine heartbeat is disabled or mismatched
 
-### Requirement: Live go-live and recovery runbook
+### Requirement: Pre-live live-gate exception
+
+Setting `TRADING_LIVE_ENABLED=true` outside local development and automated
+tests SHALL be permitted only during the pre-live drill phase. The exception
+SHALL be documented in `AGENTS.md`, SHALL require no real-money exchange
+credentials, no real exchange account, and no real-money portfolio, SHALL
+require testnet-only credentials with `TRADING_EXCHANGE_SANDBOX=true`, and SHALL
+end at in-place cleanup before real credentials are added or re-enabled.
+
+#### Scenario: Exception is scoped
+
+- **WHEN** the drill phase sets the live gate to true
+- **THEN** the stack has no real-money exchange credentials, no real exchange
+  account, and no real-money portfolio, uses testnet-only credentials and
+  sandbox mode, and the exception is recorded in `AGENTS.md`
+
+#### Scenario: Exception ends before real money
+
+- **WHEN** real credentials are added or the production baseline begins
+- **THEN** the live gate is false and the exception no longer applies
+
+#### Scenario: Production is not in the exception
+
+- **WHEN** the production baseline or canary runs
+- **THEN** the production `TRADING_LIVE_ENABLED` value is false until the named
+  go-live decision, and true only after that decision with sandbox false
+
+### Requirement: Live drill evidence
+
+The runbook SHALL define a per-drill record containing the drill name, UTC
+timestamp, operator, drill host and phase, image tag, gate and sandbox values,
+credential label(s) and testnet flag, induction method, expected and observed
+results, order and fill identifiers, artifact location, and pass or fail.
+
+#### Scenario: Evidence record is complete
+
+- **WHEN** an operator records a drill result
+- **THEN** the record includes every required field, and a record missing the
+  date, build tag, or artifact link is rejected as not evidence
+
+#### Scenario: Induced conditions are reproducible
+
+- **WHEN** a drill requires a fill, partial fill, stale feed, daily-loss breach,
+  kill switch, or restart with resting orders
+- **THEN** the runbook provides a repeatable induction recipe and the expected
+  observation for that drill
+
+### Requirement: Baseline cleanup record
+
+The runbook SHALL define a baseline cleanup record covering the cleanup method, preserved production credentials and `APP_KEY`, baseline state, configuration, image, watcher, and deploy-poll state. The authoritative preflight record SHALL remain separate.
+
+#### Scenario: Cleanup record is complete
+
+- **WHEN** in-place cleanup finishes
+- **THEN** the record shows the cleanup method, preserved credentials and
+  `APP_KEY`, production volumes untouched (`none`) or only dedicated drill-stack
+  volumes removed, NAS `.env` mode `600`, image tag, deploy-poll state, actual
+  baseline counts, zero testnet credentials, zero open orders, and every
+  production `.env` value required to prove drill overrides and testnet identity
+  are gone
+
+#### Scenario: Preflight record follows bootstrap
+
+- **WHEN** the populated production baseline exists and the authoritative
+  preflight has run
+- **THEN** the separate preflight record contains its command, exit status,
+  redacted output path, and the population checked, without making the cleanup
+  record depend on a later step
+
+#### Scenario: Cleanup record precedes enablement
+
+- **WHEN** the named operator enables the production gate
+- **THEN** the baseline cleanup record and the authoritative preflight record
+  from the populated production baseline are attached to the decision evidence
+
+### Requirement: Runtime configuration, secrets, and preserved application key
+
+Production secrets and environment configuration SHALL be supplied at runtime,
+not baked into images. Except for the one-time drill reset, the application key
+SHALL remain stable. The production database SHALL start empty; development data
+or exchange credentials SHALL NOT be copied into it. The composition SHALL
+require a non-empty internal engine token, and the engine SHALL refuse to start
+before any trading worker when its listener is reachable beyond loopback without
+a token.
+
+#### Scenario: Secrets are not in the image
+
+- **WHEN** a production image is inspected
+- **THEN** it contains no production application key, database password,
+  exchange credential, or registry token
+
+#### Scenario: Key remains stable
+
+- **WHEN** a new image is deployed after the reset
+- **THEN** the existing application key is reused so encrypted data remains
+  readable
+
+#### Scenario: Fresh production database
+
+- **WHEN** the production database is first created
+- **THEN** it contains no development rows, and the first account is created
+  through registration or an explicit command
+
+#### Scenario: Missing token blocks the composition
+
+- **WHEN** the production composition is started without
+  `ENGINE_INTERNAL_TOKEN`
+- **THEN** Compose rejects the configuration before any container starts
+
+#### Scenario: Non-Compose engine fails closed before trading
+
+- **WHEN** a production engine starts outside the production composition with a
+  listener reachable beyond loopback and no internal token
+- **THEN** it exits with a configuration error before starting the command
+  consumer, scheduler, market feed, or any tick
+
+#### Scenario: Token is supplied at runtime
+
+- **WHEN** the production composition is configured with an internal token
+- **THEN** Laravel and the engine receive the same token from runtime
+  configuration, and the engine accepts an authenticated plan request
+
+#### Scenario: Application key is preserved across cleanup
+
+- **WHEN** in-place cleanup returns the stack to the production baseline
+- **THEN** the existing application key is preserved and reused across
+  subsequent deployments; rotation is only for an intentional fresh database
+  reset, never a routine cleanup step
+
+### Requirement: Live go-live, in-place cleanup, and recovery runbook
 
 The deployment runbook SHALL be `docs/live-trading.md` and SHALL cover the
 pre-live drill phase, in-place cleanup to the production baseline, the
@@ -510,16 +585,9 @@ the go-live order scenario.
 - **WHEN** an incident occurs during the canary or a live safety pause
 - **THEN** the runbook names the escalation owner and the evidence to preserve
 
-### Requirement: Pre-live drill phase
+### Requirement: Pre-live drill phase and in-place cleanup
 
-The NAS stack MAY serve as the testnet drill environment only while it holds no
-real-money exchange credentials, no real exchange account, and no real-money
-portfolio. Paper bots and the operator login are not real. When any real
-credential, account, or portfolio exists, drills SHALL run on a dedicated
-non-production stack. The phase SHALL run the exact canary image tag, use
-testnet-only credentials, enable the live gate and sandbox, and end with
-in-place cleanup to the production baseline (or dedicated drill stack teardown)
-before real credentials are added or re-enabled.
+The NAS stack MAY serve as the testnet drill environment only while it holds no real-money exchange credentials, account, or portfolio. When any exist, drills SHALL use a dedicated non-production stack. The phase SHALL run the exact canary tag with testnet-only credentials, gate and sandbox enabled, and end with in-place cleanup or dedicated-stack teardown.
 
 #### Scenario: Stack is eligible for drills
 
@@ -582,93 +650,7 @@ before real credentials are added or re-enabled.
 - **AND** after the production owner, real credential, and canary bot exist or
   are preserved, `live:preflight --pre-enable` passes on the populated baseline
 
-### Requirement: Pre-live live-gate exception
-
-Setting `TRADING_LIVE_ENABLED=true` outside local development and automated
-tests SHALL be permitted only during the pre-live drill phase. The exception
-SHALL be documented in `AGENTS.md`, SHALL require no real-money exchange
-credentials, no real exchange account, and no real-money portfolio, SHALL
-require testnet-only credentials with `TRADING_EXCHANGE_SANDBOX=true`, and SHALL
-end at in-place cleanup before real credentials are added or re-enabled.
-
-#### Scenario: Exception is scoped
-
-- **WHEN** the drill phase sets the live gate to true
-- **THEN** the stack has no real-money exchange credentials, no real exchange
-  account, and no real-money portfolio, uses testnet-only credentials and
-  sandbox mode, and the exception is recorded in `AGENTS.md`
-
-#### Scenario: Exception ends before real money
-
-- **WHEN** real credentials are added or the production baseline begins
-- **THEN** the live gate is false and the exception no longer applies
-
-#### Scenario: Production is not in the exception
-
-- **WHEN** the production baseline or canary runs
-- **THEN** the production `TRADING_LIVE_ENABLED` value is false until the named
-  go-live decision, and true only after that decision with sandbox false
-
-### Requirement: Live drill evidence
-
-The runbook SHALL define a per-drill record containing the drill name, UTC
-timestamp, operator, drill host and phase, image tag, gate and sandbox values,
-credential label(s) and testnet flag, induction method, expected and observed
-results, order and fill identifiers, artifact location, and pass or fail.
-
-#### Scenario: Evidence record is complete
-
-- **WHEN** an operator records a drill result
-- **THEN** the record includes every required field, and a record missing the
-  date, build tag, or artifact link is rejected as not evidence
-
-#### Scenario: Induced conditions are reproducible
-
-- **WHEN** a drill requires a fill, partial fill, stale feed, daily-loss breach,
-  kill switch, or restart with resting orders
-- **THEN** the runbook provides a repeatable induction recipe and the expected
-  observation for that drill
-
-### Requirement: Baseline cleanup record
-
-The runbook SHALL define a baseline cleanup record: cleanup start/finish UTC,
-operator, cleanup method (`in-place` or `dedicated drill stack teardown`),
-production credentials preserved (non-secret labels/counts), `APP_KEY` preserved
-(or intentionally rotated only for a fresh reset; never the key), production
-volumes removed (`none`) and any dedicated drill stack volumes removed,
-baseline counts (actual users/bots/orders/credentials/inventory), zero testnet
-credentials remaining, expected real credentials, zero running/paused bots,
-zero open local/exchange orders, inventory flatten/dust result, production
-`.env` values (gate/sandbox false, market data, `APP_ENV`, `APP_URL`, mailer),
-NAS `.env` mode `600`, `IMAGE_TAG` and running image, alert watcher, and
-deploy-poll state. A separate authoritative-preflight record SHALL contain the
-command, exit status, redacted output path, and population checked.
-
-#### Scenario: Cleanup record is complete
-
-- **WHEN** in-place cleanup finishes
-- **THEN** the record shows the cleanup method, preserved credentials and
-  `APP_KEY`, production volumes untouched (`none`) or only dedicated drill-stack
-  volumes removed, NAS `.env` mode `600`, image tag, deploy-poll state, actual
-  baseline counts, zero testnet credentials, zero open orders, and every
-  production `.env` value required to prove drill overrides and testnet identity
-  are gone
-
-#### Scenario: Preflight record follows bootstrap
-
-- **WHEN** the populated production baseline exists and the authoritative
-  preflight has run
-- **THEN** the separate preflight record contains its command, exit status,
-  redacted output path, and the population checked, without making the cleanup
-  record depend on a later step
-
-#### Scenario: Cleanup record precedes enablement
-
-- **WHEN** the named operator enables the production gate
-- **THEN** the baseline cleanup record and the authoritative preflight record
-  from the populated production baseline are attached to the decision evidence
-
-### Requirement: Drill evidence retention and image match
+### Requirement: Drill evidence retention, cleanup, and image match
 
 Evidence SHALL be stored outside the stack's Compose and volume paths so cleanup
 or a dedicated drill-stack teardown cannot delete it. Evidence SHALL come from
