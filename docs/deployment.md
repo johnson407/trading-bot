@@ -151,8 +151,7 @@ before resuming.
 ## Live-trading preflight
 
 Live trading is disabled by default. The production gate, the pre-deploy rule,
-the read-only preflight, the pre-live drill phase, the hard reset, and the
-separate post-deploy enablement procedure are below. The complete go-live,
+the read-only preflight, the pre-live drill phase, in-place baseline cleanup, and the separate post-deploy enablement procedure are below. The complete go-live,
 canary, kill-switch, manual-flatten, restart-with-resting-orders, rollback, and
 escalation procedure is the [live-trading runbook](live-trading.md); complete it
 before enabling real money.
@@ -166,9 +165,7 @@ the same value and reports it in the heartbeat as `live_trading`.
 and the app, engine, Horizon, and scheduler share the same `.env`, so no service
 can see a different value.
 
-During the documented pre-live drill phase, that same NAS `.env` is the only
-drill gate source and is true for the phase only. The hard reset returns it to
-false for the production baseline. There is no second gate, no per-service
+During the documented pre-live drill phase, that same NAS `.env` is the only drill gate source and is true for the phase only. In-place cleanup returns it to false for the production baseline. There is no second gate, no per-service
 override, and no Compose edit. Never hardcode the gate in Compose.
 
 ### Pre-deploy rule
@@ -179,8 +176,7 @@ during every deployment:
 1. Before pulling or activating an image, confirm
    `grep '^TRADING_LIVE_ENABLED=' .env` reports `TRADING_LIVE_ENABLED=false` (or
    the key is absent, which also defaults to false). Record the value. A true
-   value is allowed only while the stack is the pre-live testnet drill
-   environment; it must return to false at the hard reset.
+   value is allowed only while the stack is the pre-live testnet drill environment; it must return to false at in-place cleanup.
 2. Deploy with the gate false, including parity, credential-policy, preflight,
    and runbook changes.
 3. After the stack is healthy, confirm the application config and the engine
@@ -205,12 +201,11 @@ matching false engine heartbeat as expected and still blocks on every other
 check. It exits non-zero and names the failing check and remediation. Resolve
 every non-gate blocker, then complete the testnet evidence in the runbook.
 
-Run this mode twice: once on the pre-drill baseline, and again after the hard
-reset, production identity, real credential, canary bot, and risk limits exist.
+Run this mode twice: once on the pre-drill baseline, and again after in-place cleanup, when the production identity, real credential, canary bot, and risk limits exist or are preserved.
 The second run is the authoritative one because it sees the populated production
 baseline.
 
-### Pre-live drill phase and hard reset
+### Pre-live drill phase and in-place cleanup
 
 The existing NAS stack may serve as the testnet drill environment only while it
 holds no real-money exchange credentials, no real exchange account, and no
@@ -234,30 +229,37 @@ During the drill phase:
 - point public market data at Binance testnet; and
 - complete all 11 drills and their evidence in the runbook.
 
-The drill phase ends with a destructive hard reset: stop the stack, remove the
-PostgreSQL, Redis, and application-storage volumes and their database, remove
-the drill `.env` and any `.env.bak`, and write a fresh production `.env` from the
-maintained NAS production template (not a copy of the drill `.env`). Restore or
-omit every testnet override: production `ENGINE_MARKET_DATA_WS_URL` and
-`ENGINE_MARKET_DATA_REST_URL`, `APP_ENV=production`, and production `APP_URL`.
-Email delivery is optional when an external log watcher is the alert channel.
-Generate a new `APP_KEY` once, set the NAS `.env` to
-mode `600`, owned by the SSH operator `johnson-admin` (the QTS `admin` poll must
-also be able to read it, as root or through an ACL), and set:
+The drill phase ends with **in-place cleanup**; a destructive volume reset is
+not required. Preserve the production database, `APP_KEY`, production owner
+account, real credentials, and risk limits.
 
-```dotenv
-TRADING_LIVE_ENABLED=false
-TRADING_EXCHANGE_SANDBOX=false
-```
-
-Set `IMAGE_TAG=sha-<commit>` in the fresh production `.env` as well; a direct
-`docker compose` start otherwise uses `latest`. Start the fresh baseline and
-verify the empty state, the production boundary, and the canary image tag with
-`docker compose -f docker-compose.prod.yml config`. Then create the production
-owner account, the real credential with `testnet = false`, the funded balance,
-the canary bot in live mode, and the risk limits. Do not start the bot. Run the
-authoritative `live:preflight --pre-enable` on that populated baseline. Re-enable
-the automatic deploy poll only after the fresh baseline is verified.
+- If drills ran on a dedicated non-production stack, tear down only that
+  dedicated stack (`down -v` from its own directory) after copying evidence;
+  leave the production stack, its `.env`, and its volumes untouched.
+- If drills ran on the shared NAS stack, return it in place: stop drill bots,
+  cancel pending/open/partially-filled orders, flatten remaining inventory or
+  record dust below `MIN_NOTIONAL`, revoke/delete drill bots/users and testnet
+  credentials, and edit `.env` to restore production market-data endpoints,
+  `APP_ENV=production`, production `APP_URL`, `TRADING_LIVE_ENABLED=false`, and
+  `TRADING_EXCHANGE_SANDBOX=false`. Keep existing database values, Redis values,
+  engine internal token, and `APP_KEY`; keep `IMAGE_TAG=sha-<commit>`. Rotate
+  `APP_KEY` only when intentionally resetting the account database, never as a
+  routine cleanup step. Set the NAS `.env` to mode `600`, owned by the SSH
+  operator `johnson-admin` (the QTS `admin` poll must also be able to read it,
+  as root or through an ACL), and recreate `app engine horizon scheduler nginx`.
+  Email delivery is optional when an external log watcher is the alert channel.
+- Verify the production baseline with
+  `docker compose -f docker-compose.prod.yml config`. For a brand-new baseline,
+  verify all counts are zero. For a preserved production baseline, record the
+  actual counts and confirm zero running/paused bots, zero open local and
+  exchange orders, zero testnet credentials, expected real credentials
+  preserved, and inventory reconciled or flattened to dust below
+  `MIN_NOTIONAL`. Do not delete production data to force counts to zero.
+- Confirm or register the production owner account, confirm or add the real
+  credential with `testnet = false`, confirm or set risk limits, and confirm or
+  create the stopped canary bot in live mode. Do not start the bot. Run the
+  authoritative `live:preflight --pre-enable` on that populated baseline.
+  Re-enable the automatic deploy poll only after the baseline is verified.
 
 ### Default mode and post-deploy enablement
 
@@ -591,8 +593,7 @@ identity, for example `sudo ./deploy.sh sha-<commit>`, because `deploy.log`,
 Manual `docker compose` commands still run as `johnson-admin` and read the
 operator-owned `.env`.
 
-During the pre-live drill phase and hard reset, suspend the five-minute poll and
-clear the hold:
+During the pre-live drill phase and in-place cleanup, suspend the five-minute poll and clear the hold:
 
 ```sh
 sudo sed -i '/deploy\.sh/ s/^/# /' /etc/config/crontab
@@ -605,7 +606,7 @@ rm -f .hold
 test ! -e .hold
 ```
 
-Re-enable the poll only after the fresh production baseline is verified:
+Re-enable the poll only after the production baseline is verified:
 
 ```sh
 sudo sed -i '/deploy\.sh/ s/^# //' /etc/config/crontab
@@ -698,23 +699,14 @@ exchange credentials in the compose file or an image.
 - [ ] The NAS `.env` is mode `600` and owned by the SSH operator `johnson-admin`
       (`ls -ln .env`), and the QTS `admin` poll can read it (root or an ACL).
 - [ ] The canary image tag is pinned as `sha-<commit>`, and `IMAGE_TAG` is in
-      both the drill and production `.env`; the drill, reset, and canary all use
-      that same tag and never `latest`.
-- [ ] The automatic `deploy.sh` poll is suspended and `.hold` is clear during the
-      drill and reset, then re-enabled only after the fresh baseline is verified.
-- [ ] `TRADING_LIVE_ENABLED=false` is confirmed before deploy and after the hard
-      reset; the app config and engine heartbeat match. A true gate is allowed
-      only during the pre-live testnet drill phase.
-- [ ] `TRADING_EXCHANGE_SANDBOX=false` and production
-      `ENGINE_MARKET_DATA_WS_URL`/`ENGINE_MARKET_DATA_REST_URL` are confirmed
-      after the reset and on the enabled engine.
-- [ ] The pre-live drill phase has evidence for all 11 testnet drills, the hard
-      reset record is complete, and the authoritative preflight record is
-      attached.
+      both the drill and production `.env`; the drill, cleanup, and canary all use that same tag and never `latest`.
+- [ ] The automatic `deploy.sh` poll is suspended and `.hold` is clear during the drill and cleanup, then re-enabled only after the production baseline is verified.
+- [ ] `TRADING_LIVE_ENABLED=false` is confirmed before deploy and after in-place cleanup; the app config and engine heartbeat match. A true gate is allowed only during the pre-live testnet drill phase.
+- [ ] `TRADING_EXCHANGE_SANDBOX=false` and production `ENGINE_MARKET_DATA_WS_URL`/`ENGINE_MARKET_DATA_REST_URL` are confirmed after cleanup and on the enabled engine.
+- [ ] The pre-live drill phase has evidence for all 11 testnet drills, the baseline cleanup record is complete, and the authoritative preflight record is attached.
 - [ ] The production owner can log in, the canary credential has
       `testnet = false`, and the stopped canary bot and risk limits exist.
-- [ ] `php artisan live:preflight --pre-enable` exits zero on the populated
-      production baseline after the reset and bootstrap.
+- [ ] `php artisan live:preflight --pre-enable` exits zero on the populated production baseline after cleanup and bootstrap.
 - [ ] The [live-trading runbook](live-trading.md) sequence is complete before the
       gate is enabled; a failing final `live:preflight` sets the gate false and
       stops the rollout.

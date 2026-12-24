@@ -5,12 +5,15 @@ trading is the default and needs none of these steps. Live trading is off unless
 an operator deliberately enables the single production gate and then completes
 the sequence below.
 
-The go-live sequence uses the existing NAS stack as a **pre-live testnet drill
-environment**, then destroys it and creates a fresh production baseline. The
-drill phase is not production: it must hold no real-money exchange credentials,
-no real exchange account, and no real-money portfolio. Paper bots and the
-operator login do not count as real. If any real credential, account, or
-portfolio exists, stop and use a dedicated non-production stack instead.
+The go-live sequence uses a **pre-live testnet drill environment**, then returns
+the production stack to a clean production baseline in place (or tears down a
+dedicated non-production drill stack). The drill phase is not production: it
+must hold no real-money exchange credentials, no real exchange account, and no
+real-money portfolio. Paper bots and the operator login do not count as real.
+If any real credential, account, or portfolio exists, use a dedicated
+non-production stack instead. The production baseline's database, `APP_KEY`,
+owner, real credential, and risk limits are preserved across cleanup; no
+destructive volume reset is required.
 
 The named escalation owner for every canary, live safety pause, and rollback is
 the repository owner, GitHub `@johnson407`. Do not enable live trading when that
@@ -28,8 +31,8 @@ Related documents: [deployment.md](deployment.md), [security.md](security.md),
   source and is set true for that phase only. There is no separate gate and no
   per-service override. The production baseline returns it to false.
 - Production stays at `TRADING_LIVE_ENABLED=false` during every deployment and
-  after the hard reset. The only gate-true periods are the documented drill
-  phase and the post-decision canary period.
+after in-place baseline cleanup. The only gate-true periods are the documented
+drill phase and the post-decision canary period.
 - Deployment and code changes never set the gate or sandbox true in a checked-in
   file. Never edit `docker-compose.prod.yml` to enable live trading.
 - `TRADING_EXCHANGE_SANDBOX` is a global engine switch, not a per-credential
@@ -61,13 +64,18 @@ bot while the canary is running.
    disabled using the same `sudo ./deploy.sh sha-<commit>` as the drill section,
    and run `php artisan live:preflight --pre-enable` until it exits zero.
    Resolve every non-gate blocker before continuing.
-2. Open the same NAS stack as the **pre-live testnet drill phase** and complete
-   every drill in [the drill matrix](#binance-testnet-drill-matrix) with evidence.
-3. **Hard reset** the stack to a fresh production baseline and complete the
-   reset record. The reset removes all drill state and testnet overrides.
-4. **Bootstrap production** with the owner account, real credential, canary bot,
-   and risk limits, then run the authoritative `live:preflight --pre-enable` on
-   that populated baseline.
+2. Open the drill environment (a **dedicated non-production stack** whenever the
+   production stack holds any real credential, account, or portfolio; otherwise
+   the NAS stack is allowed only while it holds none) and complete every drill
+   in [the drill matrix](#binance-testnet-drill-matrix) with evidence.
+3. Run **in-place cleanup** to the production baseline and complete the baseline
+   cleanup record. Preserve production database volumes, `APP_KEY`, owner, real
+   credential, and risk limits; remove drill/testnet bots, orders, and
+   credentials, restore production market-data URLs and gate/sandbox false, and
+   reconcile or flatten inventory. Tear down only a dedicated drill stack.
+4. **Bootstrap or confirm production** with the owner account, real credential,
+   canary bot, and risk limits, then run the authoritative
+   `live:preflight --pre-enable` on that populated baseline.
 5. **Enable the gate** as a named operator decision, set sandbox false, recreate
    the gate-reading services, and run the default preflight.
 6. **Start the canary** inside the numeric cap and observe it for the full
@@ -106,14 +114,14 @@ credential, or kill-switch row.
 
 The command output also links to this runbook. Record the full output in the
 go-live evidence bundle. Do not enable the gate until every line passes. The
-preflight run on the **populated production baseline after the hard reset** is
+preflight run on the **populated production baseline after in-place cleanup** is
 the authoritative one; the pre-drill run only validates the deployment.
 
 ### Both preflight modes
 
 | Mode | Command | Gate expectation | Use |
 | --- | --- | --- | --- |
-| Pre-enablement | `php artisan live:preflight --pre-enable` | Application gate false and matching engine heartbeat false are expected; all other checks must pass | Immediately after deployment, after the hard reset, and before any gate change |
+| Pre-enablement | `php artisan live:preflight --pre-enable` | Application gate false and matching engine heartbeat false are expected; all other checks must pass | Immediately after deployment, after in-place cleanup, and before any gate change |
 | Default | `php artisan live:preflight` | Requires both the application gate and the engine heartbeat enabled and matching; exits non-zero otherwise | After the named enablement decision and immediately before starting the canary |
 
 ## 2. Pre-live testnet drill phase
@@ -127,13 +135,13 @@ The NAS stack may run this phase only while it holds:
 - no real-money portfolio.
 
 Paper bots and the operator login are not real. If any of the three appears
-before the reset, stop the drill phase, close the gate, and use a dedicated
+before cleanup, stop the drill phase, close the gate, and use a dedicated
 non-production stack instead. Do not continue with real credentials present.
 
 During the phase the stack runs the exact image tag intended for the canary,
 uses testnet-only credentials, sets the live gate true, and sets the sandbox
-true. No production key is present. The phase ends at the hard reset in
-[Hard reset and production baseline](#3-hard-reset-and-production-baseline).
+true. No production key is present. The phase ends at the in-place cleanup in
+[In-place cleanup and production baseline](#3-in-place-cleanup-and-production-baseline).
 
 ### Pin the image and prepare the drill `.env`
 
@@ -154,7 +162,7 @@ poll owns `deploy.log`, `.desired-tag`, `.last-good`, `.hold`, and
 Suspend the automatic five-minute `deploy.sh` poll (cron or QTS task) before
 changing the gate, and clear any `.hold` file. A poll can redeploy, restart, or
 roll back the stack mid-drill and invalidate the evidence. Keep it suspended
-through the hard reset; re-enable it only after the fresh production baseline is
+through in-place cleanup; re-enable it only after the production baseline is
 verified. On the QTS cron path:
 
 ```sh
@@ -310,8 +318,8 @@ service.
 - [ ] Manual `deploy.sh` commands will run as the poll/root identity
       (`sudo ./deploy.sh ...`), so the root-owned `deploy.log`, `.desired-tag`,
       `.last-good`, `.hold`, and `.deploy.lockfile` remain writable.
-- [ ] The maintained production template, reset record, evidence path, second
-      drill user, and production bootstrap inputs are ready before the reset.
+- [ ] The baseline cleanup record, evidence path, second drill user, and
+      production bootstrap inputs are ready before cleanup.
 - [ ] No real credential, account, or portfolio will be added during the phase.
 
 ### Binance testnet drill matrix
@@ -498,14 +506,14 @@ Store the bundle outside the Compose project and its volumes, for example:
     start.md
     ladder-placement.md
     ...
-  reset-record.md
+  baseline-cleanup-record.md
   production-bootstrap.md
   go-live-decision.md
   preflight/
 ```
 
-The bundle must survive the hard reset. Evidence must come from the exact image
-tag that will run the canary. Any new canary image tag requires **all 11 drills**
+The bundle must survive cleanup and any dedicated drill stack teardown. Evidence
+must come from the exact image tag that will run the canary. Any new canary image tag requires **all 11 drills**
 to be repeated, and a change to the live-order path always produces a new canary
 tag. For example, evidence from `4b31e2f` cannot cover `0bebdf3` after the #58
 live-order scheduler rewrite.
@@ -515,75 +523,74 @@ config` output in the bundle. Redact the config to the image tag, gate and
 sandbox values, and project/volume names. Balances are recorded only as needed
 for the canary cap calculation.
 
-## 3. Hard reset and production baseline
+## 3. In-place cleanup and production baseline
 
-The drill phase ends here. The reset is destructive and required before any real
-credential is added.
+A destructive volume reset is **not required**. Preserve the production
+database, `APP_KEY`, production owner account, real credential, and risk limits
+across drill and canary cleanup. Cleanup removes only drill/testnet bots,
+orders, and credentials (or tears down a dedicated non-production drill stack)
+and restores the production configuration in place.
 
-### Stop the stack and remove drill state
+### Cleanup after the testnet drill phase
 
 Copy the drill evidence out first; it lives outside the stack path.
 
+**If drills ran on a dedicated non-production stack:** tear down only that
+dedicated stack after copying its evidence:
+
 ```sh
-cd /share/Docker/trading-bot
+cd /share/Docker/<dedicated-drill-stack>
 docker compose -f docker-compose.prod.yml down -v
-rm -f .env .env.bak
 ```
 
-`down -v` removes the named PostgreSQL, Redis, and application-storage volumes.
-If you remove volumes explicitly, remove the resolved
-PostgreSQL/Redis/application-storage volumes and their database. Do not preserve
-drill data.
+Do **not** remove the production stack's volumes or `.env`. The production stack
+keeps its owner, real credential, database, `APP_KEY`, and risk limits.
 
-### Write a fresh production `.env`
+**If drills ran on the shared NAS stack** (allowed only while it held no
+real-money credential, account, or portfolio): return that stack to the
+production baseline in place:
 
-Write from the maintained NAS production template, never from the drill `.env`.
-`.env.example` is only a key list when no maintained template exists; replace
-every local default (`APP_ENV=local`, `APP_URL=http://localhost`) and do not
-treat it as a production baseline.
+1. Stop every drill bot and cancel any pending, open, or partially filled
+   orders locally and on the exchange.
+2. Flatten remaining base inventory with [Manual flatten](#manual-flatten), or
+   record only dust below `MIN_NOTIONAL`; verify inventory reconciles.
+3. Revoke or delete the drill users, drill bots/orders, and testnet credentials.
+   Confirm no testnet credential remains.
+4. Edit the NAS `.env` in place; never copy a drill `.env`:
 
-```dotenv
-IMAGE_TAG=sha-<commit>
-APP_ENV=production
-APP_URL=http://<lan-host>:8000
-# Public deployment: replace with https://<public-host> and terminate TLS.
-TRADING_LIVE_ENABLED=false
-TRADING_EXCHANGE_SANDBOX=false
-ENGINE_MARKET_DATA_WS_URL=wss://stream.binance.com:9443/ws
-ENGINE_MARKET_DATA_REST_URL=https://api.binance.com
-```
+   ```dotenv
+   IMAGE_TAG=sha-<commit>
+   APP_ENV=production
+   APP_URL=http://<lan-host>:8000
+   # Public deployment: replace with https://<public-host> and terminate TLS.
+   TRADING_LIVE_ENABLED=false
+   TRADING_EXCHANGE_SANDBOX=false
+   ENGINE_MARKET_DATA_WS_URL=wss://stream.binance.com:9443/ws
+   ENGINE_MARKET_DATA_REST_URL=https://api.binance.com
+   ```
 
-Set the production database values, Redis values, and engine internal token. The
-application may keep `MAIL_MAILER=log`; an external log watcher is the alert
-channel. Generate a new `APP_KEY` once with `openssl` on the NAS host; the stack
-is down, so `php artisan` is not available unless you run it in a temporary
-container:
+   Keep the existing database values, Redis values, engine internal token, and
+   `APP_KEY`. Rotate `APP_KEY` only when intentionally resetting the account
+   database, never as a routine cleanup step. Keep the NAS `.env` at mode `600`,
+   owned by the SSH operator `johnson-admin`; the QTS `admin` poll must also be
+   able to read it (root or an ACL). `MAIL_MAILER=log` is acceptable when an
+   external log watcher is the alert channel.
 
-```sh
-printf 'base64:%s\n' "$(openssl rand -base64 32)"
-# If you prefer Laravel's key generator, use a one-off container:
-# docker compose -f docker-compose.prod.yml run --rm --no-deps app \
-#     php artisan key:generate --show
-```
+   ```sh
+   sudo chown johnson-admin .env
+   chmod 600 .env
+   ls -ln .env
+   # If the poll account is not root: sudo setfacl -m u:admin:r .env
+   ```
 
-Keep the NAS `.env` at mode `600`, owned by the SSH operator `johnson-admin` so
-the manual Compose commands can read it. The QTS `admin` poll must be able to
-read the same file; it runs as root on the tested NAS. If it does not, grant
-read access with an ACL, for example `sudo setfacl -m u:admin:r .env`; if ACLs
-are unavailable, run the poll as `johnson-admin` or root, or use a group with
-read access:
+5. Recreate the gate-reading services together:
 
-```sh
-sudo chown johnson-admin .env
-chmod 600 .env
-ls -ln .env
-# If the poll account is not root: sudo setfacl -m u:admin:r .env
-```
+   ```sh
+   docker compose -f docker-compose.prod.yml up -d --force-recreate \
+       app engine horizon scheduler nginx
+   ```
 
-The `ls -ln` output must show mode `600` and `johnson-admin` as owner. Confirm
-the poll account can read the file before the poll is re-enabled.
-
-### Verify the reset before starting
+### Verify the production baseline
 
 ```sh
 docker compose -f docker-compose.prod.yml config | \
@@ -594,7 +601,7 @@ The output must show `APP_ENV: production`, the production `APP_URL`, gate false
 sandbox false, production market-data endpoints, and the canary image tag. If
 any testnet URL or drill value appears, stop and fix the `.env`; do not start.
 
-Start the fresh baseline and verify the empty state:
+Start or confirm the stack is healthy and verify the baseline state:
 
 ```sh
 docker compose -f docker-compose.prod.yml up -d --wait
@@ -602,10 +609,14 @@ docker compose -f docker-compose.prod.yml exec app \
     php artisan tinker --execute="echo 'users='.DB::table('users')->count().' bots='.DB::table('bots')->count().' orders='.DB::table('orders')->count().' credentials='.DB::table('exchange_credentials')->count().' inventory='.DB::table('inventory_ledger_entries')->count();"
 ```
 
-All counts must be zero. The production owner, credential, and canary bot do not
-exist yet; that is expected at this point.
+A brand-new baseline must show all zeroes. A preserved production baseline must
+record its actual counts and confirm: zero running or paused bots, zero pending,
+open, or partially filled local and exchange orders, zero testnet credentials,
+the expected real production credential(s) preserved, and inventory reconciled
+or flattened to dust below `MIN_NOTIONAL`. Do not delete production data just to
+make counts zero.
 
-Re-enable the deploy poll only after the fresh baseline is verified:
+Re-enable the deploy poll only after the production baseline is verified:
 
 ```sh
 sudo sed -i '/deploy\.sh/ s/^# //' /etc/config/crontab
@@ -617,22 +628,28 @@ grep -q '^[^#].*deploy\.sh' /tmp/cron/crontabs/admin
 test ! -e .hold
 ```
 
-### Hard reset record
+### Baseline cleanup record
 
-Complete the reset fields in `reset-record.md` **before** the production
-bootstrap. The authoritative preflight runs later, after the populated baseline
-exists, so its result belongs in the separate preflight record below.
+Complete the cleanup fields in `baseline-cleanup-record.md` **before** the
+production bootstrap or authoritative preflight. The authoritative preflight
+runs later, after the populated baseline exists, so its result belongs in the
+separate preflight record below.
 
 | Field | Value |
 | --- | --- |
-| Reset start (UTC) | `YYYY-MM-DDTHH:MM:SSZ` |
-| Reset finish (UTC) | `YYYY-MM-DDTHH:MM:SSZ` |
+| Cleanup start (UTC) | `YYYY-MM-DDTHH:MM:SSZ` |
+| Cleanup finish (UTC) | `YYYY-MM-DDTHH:MM:SSZ` |
 | Operator | GitHub handle or full name |
-| Volumes removed | Actual resolved PostgreSQL, Redis, and application-storage volume names |
-| `APP_KEY` rotated | Yes or no; never the key |
+| Cleanup method | `in-place` or `dedicated drill stack teardown` |
+| Production credentials preserved | Yes/No; non-secret labels and counts |
+| `APP_KEY` | Preserved (or rotated only for an intentional fresh reset; never the key) |
+| Volumes removed | Production volumes: `none`; dedicated drill stack volumes removed: names or `none` |
 | NAS `.env` mode | `600` |
 | Deploy poll suspended | Yes; cron/QTS task disabled and `.hold` cleared |
-| Empty-state counts | `users=0 bots=0 orders=0 credentials=0 inventory=0` |
+| Baseline counts | Actual `users`, `bots`, `orders`, `credentials`, `inventory` counts (all zero for a new baseline) |
+| Testnet credentials remaining | `0` |
+| Real credentials | Expected count and non-secret labels |
+| Bot/order/inventory state | `0` running/paused bots; `0` open local and exchange orders; flatten or dust result |
 | Production gate | `false` |
 | Production sandbox | `false` |
 | Production market data | Actual `wss://stream.binance.com:9443/ws` and `https://api.binance.com` values |
@@ -644,16 +661,19 @@ exists, so its result belongs in the separate preflight record below.
 
 ### Production bootstrap
 
-After the empty baseline starts:
+After the production baseline is verified (new baseline or preserved existing
+baseline):
 
-1. Register the production owner account through registration or the explicit
-   first-account command. Confirm the account can log in.
-2. Add the real Binance credential with `testnet = false`, a non-secret label,
-   and a funded spot balance. Withdrawals stay disabled.
-3. Create the canary bot in live mode with the chosen strategy, risk limits, and
-   an allocation inside the canary cap. Type the exact
-   `<bot name> on Binance` confirmation at creation; the same confirmation is
-   required again at start. Do **not** start it.
+1. Confirm the production owner account can log in, or register it through
+   registration or the explicit first-account command on a new baseline.
+2. Confirm the preserved real Binance credential with `testnet = false` (or add
+   one on a new baseline) with a non-secret label and funded spot balance.
+   Withdrawals stay disabled. Do not re-enter keys when the credential is
+   already preserved.
+3. Confirm or set the production risk limits and create/confirm the canary bot
+   in live mode with the chosen strategy and an allocation inside the canary
+   cap. Type the exact `<bot name> on Binance` confirmation at creation; the
+   same confirmation is required again at start. Do **not** start it.
 4. Confirm the canary bot is stopped and its credential is not testnet.
 5. Run the authoritative preflight on this populated baseline:
 
@@ -673,8 +693,8 @@ bot later requires the exact `<bot name> on <exchange>` confirmation.
 ### Authoritative preflight record
 
 Complete this after the populated baseline exists and the preflight has run.
-The reset record and this preflight record must both be complete before the
-named enablement decision.
+The baseline cleanup record and this preflight record must both be complete
+before the named enablement decision.
 
 | Field | Value |
 | --- | --- |
@@ -690,7 +710,7 @@ named enablement decision.
 
 Only the named escalation owner may authorize this step. Record the decision in
 the evidence bundle with the operator, UTC timestamp, testnet evidence location,
-reset record, production bootstrap evidence, the authoritative preflight record,
+baseline cleanup record, production bootstrap evidence, the authoritative preflight record,
 canary cap, and the reason live trading is being enabled.
 
 1. Confirm the authoritative preflight on the populated production baseline
@@ -744,7 +764,7 @@ canary cap, and the reason live trading is being enabled.
    application config, engine startup log, and production endpoints
    `wss://stream.binance.com:9443/ws` and `https://api.binance.com` are the
    sandbox evidence. The `image:` line must show the same
-   `sha-<commit>` recorded in the reset record; a `latest` image blocks
+   `sha-<commit>` recorded in the baseline cleanup record; a `latest` image blocks
    enablement.
 
 Never edit `docker-compose.prod.yml` to enable live trading. The gate lives in
@@ -976,8 +996,8 @@ Perform the steps in this order.
    logs, prune the failed image, or edit database rows.
 
 Do not re-enable the gate until a new named decision records fresh testnet
-evidence, a completed reset record, a production bootstrap, and a new canary
-plan.
+evidence, a completed baseline cleanup record, a production bootstrap, and a
+new canary plan.
 
 ## Escalation
 
@@ -991,7 +1011,7 @@ live P&L. The owner decides whether to continue, roll back, or flatten.
 Preserve the following before changing containers or cleaning up:
 
 - the full `live:preflight --pre-enable` and final `live:preflight` output;
-- the testnet evidence, the hard reset record, and the production bootstrap
+- the testnet evidence, the baseline cleanup record, and the production bootstrap
   evidence;
 - the signed go-live decision;
 - `deploy.log`, `.last-good`, and the running image tag;
