@@ -58,6 +58,7 @@ class ActivityRecorder
         'order.min_notional',
         'order.placement_uncertain',
         'order.rejected',
+        'order.sell_deferred',
         'orders.synced',
     ];
 

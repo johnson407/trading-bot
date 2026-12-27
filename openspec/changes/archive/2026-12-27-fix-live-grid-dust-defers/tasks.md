@@ -1,0 +1,25 @@
+# Tasks
+
+## 1. Plan-price disarm identity and legacy normalization
+
+- [x] 1.1 Make live fill reconciliation use the joined grid level's plan price as the fill's level-identity price, falling back to the order price when no grid level exists, and update the fill adapter/comments accordingly. Verify with strategy/runtime tests that a venue-rounded live fill disarms the plan-level level and that a later opposite-side fill at the paired rounded price re-arms it; run `cd engine && go test ./internal/strategy ./internal/runtime`.
+- [x] 1.2 Add legacy disarm normalization for live ticks: load active grid levels and cached symbol rules before `applyLiveFills`/`decide`, and normalize legacy `disarmed_levels` entries before fill application, pruning, or strategy evaluation. Map rounded keys and pairs to exactly one current plan-level price; when a key matches more than one current plan-level price, record every matching plan-level price as disarmed (never pick one or drop the entry); clear ambiguous pairs so neither paired fills nor pruning can re-arm the level, and leave unmatched or malformed entries unchanged; skip when active grid levels or rules are unavailable; and persist a changed state once through the tick's strategy-state persistence path even when no fill or strategy decision changes state. Verify with `cd engine && RUNTIME_TEST_DSN="<postgres test DSN>" go test ./internal/runtime -run 'Normalize'` covering rounded-key normalization before evaluation, idempotent second tick, ambiguous-key behavior, ambiguous-pair survival through dynamic/trailing recalculation and pruning, unmatched/malformed entries, and normalized-state persistence.
+- [x] 1.3 Update `docs/strategies.md`, `docs/engine.md`, and `docs/deployment.md` to describe plan-level disarm identity, automatic legacy normalization, ordering before evaluation, and rollback compatibility; verify the docs match the implemented behavior and run the affected docs fixture tests (`php artisan test --filter=LiveTradingDocsTest` for `docs/deployment.md`; `docs/strategies.md` has no fixture test, so verify its wording directly against the implementation; `RiskDocsTest` is covered by task 2.3).
+
+## 2. Capped-sell deferral classification and throttled warning
+
+- [x] 2.1 Track whether live sell quantity was reduced by the available-base cap; classify a positive capped sell below `min_amount` or `min_notional` as an expected deferral instead of adding to invalid-order skips, keep pending-sell quantity alignment, keep uncapped below-minimum sells as invalid orders, and keep zero caps silent. Verify with `cd engine && RUNTIME_TEST_DSN="<postgres test DSN>" go test ./internal/runtime -run 'Sell|Cap|Deferral'` that dust-capped sells create no `risk.invalid_order`, capped sells never exceed available base or venue precision, zero caps stay silent, and uncapped below-minimum intents still record invalid orders.
+- [x] 2.2 Add aggregated throttled `order.sell_deferred` warning activity for positive capped-sell deferrals (five-minute per-bot cooldown, `orders_deferred` count, per-reason breakdown, independent from `risk.invalid_order`), routing the write through an error-returning activity helper and releasing the cooldown reservation if the activity write fails. Verify with `cd engine && RUNTIME_TEST_DSN="<postgres test DSN>" go test ./internal/runtime -run 'SellDeferred|Deferral'` that one warning entry is created per window, repeats inside the window add none, cooldown expiry records a new entry, and write failure allows retry.
+- [x] 2.3 Update `docs/risk.md` and `docs/engine.md` for the deferral classification, `order.sell_deferred` warning activity, and invalid-order exclusion; verify `docs/risk.md` fixture expectations with `php artisan test --filter=RiskDocsTest`.
+- [x] 2.4 Add `order.sell_deferred` to `ActivityRecorder::ENGINE_TYPES`, include it in the `docs/alerts.md` non-alerting list, assert in `ActivityTypeBoundaryTest` that `ActivityRecorder::ENGINE_TYPES` contains `order.sell_deferred`, and keep the user-facing rejection case; verify with `php artisan test --filter=ActivityTypeBoundaryTest`.
+
+## 3. Integration verification
+
+- [x] 3.1 Run the full Go test suite with a PostgreSQL test database (`cd engine && RUNTIME_TEST_DSN="<postgres test DSN>" go test ./...`) and the full PHP suite per `AGENTS.md`, confirming all existing and new tests pass.
+- [x] 3.2 Validate the OpenSpec change with `openspec validate fix-live-grid-dust-defers --strict` and confirm spec/docs/test naming stays consistent.
+
+## Workflow follow-up
+
+- Release through the normal engine/app deploy and live canary flow; keep the live gate closed when required by the deployment runbook.
+- After deploy, verify the affected live bot stops emitting recurring critical `risk.invalid_order` events, emits throttled `order.sell_deferred` warning activity for dust inventory, keeps the filled level disarmed, and re-arms only after its paired level fills.
+- Archive the change after implementation and production verification satisfy the project review requirements.

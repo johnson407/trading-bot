@@ -6,7 +6,8 @@ import (
 )
 
 // ExecutionFillEvent adapts a shared execution fill to the strategy lifecycle
-// event. OrderPrice is the filled limit price used for disarm bookkeeping.
+// event. orderPrice is the level-identity price used for disarm bookkeeping:
+// the plan-level grid price for live fills, or the order limit price fallback.
 func ExecutionFillEvent(fill execution.Fill, orderPrice decimal.Decimal) FillEvent {
 	return FillEvent{
 		Side:              Side(fill.Side),

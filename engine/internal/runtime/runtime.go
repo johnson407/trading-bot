@@ -1485,6 +1485,36 @@ func (r *Runtime) recordInvalidOrderSkips(ctx context.Context, bot *Bot, skips *
 	}
 }
 
+// sellDeferrals aggregates expected capped-sell deferral reasons for one
+// placement attempt.
+type sellDeferrals struct {
+	reasons map[string]int
+	total   int
+}
+
+func (d *sellDeferrals) add(reason string) {
+	if d.reasons == nil {
+		d.reasons = map[string]int{}
+	}
+	d.reasons[reason]++
+	d.total++
+}
+
+// recordSellDeferrals writes at most one warning activity entry per bot per
+// cooldown window for capped live sells deferred below venue minimums.
+func (r *Runtime) recordSellDeferrals(ctx context.Context, bot *Bot, deferrals *sellDeferrals) {
+	if deferrals == nil || deferrals.total == 0 || !r.allowRiskEvent(bot.ID, "order.sell_deferred", riskEventCooldown) {
+		return
+	}
+
+	if err := r.activityErr(ctx, bot.UserID, bot.ID, "order.sell_deferred", "warning",
+		fmt.Sprintf("%d order(s) deferred: capped live sell quantity is below the venue minimum amount or notional.", deferrals.total),
+		map[string]any{"orders_deferred": deferrals.total, "reasons": deferrals.reasons},
+	); err != nil {
+		r.releaseRiskEvent(bot.ID, "order.sell_deferred")
+	}
+}
+
 // cacheFeedSymbols stores the dispatch snapshot's symbol set for FeedSymbols.
 func (r *Runtime) cacheFeedSymbols(symbols []string) {
 	r.feedSymbolsMu.Lock()
@@ -1530,8 +1560,15 @@ func (r *Runtime) FeedSymbols(ctx context.Context) ([]string, error) {
 }
 
 func (r *Runtime) activity(ctx context.Context, userID, botID int64, typ, severity, message string, context map[string]any) {
-	encoded, _ := json.Marshal(withTickCorrelation(ctx, context))
-	var err error
+	_ = r.activityErr(ctx, userID, botID, typ, severity, message, context)
+}
+
+func (r *Runtime) activityErr(ctx context.Context, userID, botID int64, typ, severity, message string, context map[string]any) error {
+	encoded, err := json.Marshal(withTickCorrelation(ctx, context))
+	if err != nil {
+		r.logger.Error("encode activity context failed", "type", typ, "error_type", fmt.Sprintf("%T", err))
+		return err
+	}
 	if r.commandStore != nil {
 		err = r.commandStore.RecordActivity(ctx, userID, botID, typ, severity, message, encoded)
 	} else {
@@ -1543,7 +1580,10 @@ func (r *Runtime) activity(ctx context.Context, userID, botID int64, typ, severi
 	}
 	if err != nil {
 		r.logger.Error("record activity failed", "type", typ, "bot_id", botID, "error_type", fmt.Sprintf("%T", err))
+		return err
 	}
+
+	return nil
 }
 
 func (r *Runtime) riskEvent(ctx context.Context, userID, botID int64, typ, severity, message string, context map[string]any) error {

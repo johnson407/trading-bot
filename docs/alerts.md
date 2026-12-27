@@ -54,6 +54,7 @@ visible in the activity feed:
 - `order.min_amount`
 - `order.min_notional`
 - `order.level_missing`
+- `order.sell_deferred`
 - routine order, fill, balance, and bot lifecycle events
 
 ### Deduplication

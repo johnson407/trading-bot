@@ -259,8 +259,9 @@ type OrderIntent struct {
 // FillEvent mirrors App\Domain\Strategy\ValueObjects\FillEvent.
 //
 // Price is the execution price, which may differ from the order's limit price
-// when the market gaps through it. OrderPrice identifies the filled level and
-// is used for disarm bookkeeping; it falls back to Price when zero.
+// when the market gaps through it. OrderPrice identifies the filled level at
+// plan precision and is used for disarm bookkeeping; it falls back to Price
+// when zero.
 type FillEvent struct {
 	Side              Side
 	Price             decimal.Decimal

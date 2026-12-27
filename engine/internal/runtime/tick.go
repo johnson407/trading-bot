@@ -364,6 +364,19 @@ func (r *Runtime) tickBot(ctx context.Context, botID int64) (retErr error) {
 	}
 	stateBefore := state
 
+	var active *gridState
+	if snapshot != nil {
+		active = snapshot.Grid
+	} else {
+		active, err = r.activeGrid(ctx, bot.ID)
+		if err != nil {
+			return err
+		}
+	}
+	if bot.live() {
+		state = r.normalizeLiveDisarmState(ctx, bot, state, active)
+	}
+
 	impl, err := resolveStrategy(bot.StrategyKey)
 	if err != nil {
 		return r.tickFailure(ctx, stats, bot, err)
@@ -402,15 +415,6 @@ func (r *Runtime) tickBot(ctx context.Context, botID int64) (retErr error) {
 	}
 	decision.Stop = decision.Stop || liveStop
 
-	var active *gridState
-	if snapshot != nil {
-		active = snapshot.Grid
-	} else {
-		active, err = r.activeGrid(ctx, bot.ID)
-		if err != nil {
-			return err
-		}
-	}
 	gridAfter, replaced, err := r.syncGrid(ctx, bot, decision.Levels, active, stats)
 	if err != nil {
 		return err
@@ -1031,10 +1035,12 @@ type liveFill struct {
 	ClientOrderID  string
 	Side           string
 	Price          decimal.Decimal
-	OrderPrice     decimal.Decimal
-	Quantity       decimal.Decimal
-	Fee            decimal.Decimal
-	Sequence       *int
+	// OrderPrice is the fill's level identity: the joined grid level's
+	// plan-level price, falling back to the persisted order price.
+	OrderPrice decimal.Decimal
+	Quantity   decimal.Decimal
+	Fee        decimal.Decimal
+	Sequence   *int
 }
 
 // unappliedLiveFills returns exchange fills that were reconciled into
@@ -1043,7 +1049,7 @@ type liveFill struct {
 func (r *Runtime) unappliedLiveFills(ctx context.Context, botID int64) ([]liveFill, error) {
 	rows, err := r.db.Query(ctx,
 		`SELECT f.id, f.exchange_fill_id, COALESCE(o.client_order_id, ''), f.side,
-		        f.price::text, o.price::text, f.quantity::text, COALESCE(f.fee::text, '0'), gl.sequence
+		        f.price::text, COALESCE(gl.price, o.price)::text, f.quantity::text, COALESCE(f.fee::text, '0'), gl.sequence
 		 FROM fills f
 		 JOIN orders o ON o.id = f.order_id
 		 LEFT JOIN grid_levels gl ON gl.id = o.grid_level_id
