@@ -407,7 +407,7 @@ The engine SHALL NOT place orders on a tick when it cannot read account realized
 
 ### Requirement: Deduplicated invalid-order risk events
 
-Repeated invalid orders for the same bot during one placement attempt SHALL be recorded as at most one `risk.invalid_order` event with `orders_skipped` and a `reasons` breakdown. Repeats inside the cooldown window SHALL NOT create additional events while the bot remains running.
+Invalid-order risk events SHALL exclude expected deferrals, including a live sell capped below venue minimums. Repeated invalid orders for the same bot during one placement attempt SHALL be recorded as at most one `risk.invalid_order` event with `orders_skipped` and a `reasons` breakdown. Repeats inside the cooldown window SHALL NOT create additional events while the bot remains running.
 
 #### Scenario: Aggregate invalid orders in one tick
 
@@ -433,6 +433,11 @@ Repeated invalid orders for the same bot during one placement attempt SHALL be r
 
 - **WHEN** writing the aggregated invalid-order event fails
 - **THEN** the cooldown reservation is released so a later attempt can record the event
+
+#### Scenario: Expected capped-sell deferrals are excluded
+
+- **WHEN** a live sell is skipped only because its capped quantity falls below the venue minimum amount or notional
+- **THEN** the skip is not counted in `risk.invalid_order` and does not create that critical event
 
 ### Requirement: Deduplicated blocked-order risk events
 
@@ -644,7 +649,7 @@ Changing the credential bound to a live bot SHALL be rejected unless the bot is 
 
 ### Requirement: Live sell quantity bounds
 
-A live sell SHALL be capped to the lesser of local unreserved base after fees and venue free base minus sells placed earlier in the batch, floored to venue step, and skipped below minimums; unreadable venue balance defers sells without submitting a sell.
+A live sell SHALL be capped to the lesser of local unreserved base after fees and venue free base minus sells placed earlier in the batch, floored to venue step, and skipped below minimums; unreadable venue balance defers sells without submitting a sell. A capped sell with a positive quantity skipped below venue minimums is an expected deferral recorded as throttled warning activity, not a critical invalid order; a cap that rounds to zero remains a silent deferral.
 
 #### Scenario: Cap an oversized live sell
 
@@ -653,8 +658,33 @@ A live sell SHALL be capped to the lesser of local unreserved base after fees an
 
 #### Scenario: Skip a live sell below venue minimums
 
-- **WHEN** a capped live sell quantity falls below the venue minimum amount or notional
-- **THEN** no sell is submitted and no rejected order is created
+- **WHEN** a capped live sell quantity is positive but falls below the venue minimum amount or notional
+- **THEN** no sell is submitted, no rejected order is created, and no critical `risk.invalid_order` event is recorded
+
+#### Scenario: Capped sell rounded to zero stays silent
+
+- **WHEN** the available-base cap floors a live sell quantity to zero
+- **THEN** no sell is submitted, no rejected order is created, no `risk.invalid_order` event is recorded, and no `order.sell_deferred` activity entry is recorded
+
+#### Scenario: Throttle capped-sell deferral activity
+
+- **WHEN** positive capped live sells continue to be deferred below venue minimums across ticks inside the deferral cooldown window
+- **THEN** one aggregated warning `order.sell_deferred` activity entry is recorded for the window with the deferred count and reasons, and later deferrals inside the window add no additional entry
+
+#### Scenario: Deferral cooldown expiry records a new entry
+
+- **WHEN** the deferral cooldown window has elapsed and positive capped live sells are still being deferred below venue minimums
+- **THEN** a new aggregated warning `order.sell_deferred` activity entry is recorded
+
+#### Scenario: Failed deferral activity write allows a retry
+
+- **WHEN** writing the aggregated `order.sell_deferred` activity entry fails
+- **THEN** the cooldown reservation is released so a later attempt can record the warning
+
+#### Scenario: Uncapped sell below minimums remains invalid
+
+- **WHEN** a live sell intent whose quantity was not reduced by the inventory cap is already below the venue minimum amount or notional
+- **THEN** the skip remains an invalid order counted toward `risk.invalid_order`
 
 #### Scenario: Unreadable venue balance defers sells
 

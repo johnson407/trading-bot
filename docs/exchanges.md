@@ -286,6 +286,8 @@ or live suite.
 CCXT values are normalized to plain decimal strings before they enter the
 domain, including very small floats that PHP would otherwise render in
 scientific notation. Before an order is placed, price and quantity are rounded
-to the market's price and amount precision; orders below the exchange minimum
-amount or minimum notional are not sent and record an `order.min_amount` or
-`order.min_notional` risk event.
+to the market's price and amount precision. Orders below the exchange minimum
+amount or minimum notional are not sent: invalid-order skips aggregate into
+`risk.invalid_order`, while a live sell capped by available base inventory below
+the venue minimums is an expected deferral recorded as throttled
+`order.sell_deferred` warning activity instead.

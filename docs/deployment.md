@@ -148,6 +148,17 @@ on its next tick; keep affected bots stopped or kill-switched until the forward
 image is redeployed, then rebuild or reset the grid (paper bots may reconcile)
 before resuming.
 
+Releases that change live disarm bookkeeping need no database migration or
+manual grid reset. Deploy the engine normally; on the first live tick after
+restart, the engine normalizes legacy venue-rounded `disarmed_levels` keys and
+paired prices to the active grid's plan prices using the cached symbol rules
+before applying pending fills, pruning disarmed levels, or evaluating the
+strategy. The normalized state is persisted once. If symbol rules or active grid
+levels are unavailable, normalization is skipped for that tick without failing
+trading. Rolling back to the previous engine is compatible with normalized
+plan-price keys; the old engine may write venue-rounded keys again, which a
+later forward deploy normalizes.
+
 ## Live-trading preflight
 
 Live trading is disabled by default. The production gate, the pre-deploy rule,

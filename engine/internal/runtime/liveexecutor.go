@@ -142,6 +142,7 @@ func (e *LiveExecutor) place(ctx context.Context, r *Runtime, bot *Bot, active *
 	positionLimitSkips := 0
 	projectedNotional := ""
 	skips := &orderSkips{}
+	deferrals := &sellDeferrals{}
 	var baseBalance decimal.Decimal
 	baseBalanceLoaded := false
 	baseBalanceFailed := false
@@ -149,6 +150,7 @@ func (e *LiveExecutor) place(ctx context.Context, r *Runtime, bot *Bot, active *
 	defer func() {
 		r.recordPositionLimitSkips(ctx, bot, positionLimitSkips, projectedNotional)
 		r.recordInvalidOrderSkips(ctx, bot, skips)
+		r.recordSellDeferrals(ctx, bot, deferrals)
 	}()
 placementLoop:
 	for _, intent := range intents {
@@ -186,6 +188,7 @@ placementLoop:
 			continue
 		}
 
+		cappedByInventory := false
 		if intent.Side == strategy.SideSell {
 			localAvailable := bot.Base.Sub(reservedSell)
 			if localAvailable.IsNegative() {
@@ -228,6 +231,7 @@ placementLoop:
 			}
 			if capped.LessThan(intent.Quantity) {
 				intent.Quantity = capped
+				cappedByInventory = true
 			}
 			if !intent.Quantity.IsPositive() {
 				if err := e.touchPendingSellQuantity(ctx, bot, active, intent, intent.Quantity); err != nil {
@@ -242,6 +246,10 @@ placementLoop:
 				if err := e.touchPendingSellQuantity(ctx, bot, active, intent, intent.Quantity); err != nil {
 					return placed, err
 				}
+				if cappedByInventory {
+					deferrals.add("below_min_amount")
+					continue
+				}
 			}
 			skips.add("below_min_amount")
 			continue
@@ -250,6 +258,10 @@ placementLoop:
 			if intent.Side == strategy.SideSell {
 				if err := e.touchPendingSellQuantity(ctx, bot, active, intent, intent.Quantity); err != nil {
 					return placed, err
+				}
+				if cappedByInventory {
+					deferrals.add("below_min_notional")
+					continue
 				}
 			}
 			skips.add("below_min_notional")

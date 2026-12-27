@@ -26,6 +26,7 @@ type fakeLiveStore struct {
 	existing        *intentOrder
 	touchQuantities []decimal.Decimal
 	openOrders      []openOrder
+	levelIDs        map[int]int64
 }
 
 func (s *fakeLiveStore) LatestIntentOrder(context.Context, int64, int64, strategy.OrderIntent) (*intentOrder, error) {
@@ -45,8 +46,12 @@ func (s *fakeLiveStore) PersistLiveIntent(_ context.Context, _ *Bot, _ *gridStat
 
 func (s *fakeLiveStore) LivePlacementAllowed(context.Context, int64) (bool, error) { return true, nil }
 
-func (s *fakeLiveStore) GridLevelID(context.Context, int64, int) (int64, bool, error) {
-	return 0, false, nil
+func (s *fakeLiveStore) GridLevelID(_ context.Context, _ int64, sequence int) (int64, bool, error) {
+	id, ok := s.levelIDs[sequence]
+	if !ok {
+		return 0, false, nil
+	}
+	return id, true, nil
 }
 
 func (s *fakeLiveStore) TouchPendingOrder(_ context.Context, _ int64, quantity decimal.Decimal) error {
@@ -121,6 +126,7 @@ type parityClient struct {
 	balanceErr error
 	lookupErr  error
 	openOrders []exchange.Order
+	rulesCalls int
 }
 
 func (c *parityClient) Exchange() string { return "binance" }
@@ -162,6 +168,8 @@ func (c *parityClient) OrderTrades(context.Context, string, string) ([]exchange.
 }
 
 func (c *parityClient) Rules(context.Context, string) (exchange.Rules, error) {
+	c.rulesCalls++
+
 	return exchange.Rules{Symbol: "BTC/USDT", MinAmount: decimal.MustParse("0.0001"), MinNotional: decimal.MustParse("1"), PricePrecision: 2, AmountPrecision: 4}, nil
 }
 
