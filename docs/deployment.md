@@ -240,7 +240,7 @@ the drill `.env` and any `.env.bak`, and write a fresh production `.env` from th
 maintained NAS production template (not a copy of the drill `.env`). Restore or
 omit every testnet override: production `ENGINE_MARKET_DATA_WS_URL` and
 `ENGINE_MARKET_DATA_REST_URL`, `APP_ENV=production`, and production `APP_URL`.
-Email delivery is optional when an external log watcher is the alert channel.
+Email delivery is optional when the managed alert watcher is the alert channel.
 Generate a new `APP_KEY` once, set the NAS `.env` to
 mode `600`, owned by the SSH operator `johnson-admin` (the QTS `admin` poll must
 also be able to read it, as root or through an ACL), and set:
@@ -326,9 +326,12 @@ go-live decision.
   `APP_URL` to the public `https://` URL. A private-LAN deployment may use plain
   HTTP when `APP_URL` is a private or loopback address and the port is not
   exposed publicly; the preflight accepts that case.
-- Run an external log watcher that tails the application log for critical
-  `AlertMail` output and notifies the operator. `MAIL_MAILER=log` is acceptable
-  when that watcher is the alert channel; SMTP is optional.
+- Run the managed alert watcher from `/share/Docker/trading-bot/alert-watch.sh`
+  once per minute. It reads the application log from a durable byte offset,
+  appends critical `AlertMail` output to `/share/Docker/trading-bot-alerts.log`,
+  catches up after reboots and container replacements, and exposes
+  `sudo ./alert-watch.sh --check`. `MAIL_MAILER=log` is acceptable when that
+  watcher is the alert channel; SMTP is optional.
 - Create exchange keys for spot trading only, with withdrawals disabled.
 - Add an exchange-side IP allowlist for the NAS egress address.
 - Keep the NAS `.env` at mode `600`; mode `644` is only for the local Docker
@@ -346,19 +349,27 @@ examples use `/share/Docker/trading-bot`:
 /share/Docker/trading-bot/
 ├── docker-compose.prod.yml   # reference copy of the repository file
 ├── deploy.sh                 # outbound deploy script
+├── alert-watch.sh            # once-per-minute alert catch-up watcher
 ├── .env                      # secrets and runtime configuration, mode 600
 ├── .docker/                  # registry credential, mode 700/600
 ├── .desired-tag              # optional pin; absent means latest
 ├── .last-good                # last fully healthy tag and image IDs
 ├── .hold                     # failed image ID to skip
+├── .alert-watch-state        # watcher log inode and byte offset
+├── .alert-watch-heartbeat    # last successful watcher run, epoch seconds
+├── .alert-watch.lock/        # watcher single-instance lock
 └── deploy.log                # deployment log, capped near 1 MB
 ```
 
-The script resolves its state relative to its own directory and does not need the
-repository. The compose file is the reference version from the repository; update
-the NAS copy manually when infrastructure changes. Compose project volumes are
-named `app-storage`, `postgres-data`, and `redis-data` inside the project
-namespace (for example, `trading-bot_app-storage`).
+The scripts resolve their state relative to their own directory and do not need
+the repository. The alerts output log stays at
+`/share/Docker/trading-bot-alerts.log` and keeps its existing lines; the watcher
+only appends new `ALERT_MAIL Subject: ...` lines to it. The old manual
+`/share/Docker/trading-bot-alert-watch.sh` loop is retired. The compose file is
+the reference version from the repository; update the NAS copy manually when
+infrastructure changes. Compose project volumes are named `app-storage`,
+`postgres-data`, and `redis-data` inside the project namespace (for example,
+`trading-bot_app-storage`).
 
 The compose stack publishes only the Nginx port (`APP_PORT`, default `8000`).
 PostgreSQL and Redis are internal. Application storage is shared read-only with
@@ -366,16 +377,16 @@ Nginx so public uploads work.
 
 ## First installation
 
-1. Create the directory and copy the two runtime files. In each NAS shell, put
+1. Create the directory and copy the runtime files. In each NAS shell, put
    Container Station's Docker binary on `PATH` first:
 
    ```sh
    export PATH="/share/CACHEDEV2_DATA/.qpkg/container-station/bin:$PATH"
    ssh johnson-admin@192.168.88.150 'mkdir -p /share/Docker/trading-bot'
-   scp docker-compose.prod.yml deploy/qnap/deploy.sh \
+   scp docker-compose.prod.yml deploy/qnap/deploy.sh deploy/qnap/alert-watch.sh \
        johnson-admin@192.168.88.150:/share/Docker/trading-bot/
    ssh johnson-admin@192.168.88.150 \
-       'chmod 755 /share/Docker/trading-bot/deploy.sh'
+       'chmod 755 /share/Docker/trading-bot/deploy.sh /share/Docker/trading-bot/alert-watch.sh'
    ```
 
 2. Create `.env` on the NAS. Never commit it or bake it into an image. Start from
@@ -501,10 +512,10 @@ Nginx so public uploads work.
        tail -n 50 storage/logs/laravel.log
    ```
 
-   The `log` mailer is acceptable while live trading is enabled when an external
-   log watcher tails the application log and alerts the operator on critical
-   `AlertMail` output. SMTP is optional. Keep the watcher running before the
-   gate is enabled.
+   The `log` mailer is acceptable while live trading is enabled when the managed
+   alert watcher reads the application log and alerts the operator on critical
+   `AlertMail` output. SMTP is optional. Keep the watcher scheduled and
+   `sudo ./alert-watch.sh --check` passing before the gate is enabled.
 
    Alternatively, create a verified account explicitly:
 
@@ -547,6 +558,58 @@ Nginx so public uploads work.
    persist `/etc/config/crontab`, use the QTS scheduled-task UI or an
    `autorun.sh` entry with the same command. Confirm the entry survives a reboot.
 
+9. Install the alert watcher. It reads `storage/logs/laravel.log` through
+   `docker compose -f docker-compose.prod.yml exec -T app`, so the `app`
+   container must be healthy first. Stop any old manual watcher before enabling
+   the scheduled one:
+
+   ```sh
+   ps w | grep '[t]rading-bot-alert-watch.sh'
+   # Stop any PID shown above, then confirm no output remains:
+   # kill <pid>
+   ```
+
+   Baseline the new watcher against the current log end, then confirm the state
+   file and heartbeat exist and the existing alerts log was not rewritten:
+
+   ```sh
+   cd /share/Docker/trading-bot
+   sudo ./alert-watch.sh
+   test -s .alert-watch-state
+   test -s .alert-watch-heartbeat
+   tail -n 5 /share/Docker/trading-bot-alerts.log
+   ```
+
+   Add the once-per-minute catch-up to `/etc/config/crontab` and sync the active
+   spool the same way as the five-minute deploy poll:
+
+   ```cron
+   * * * * * cd /share/Docker/trading-bot && ./alert-watch.sh >/dev/null 2>&1
+   ```
+
+   ```sh
+   sudo sh -c 'echo "* * * * * cd /share/Docker/trading-bot && ./alert-watch.sh >/dev/null 2>&1" >> /etc/config/crontab'
+   sudo cp /etc/config/crontab /tmp/cron/crontabs/admin
+   sudo chown 0:0 /tmp/cron/crontabs/admin
+   sudo chmod 600 /tmp/cron/crontabs/admin
+   sudo /etc/init.d/crond.sh restart
+   grep alert-watch /etc/config/crontab
+   grep alert-watch /tmp/cron/crontabs/admin
+   ```
+
+   Wait one minute, then verify the scheduled run passes the health check:
+
+   ```sh
+   sleep 60
+   sudo ./alert-watch.sh --check
+   ```
+
+   The watcher reads from a durable byte offset, so a failed `exec` or an `app`
+   container replacement during a deploy leaves the position unchanged and the
+   next run catches up. It holds a single-instance lock and baselines only on the
+   first successful run; if the baseline fails, no state is written, so retry
+   it before adding the cron entry.
+
 ## Routine operation
 
 Push a tested commit to `main`. The `tests` job must pass, then
@@ -567,6 +630,24 @@ already matches the running application and all seven services are healthy, the
 poll exits without pulling or restarting. Successful deployments prune dangling
 images; tagged images and named volumes are preserved.
 
+### Alert watcher health
+
+The alert watcher runs once per minute from cron and appends critical
+`AlertMail` subjects to `/share/Docker/trading-bot-alerts.log` without replaying
+older alerts. Check it after reboots, deployments, and app container
+replacements:
+
+```sh
+cd /share/Docker/trading-bot
+sudo ./alert-watch.sh --check
+sudo ./alert-watch.sh          # safe manual catch-up; the lock prevents overlap
+tail -n 20 /share/Docker/trading-bot-alerts.log
+```
+
+`--check` exits zero only when a successful run is recent (within 180 seconds by
+default). The scheduled run and a manual run use the same durable offset. Use
+`sudo` because cron-created state and heartbeat files may be root-owned.
+
 ## State files and operator commands
 
 | State | Meaning |
@@ -576,6 +657,10 @@ images; tagged images and named volumes are preserved.
 | `.hold` | Application image ID that failed health checks. The same image is skipped until a different image is desired or the hold is cleared. |
 | `.env` | Runtime environment. `IMAGE_TAG` must match `.desired-tag` after a pin, rollback, or `--use-latest`, because direct Compose commands read it. |
 | `deploy.log`, `.deploy.lockfile` | Poll log and single-instance lock. Once the poll has run, these and the other state files may be root-owned. |
+| `.alert-watch-state` | Application log inode and byte offset last consumed by the alert watcher. |
+| `.alert-watch-heartbeat` | Last successful watcher run in epoch seconds; `alert-watch.sh --check` reads it. |
+| `.alert-watch.lock/` | Watcher single-instance lock directory with the owner PID. |
+| `/share/Docker/trading-bot-alerts.log` | Append-only critical alert notifications (`ALERT_MAIL Subject: ...`); keep existing lines. |
 
 ```sh
 sudo ./deploy.sh sha-<commit>   # pin and deploy an immutable tag
@@ -674,6 +759,8 @@ storage or raise `max-size`/`max-file` together with the host disk budget.
 | Rollback cannot find images | The previous image was pruned. Deploy a known-good SHA pin and rebuild if necessary. |
 | Compose v1 only | The script automatically uses `docker-compose`; confirm the file syntax is compatible. |
 | Cron does not run | Check `crontab -l`, the QTS scheduled-task UI, and `deploy.log`; ensure the account can access Docker. |
+| `alert-watch.sh --check` reports no heartbeat or stale | Confirm the `* * * * *` cron entry and `/tmp/cron/crontabs/admin` sync, check `app` is healthy, then run `sudo ./alert-watch.sh` and inspect stderr/state; the next scheduled run retries after any failed read. |
+| No new line in `trading-bot-alerts.log` after a critical alert | Run `sudo ./alert-watch.sh --check` and a manual catch-up, confirm `.alert-watch-state` points before the alert in `storage/logs/laravel.log`, and verify non-critical mail is ignored. |
 
 Docker access is effectively root-equivalent. Use a dedicated NAS account for
 the cron where practical; otherwise document the admin identity. Registry
@@ -690,7 +777,14 @@ exchange credentials in the compose file or an image.
 - [ ] `/up` and `/login` respond.
 - [ ] The production database contains no development rows.
 - [ ] The first account can log in.
-- [ ] `crontab -l` shows the five-minute poll and survives a reboot.
+- [ ] The old manual `/share/Docker/trading-bot-alert-watch.sh` loop is stopped,
+      `/share/Docker/trading-bot/alert-watch.sh` is executable, and
+      `.alert-watch-state` and `.alert-watch-heartbeat` exist after baseline.
+- [ ] `crontab -l` shows the five-minute deploy poll and the once-per-minute
+      `alert-watch.sh` entry, the spool matches, and both survive a reboot.
+- [ ] After a reboot and after an app container replacement,
+      `sudo ./alert-watch.sh --check` exits zero and a critical alert logged
+      during the outage appears once in `/share/Docker/trading-bot-alerts.log`.
 - [ ] After the first poll, manual `deploy.sh` commands use the poll/root
       identity (`sudo ./deploy.sh ...`), so root-owned state files and
       `.deploy.lockfile` remain writable.

@@ -297,9 +297,11 @@ service.
 - [ ] `live:preflight --pre-enable` is not used to prove the open drill gate; the
       scheduler heartbeat check is verified with the runbook's preflight and
       `alerts:check-engine-heartbeat`.
-- [ ] An external log watcher is running and alerts the operator on critical
-      `AlertMail` output in the application log. Email delivery is not required;
-      the watched log is the alert channel.
+- [ ] The managed alert watcher `/share/Docker/trading-bot/alert-watch.sh` is
+      scheduled once per minute from `/etc/config/crontab` with the active spool
+      synced, `sudo ./alert-watch.sh --check` exits zero, and critical
+      `AlertMail` output is appended to `/share/Docker/trading-bot-alerts.log`.
+      Email delivery is not required; the watched log is the alert channel.
 - [ ] The evidence bundle is outside the Compose project and volume path and has
       room for logs and exports (`df -h`).
 - [ ] `free -m` and `docker stats --no-stream` leave at least 1 GB free. Do not
@@ -528,10 +530,14 @@ Copy the drill evidence out first; it lives outside the stack path.
 cd /share/Docker/trading-bot
 docker compose -f docker-compose.prod.yml down -v
 rm -f .env .env.bak
+rm -f .alert-watch-state .alert-watch-heartbeat
+rm -rf .alert-watch.lock
 ```
 
 `down -v` removes the named PostgreSQL, Redis, and application-storage volumes.
-If you remove volumes explicitly, remove the resolved
+Removing `.alert-watch-state` forces a clean watcher baseline against the fresh
+application log so an old inode/offset cannot skip early startup entries. If
+you remove volumes explicitly, remove the resolved
 PostgreSQL/Redis/application-storage volumes and their database. Do not preserve
 drill data.
 
@@ -554,8 +560,9 @@ ENGINE_MARKET_DATA_REST_URL=https://api.binance.com
 ```
 
 Set the production database values, Redis values, and engine internal token. The
-application may keep `MAIL_MAILER=log`; an external log watcher is the alert
-channel. Generate a new `APP_KEY` once with `openssl` on the NAS host; the stack
+application may keep `MAIL_MAILER=log`; the managed alert watcher
+(`/share/Docker/trading-bot/alert-watch.sh` with `sudo ./alert-watch.sh --check`)
+is the alert channel. Generate a new `APP_KEY` once with `openssl` on the NAS host; the stack
 is down, so `php artisan` is not available unless you run it in a temporary
 container:
 
@@ -639,7 +646,7 @@ exists, so its result belongs in the separate preflight record below.
 | `APP_ENV` | `production` |
 | `APP_URL` | Actual production URL; HTTPS for public access, private-LAN HTTP allowed |
 | `IMAGE_TAG` / running image | `sha-<commit>` and the running image ID |
-| Alert watcher | External log watcher running; email delivery not required |
+| Alert watcher | `alert-watch.sh` scheduled once per minute, `--check` passing, durable offset state present; email delivery not required |
 | Notes | Any deviation |
 
 ### Production bootstrap

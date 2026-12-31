@@ -104,6 +104,12 @@ jobs:
       - name: Run tests
         run: composer test
 
+      - name: Run QNAP shell tests
+        run: |
+          mkdir -p /tmp/opencode
+          sh deploy/qnap/test.sh
+          sh deploy/qnap/test-alert-watch.sh
+
       - name: Run Go engine tests
         working-directory: engine
         env:

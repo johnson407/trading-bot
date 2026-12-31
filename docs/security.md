@@ -128,9 +128,12 @@ Evidence: `tests/Feature/RateLimitTest.php`.
   `APP_URL` to the public `https://` URL. A private-LAN deployment may use
   plain HTTP when `APP_URL` is a private or loopback address and the port is not
   exposed publicly; the live preflight accepts that case and blocks public HTTP.
-- [ ] Critical alerts reach the operator through the external log watcher. The
-  watcher tails the application log for `AlertMail` output; `MAIL_MAILER=log` is
-  acceptable when that watcher is the alert channel. SMTP is optional.
+- [ ] Critical alerts reach the operator through the managed alert watcher. The
+  watcher `/share/Docker/trading-bot/alert-watch.sh` runs once per minute from
+  cron, reads the application log from a durable offset, appends critical
+  `AlertMail` output to `/share/Docker/trading-bot-alerts.log`, and passes
+  `sudo ./alert-watch.sh --check`; `MAIL_MAILER=log` is acceptable when that
+  watcher is the alert channel. SMTP is optional.
 - [x] `docker/nginx/default.conf` proxies only the application and exposes the
   health endpoints. `GET /health/engine` reports the Go engine heartbeat as
   informational JSON (503 when stale); it never pauses bots or cancels orders.
