@@ -35,10 +35,10 @@ func (o Order) Remaining() decimal.Decimal {
 	return o.Quantity.Sub(o.FilledQuantity)
 }
 
-// Fill is a completed execution. Fee is the venue-reported fee; QuoteFee is
-// the quote-equivalent fee applied to portfolio accounting. Paper and replay
-// set QuoteFee equal to Fee. The live adapter sets QuoteFee to zero for a fee
-// denominated outside the quote asset, preserving the current live rule.
+// Fill is a completed execution. Fee is the venue-reported fee; QuoteFee and
+// BaseFee are the quote- and base-asset fee amounts applied to portfolio
+// accounting. Paper and replay set QuoteFee equal to Fee. A fee in a third
+// asset is recorded on Fee/FeeCurrency only and leaves both fee fields zero.
 type Fill struct {
 	ClientOrderID string
 	Side          Side
@@ -47,6 +47,7 @@ type Fill struct {
 	Fee           decimal.Decimal
 	FeeCurrency   string
 	QuoteFee      decimal.Decimal
+	BaseFee       decimal.Decimal
 	LevelSequence *int
 }
 
@@ -59,8 +60,10 @@ type Portfolio struct {
 	Fees         decimal.Decimal
 }
 
-// Apply updates the portfolio with one fill. Only QuoteFee changes quote
-// inventory, realized profit and loss, and fees paid.
+// Apply updates the portfolio with one fill. Quote fees reduce quote inventory;
+// base fees reduce base inventory and are reflected in realized P&L using
+// fill-price value on buys and average-entry cost on sells. Fees paid records
+// the quote-equivalent fee at fill price.
 func (p *Portfolio) Apply(fill Fill) error {
 	p.Base = zeroOrValue(p.Base)
 	p.Quote = zeroOrValue(p.Quote)
@@ -71,14 +74,23 @@ func (p *Portfolio) Apply(fill Fill) error {
 	fill.Price = zeroOrValue(fill.Price)
 	fill.Quantity = zeroOrValue(fill.Quantity)
 	fill.QuoteFee = zeroOrValue(fill.QuoteFee)
+	fill.BaseFee = zeroOrValue(fill.BaseFee)
 
 	notional := fill.Price.Mul(fill.Quantity)
+	baseFeeValue := fill.BaseFee.Mul(fill.Price)
 
 	switch fill.Side {
 	case SideBuy:
-		newBase := p.Base.Add(fill.Quantity)
+		receivedBase := fill.Quantity.Sub(fill.BaseFee)
+		if !receivedBase.IsPositive() {
+			return fmt.Errorf("cannot apply buy of %s base units with a %s base fee", fill.Quantity.String(), fill.BaseFee.String())
+		}
+		newBase := p.Base.Add(receivedBase)
+		if newBase.IsNegative() {
+			return fmt.Errorf("cannot apply buy: resulting base inventory would be negative")
+		}
 		if newBase.IsPositive() {
-			average, err := p.Base.Mul(p.AverageEntry).Add(notional).Div(newBase)
+			average, err := p.Base.Mul(p.AverageEntry).Add(fill.Price.Mul(receivedBase)).Div(newBase)
 			if err != nil {
 				return err
 			}
@@ -86,13 +98,14 @@ func (p *Portfolio) Apply(fill Fill) error {
 		}
 		p.Base = newBase
 		p.Quote = p.Quote.Sub(notional).Sub(fill.QuoteFee)
-		p.RealizedPnL = p.RealizedPnL.Sub(fill.QuoteFee)
+		p.RealizedPnL = p.RealizedPnL.Sub(fill.QuoteFee).Sub(baseFeeValue)
 	case SideSell:
-		if fill.Quantity.GreaterThan(p.Base) {
-			return fmt.Errorf("cannot sell %s base units; only %s available", fill.Quantity.String(), p.Base.String())
+		disposal := fill.Quantity.Add(fill.BaseFee)
+		if disposal.GreaterThan(p.Base) {
+			return fmt.Errorf("cannot sell %s base units plus %s base fee; only %s available", fill.Quantity.String(), fill.BaseFee.String(), p.Base.String())
 		}
-		p.RealizedPnL = p.RealizedPnL.Add(fill.Price.Sub(p.AverageEntry).Mul(fill.Quantity)).Sub(fill.QuoteFee)
-		p.Base = p.Base.Sub(fill.Quantity)
+		p.RealizedPnL = p.RealizedPnL.Add(fill.Price.Sub(p.AverageEntry).Mul(fill.Quantity)).Sub(fill.QuoteFee).Sub(p.AverageEntry.Mul(fill.BaseFee))
+		p.Base = p.Base.Sub(disposal)
 		p.Quote = p.Quote.Add(notional).Sub(fill.QuoteFee)
 		if p.Base.IsZero() {
 			p.AverageEntry = decimal.Zero()
@@ -101,7 +114,7 @@ func (p *Portfolio) Apply(fill Fill) error {
 		return ErrInvalidSide
 	}
 
-	p.Fees = p.Fees.Add(fill.QuoteFee)
+	p.Fees = p.Fees.Add(fill.QuoteFee).Add(baseFeeValue)
 
 	return nil
 }

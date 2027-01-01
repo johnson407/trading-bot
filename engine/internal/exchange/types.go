@@ -53,6 +53,18 @@ type Order struct {
 	UpdatedAt       time.Time
 }
 
+// Trade is a normalized venue trade/fill for one order.
+type Trade struct {
+	TradeID     string
+	OrderID     string
+	Side        Side
+	Price       decimal.Decimal
+	Quantity    decimal.Decimal
+	Fee         *decimal.Decimal
+	FeeCurrency string
+	TradedAt    time.Time
+}
+
 // Balance is a normalized asset balance.
 type Balance struct {
 	Asset string
@@ -92,6 +104,7 @@ type Client interface {
 	Order(ctx context.Context, symbol, exchangeOrderID string) (Order, error)
 	OrderByClientID(ctx context.Context, symbol, clientOrderID string) (Order, error)
 	OpenOrders(ctx context.Context, symbol string) ([]Order, error)
+	OrderTrades(ctx context.Context, symbol, exchangeOrderID string) ([]Trade, error)
 	Rules(ctx context.Context, symbol string) (Rules, error)
 	Balances(ctx context.Context) ([]Balance, error)
 }

@@ -130,12 +130,20 @@ Feature tests: `tests/Feature/ExchangeAccountSnapshotEndpointTest.php`,
 
 Every fill records a fee currency derived from the traded pair. Paper fills use
 the bot's quote asset, so a `BNB/BTC` paper fill records its fee in `BTC`. Live
-fills preserve an asset reported by the exchange, including a third asset such
-as `BNB`, and use the bot's quote asset when the exchange reports a commission
-amount without an asset or omits the fill-level detail. When neither a reported
-fee asset nor a canonical bot symbol is available, mapping fails closed instead
-of assuming `USDT`. A fee is charged against quote inventory and realized P&L
-only when its currency matches the bot's quote asset.
+fills retrieve venue trade records for each filled order (for example Binance
+`myTrades`) and preserve the reported commission asset, including a base asset
+or a third asset such as `BNB`. A fee amount reported without an asset is
+recorded with an empty fee currency and does not change inventory, realized P&L,
+or fees paid; failed trade retrieval fabricates no fee or currency. When the
+venue reports no fee, the configured fee-rate fallback uses the bot's quote
+asset. When neither a reported fee asset nor a canonical bot symbol is available,
+mapping fails closed instead of assuming `USDT`. The MAX adapter returns an
+explicit unsupported trade-lookup error because MAX live remains blocked.
+
+A quote-asset fee reduces quote inventory; a base-asset fee reduces base
+inventory; both affect realized P&L and fees paid as documented in
+[risk.md](risk.md). Third-asset fees are recorded only without changing
+inventory, realized P&L, or fees paid.
 
 ## Testnet
 
@@ -278,6 +286,8 @@ or live suite.
 CCXT values are normalized to plain decimal strings before they enter the
 domain, including very small floats that PHP would otherwise render in
 scientific notation. Before an order is placed, price and quantity are rounded
-to the market's price and amount precision; orders below the exchange minimum
-amount or minimum notional are not sent and record an `order.min_amount` or
-`order.min_notional` risk event.
+to the market's price and amount precision. Orders below the exchange minimum
+amount or minimum notional are not sent: invalid-order skips aggregate into
+`risk.invalid_order`, while a live sell capped by available base inventory below
+the venue minimums is an expected deferral recorded as throttled
+`order.sell_deferred` warning activity instead.

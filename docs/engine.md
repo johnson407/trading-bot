@@ -320,7 +320,11 @@ startup attempt stays pending and runs again on the next reconcile.
 Position-limit and invalid-order blocks are counted per placement attempt.
 `risk.position_limit` records `orders_skipped` and `projected_notional`;
 `risk.invalid_order` records `orders_skipped` and a per-reason breakdown.
-Repeats for the same bot and event type are suppressed for five minutes.
+Expected capped-sell deferrals with a positive quantity below the venue minimum
+amount or notional are excluded from `risk.invalid_order`; they record an
+aggregated warning `order.sell_deferred` activity with `orders_deferred` and a
+per-reason breakdown, throttled for five minutes per bot. Repeats for the same
+bot and event type are suppressed for five minutes.
 
 On `SIGINT` or `SIGTERM` the engine cancels its root context, stops the HTTP
 server, and drains in-flight ticks, both command consumers, the heartbeat,
@@ -514,10 +518,30 @@ admission, grid reconciliation, and portfolio accounting rules.
   ladder cancels every open order from the previous grid and places the full
   desired ladder, including prices shared by both ladders.
 - **Portfolio accounting.** Buys update weighted average entry; sells realize
-  profit or loss against that average; quote-denominated fees reduce quote
-  inventory, realized profit or loss, and increase fees paid. Paper and replay
-  start flat with the allocated quote capital; live starts from the bot's loaded
-  inventory.
+  profit or loss against that average. Quote-denominated fees reduce quote
+  inventory; base-denominated fees reduce base inventory (buys receive
+  `quantity - fee`; sells dispose `quantity + fee`), reduce realized profit or
+  loss at fill-price value on buys and average-entry cost on sells, and increase
+  fees paid at fill-price value; third-asset fees are recorded only. Paper and
+  replay start flat with the allocated quote capital; live starts from the bot's
+  loaded inventory.
+
+Live fills are sourced from venue trade records for each filled order. Each
+trade is persisted once under an order-scoped fill identifier with its reported
+fee and fee asset; a failed or empty trade lookup leaves the fill pending rather
+than fabricating a fallback fee. A live fill's disarm identity comes from its
+joined grid level's plan-level price (falling back to the order price when there
+is no grid level), so venue order-price rounding does not mismatch the plan
+price used by the strategy. Legacy disarm entries written at venue-rounded
+prices are normalized to the active grid's plan prices before pending fills,
+pruning, or strategy evaluation. Live sell placement caps the submitted quantity
+to the lesser of local unreserved base after fees and venue free base minus
+sells placed earlier in the placement batch, floors to the venue amount step,
+and skips below venue minimums; an unreadable balance defers sells for that
+placement pass. A positive capped sell skipped below the venue minimum amount
+or notional is an expected deferral recorded as a throttled warning
+`order.sell_deferred` activity, not a critical `risk.invalid_order` event; a cap
+that rounds to zero stays silent.
 
 The live-enabled gate, credential check, balance check, confirmation string,
 kill switch, and auto-resume rules stay outside the kernel.

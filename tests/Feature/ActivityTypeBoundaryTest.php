@@ -16,8 +16,13 @@ it('rejects engine-reserved activity types from user-facing writes', function (s
     'bot.exit_guard_triggered',
     'bot.auto_resumed',
     'order.filled',
+    'order.sell_deferred',
     'orders.synced',
 ])->throws(InvalidArgumentException::class);
+
+it('registers order.sell_deferred as an engine activity type', function () {
+    expect(ActivityRecorder::ENGINE_TYPES)->toContain('order.sell_deferred');
+});
 
 it('accepts the user-facing activity types', function () {
     $bot = Bot::factory()->create();

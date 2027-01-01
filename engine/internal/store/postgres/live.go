@@ -3,6 +3,8 @@ package postgres
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -129,11 +131,11 @@ func (s *Store) GridLevelID(ctx context.Context, gridID int64, sequence int) (in
 	return id, true, nil
 }
 
-// TouchPendingOrder refreshes the requested timestamp of a retried intent.
-func (s *Store) TouchPendingOrder(ctx context.Context, orderID int64) error {
+// TouchPendingOrder refreshes a retried intent and updates its quantity.
+func (s *Store) TouchPendingOrder(ctx context.Context, orderID int64, quantity decimal.Decimal) error {
 	_, err := s.pool.Exec(ctx,
-		`UPDATE orders SET requested_at = now(), updated_at = now() WHERE id = $1 AND status = 'pending'`,
-		orderID,
+		`UPDATE orders SET quantity = $2::numeric, requested_at = now(), updated_at = now() WHERE id = $1 AND status = 'pending'`,
+		orderID, quantity.String(),
 	)
 
 	return err
@@ -175,19 +177,19 @@ func (s *Store) LoadRiskLimits(ctx context.Context, botID, userID int64) (int, d
 	return maxOpen, parseDecimal(maxNotionalRaw)
 }
 
-// ApplyLiveOrder stores an exchange order snapshot and applies any new fill to
-// inventory. It reports whether the fill was newly applied.
-func (s *Store) ApplyLiveOrder(ctx context.Context, bot *runtime.Bot, orderID int64, previousFilled decimal.Decimal, remote exchange.Order) (bool, error) {
-	return s.applyLiveOrder(ctx, bot, orderID, previousFilled, remote, false)
+// ApplyLiveOrder stores an exchange order snapshot and applies any new venue
+// trade fills to inventory. It reports whether a fill was newly applied.
+func (s *Store) ApplyLiveOrder(ctx context.Context, bot *runtime.Bot, orderID int64, previousFilled decimal.Decimal, remote exchange.Order, trades []exchange.Trade) (bool, error) {
+	return s.applyLiveOrder(ctx, bot, orderID, previousFilled, remote, trades, false)
 }
 
 // ApplyLiveCancel applies a confirmed operator cancel snapshot and records the
 // operator-disarm marker in the same transaction as the order status.
-func (s *Store) ApplyLiveCancel(ctx context.Context, bot *runtime.Bot, orderID int64, previousFilled decimal.Decimal, remote exchange.Order) (bool, error) {
-	return s.applyLiveOrder(ctx, bot, orderID, previousFilled, remote, true)
+func (s *Store) ApplyLiveCancel(ctx context.Context, bot *runtime.Bot, orderID int64, previousFilled decimal.Decimal, remote exchange.Order, trades []exchange.Trade) (bool, error) {
+	return s.applyLiveOrder(ctx, bot, orderID, previousFilled, remote, trades, true)
 }
 
-func (s *Store) applyLiveOrder(ctx context.Context, bot *runtime.Bot, orderID int64, previousFilled decimal.Decimal, remote exchange.Order, operatorCancel bool) (bool, error) {
+func (s *Store) applyLiveOrder(ctx context.Context, bot *runtime.Bot, orderID int64, previousFilled decimal.Decimal, remote exchange.Order, trades []exchange.Trade, operatorCancel bool) (bool, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return false, err
@@ -205,7 +207,50 @@ func (s *Store) applyLiveOrder(ctx context.Context, bot *runtime.Bot, orderID in
 		return false, err
 	}
 
-	change := runtime.BuildLiveOrderChange(bot, orderID, previousFilled, remote)
+	existingIDs := map[string]bool{}
+	rows, err := tx.Query(ctx,
+		`SELECT exchange_fill_id FROM fills WHERE bot_id = $1 AND order_id = $2 AND exchange = $3`,
+		bot.ID, orderID, bot.Exchange,
+	)
+	if err != nil {
+		return false, err
+	}
+	for rows.Next() {
+		var existingID string
+		if err := rows.Scan(&existingID); err != nil {
+			rows.Close()
+			return false, err
+		}
+		existingIDs[existingID] = true
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return false, err
+	}
+	rows.Close()
+
+	prefix := remote.ClientOrderID + "-trade-"
+	unapplied := make([]exchange.Trade, 0, len(trades))
+	for _, trade := range trades {
+		id := runtime.LiveTradeFillID(remote.ClientOrderID, trade.TradeID)
+		if existingIDs[id] {
+			continue
+		}
+		unapplied = append(unapplied, trade)
+	}
+	if len(unapplied) > 0 {
+		for existingID := range existingIDs {
+			if !strings.HasPrefix(existingID, prefix) {
+				return false, fmt.Errorf("%w: order %s", runtime.ErrLegacyFillConflict, remote.ClientOrderID)
+			}
+		}
+	}
+
+	buildPrevious := previousFilled
+	if len(trades) > 0 && len(unapplied) == 0 {
+		buildPrevious = remote.FilledQuantity
+	}
+	change := runtime.BuildLiveOrderChange(bot, orderID, buildPrevious, remote, unapplied)
 	if change.Err != nil {
 		return false, change.Err
 	}
@@ -220,8 +265,7 @@ func (s *Store) applyLiveOrder(ctx context.Context, bot *runtime.Bot, orderID in
 	}
 
 	appliedFill := false
-	if change.Fill != nil {
-		fill := change.Fill
+	for _, fill := range change.Fills {
 		var inserted int64
 		err := tx.QueryRow(ctx,
 			`INSERT INTO fills (bot_id, order_id, exchange, exchange_fill_id, side, price, quantity, fee, fee_currency, filled_at, created_at, updated_at)

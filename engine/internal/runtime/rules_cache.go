@@ -66,6 +66,10 @@ func (c *rulesCacheClient) OpenOrders(ctx context.Context, symbol string) ([]exc
 	return c.client.OpenOrders(ctx, symbol)
 }
 
+func (c *rulesCacheClient) OrderTrades(ctx context.Context, symbol, exchangeOrderID string) ([]exchange.Trade, error) {
+	return c.client.OrderTrades(ctx, symbol, exchangeOrderID)
+}
+
 func (c *rulesCacheClient) Balances(ctx context.Context) ([]exchange.Balance, error) {
 	return c.client.Balances(ctx)
 }

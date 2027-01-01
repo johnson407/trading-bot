@@ -33,35 +33,50 @@ class InventoryLedger
         $realized = Decimal::of($bot->realized_pnl);
 
         $pair = Symbol::parse($bot->symbol);
+        $baseAsset = $pair->base;
         $quoteAsset = $pair->quote;
-        $feeCurrency = $fill->fee_currency ?: $quoteAsset;
-        // Match execution.Apply in the Go engine: only a quote-asset fee
-        // changes quote inventory, realized P&L, and fees paid. A base-asset
-        // or third-asset (for example BNB) fee is recorded on the fill but is
-        // not converted into base or quote value at an invented price.
-        $quoteFee = strcasecmp(trim($feeCurrency), $quoteAsset) === 0 ? $fee : Decimal::zero();
+        $feeCurrency = trim((string) ($fill->fee_currency ?? ''));
+        // Match execution.Portfolio.Apply in the Go engine: quote-asset fees
+        // reduce quote inventory, base-asset fees reduce base inventory and P&L
+        // (at fill-price value on buys and average-entry cost on sells), and a
+        // third-asset or missing fee currency is recorded on the fill only.
+        $baseFee = $feeCurrency !== '' && strcasecmp($feeCurrency, $baseAsset) === 0 ? $fee : Decimal::zero();
+        $quoteFee = $feeCurrency !== '' && strcasecmp($feeCurrency, $quoteAsset) === 0 ? $fee : Decimal::zero();
+        $baseFeeValue = $baseFee->mul($price);
+        $feesPaid = $quoteFee->add($baseFeeValue);
 
         if ($fill->side === OrderSide::Buy) {
             $cost = $price->mul($quantity);
-            $newBase = $base->add($quantity);
+            $received = $quantity->sub($baseFee);
+            if ($received->lessThanOrEqual(Decimal::zero())) {
+                throw NegativeInventoryException::forBuyFee($quantity->toString(), $baseFee->toString(), $bot->id);
+            }
+            $newBase = $base->add($received);
+            if ($newBase->lessThan(Decimal::zero())) {
+                throw NegativeInventoryException::forBuy($newBase->toString(), $bot->id);
+            }
             $newAverage = $newBase->isZero()
                 ? Decimal::zero()
-                : $base->mul($average)->add($cost)->div($newBase);
+                : $base->mul($average)->add($price->mul($received))->div($newBase);
             $newQuote = $quote->sub($cost)->sub($quoteFee);
-            $realized = $realized->sub($quoteFee);
-            $baseDelta = $quantity;
+            $realized = $realized->sub($feesPaid);
+            $baseDelta = $received;
             $quoteDelta = $cost->add($quoteFee)->negate();
         } else {
-            if ($quantity->greaterThan($base)) {
-                throw NegativeInventoryException::forSale($base->toString(), $quantity->toString(), $bot->id);
+            $disposal = $quantity->add($baseFee);
+            if ($disposal->greaterThan($base)) {
+                throw NegativeInventoryException::forSale($base->toString(), $disposal->toString(), $bot->id);
             }
 
             $proceeds = $price->mul($quantity);
-            $newBase = $base->sub($quantity);
+            $newBase = $base->sub($disposal);
             $newAverage = $newBase->isZero() ? Decimal::zero() : $average;
             $newQuote = $quote->add($proceeds)->sub($quoteFee);
-            $realized = $realized->add($price->sub($average)->mul($quantity))->sub($quoteFee);
-            $baseDelta = $quantity->negate();
+            $realized = $realized
+                ->add($price->sub($average)->mul($quantity))
+                ->sub($quoteFee)
+                ->sub($average->mul($baseFee));
+            $baseDelta = $disposal->negate();
             $quoteDelta = $proceeds->sub($quoteFee);
         }
 
@@ -70,7 +85,7 @@ class InventoryLedger
             'quote_inventory' => $newQuote->toString(),
             'average_entry_price' => $newAverage->toString(),
             'realized_pnl' => $realized->toString(),
-            'fees_paid' => Decimal::of($bot->fees_paid)->add($quoteFee)->toString(),
+            'fees_paid' => Decimal::of($bot->fees_paid)->add($feesPaid)->toString(),
         ])->save();
 
         return InventoryLedgerEntry::create([

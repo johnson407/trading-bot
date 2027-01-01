@@ -32,7 +32,7 @@ Each bot SHALL enforce a configured maximum position size and maximum number of 
 
 #### Scenario: Defer an uncovered sell
 
-- **WHEN** a strategy requests a sell larger than the base inventory not reserved by open sells
+- **WHEN** a paper strategy requests a sell larger than the base inventory not reserved by open sells
 - **THEN** the sell is not placed, the decision is reported as `risk.insufficient_inventory`, and no risk event is recorded for the expected deferral
 
 #### Scenario: Serialize concurrent sell reservations
@@ -180,7 +180,7 @@ Creating or starting a live bot SHALL require an explicit confirmation phrase co
 
 ### Requirement: Live fill fees
 
-Live fills SHALL record the fee reported by the exchange, prorated across partial fills without double-counting a cumulative fee. An unreported fee SHALL fall back to the bot's configured fee rate; an explicit zero SHALL remain zero; a negative fee SHALL be credited as a rebate. Only a fee denominated in the quote asset SHALL reduce realized profit and loss or increase fees paid.
+Live fills SHALL record fee and fee asset from the venue trade, applying each trade once. Unreported fees fall back to the bot's fee rate; explicit zero stays zero; negative fees are rebates. A base-asset fee SHALL reduce base inventory (buys receive net base; sells dispose quantity plus fee), reduce realized P&L at fill price on buys and average-entry cost on sells, and increase fees paid at fill price. Quote fees keep existing behavior. Third-asset fees SHALL be recorded only.
 
 #### Scenario: Record an exchange fee
 
@@ -189,7 +189,7 @@ Live fills SHALL record the fee reported by the exchange, prorated across partia
 
 #### Scenario: Fall back to the configured rate
 
-- **WHEN** a live fill is synchronized and the exchange reports no fee while the bot has a fee rate
+- **WHEN** a live fill is synchronized and the venue reports no fee while the bot has a fee rate
 - **THEN** the fee is computed from the filled notional and the bot fee rate
 
 #### Scenario: Keep an explicit zero fee
@@ -205,12 +205,12 @@ Live fills SHALL record the fee reported by the exchange, prorated across partia
 #### Scenario: Fee denominated in the base asset
 
 - **WHEN** the exchange reports a fee in the base asset
-- **THEN** the fill records the fee and its currency, and base quantity, quote inventory, realized profit and loss, and fees paid are unchanged
+- **THEN** the fill records the fee and its currency, base inventory reflects the fee (buys receive net base; sells dispose quantity plus fee), realized profit and loss is reduced at fill-price value on buys and average-entry cost on sells, and fees paid increases at fill-price value
 
 #### Scenario: Fee denominated in a third asset
 
 - **WHEN** the exchange reports a fee in an asset other than the base or quote asset
-- **THEN** the fill records the fee and its currency, and quote inventory, realized profit and loss, and fees paid are unchanged
+- **THEN** the fill records the fee and its currency, and base inventory, quote inventory, realized profit and loss, and fees paid are unchanged
 
 ### Requirement: Risk limit configuration
 
@@ -407,7 +407,7 @@ The engine SHALL NOT place orders on a tick when it cannot read account realized
 
 ### Requirement: Deduplicated invalid-order risk events
 
-Repeated invalid orders for the same bot during one placement attempt SHALL be recorded as at most one `risk.invalid_order` event with `orders_skipped` and a `reasons` breakdown. Repeats inside the cooldown window SHALL NOT create additional events while the bot remains running.
+Invalid-order risk events SHALL exclude expected deferrals, including a live sell capped below venue minimums. Repeated invalid orders for the same bot during one placement attempt SHALL be recorded as at most one `risk.invalid_order` event with `orders_skipped` and a `reasons` breakdown. Repeats inside the cooldown window SHALL NOT create additional events while the bot remains running.
 
 #### Scenario: Aggregate invalid orders in one tick
 
@@ -433,6 +433,11 @@ Repeated invalid orders for the same bot during one placement attempt SHALL be r
 
 - **WHEN** writing the aggregated invalid-order event fails
 - **THEN** the cooldown reservation is released so a later attempt can record the event
+
+#### Scenario: Expected capped-sell deferrals are excluded
+
+- **WHEN** a live sell is skipped only because its capped quantity falls below the venue minimum amount or notional
+- **THEN** the skip is not counted in `risk.invalid_order` and does not create that critical event
 
 ### Requirement: Deduplicated blocked-order risk events
 
@@ -641,3 +646,47 @@ Changing the credential bound to a live bot SHALL be rejected unless the bot is 
 #### Scenario: Restart repeats live checks
 - **WHEN** the user starts the bot after changing its credential
 - **THEN** the confirmation phrase, live gate, and balance check run again for the newly bound credential
+
+### Requirement: Live sell quantity bounds
+
+A live sell SHALL be capped to the lesser of local unreserved base after fees and venue free base minus sells placed earlier in the batch, floored to venue step, and skipped below minimums; unreadable venue balance defers sells without submitting a sell. A capped sell with a positive quantity skipped below venue minimums is an expected deferral recorded as throttled warning activity, not a critical invalid order; a cap that rounds to zero remains a silent deferral.
+
+#### Scenario: Cap an oversized live sell
+
+- **WHEN** a live sell intent exceeds the lesser of local unreserved base after fees and venue free base minus sells placed earlier in the batch
+- **THEN** the submitted quantity is capped down to that bound and floored to the venue amount step instead of submitting the full intent
+
+#### Scenario: Skip a live sell below venue minimums
+
+- **WHEN** a capped live sell quantity is positive but falls below the venue minimum amount or notional
+- **THEN** no sell is submitted, no rejected order is created, and no critical `risk.invalid_order` event is recorded
+
+#### Scenario: Capped sell rounded to zero stays silent
+
+- **WHEN** the available-base cap floors a live sell quantity to zero
+- **THEN** no sell is submitted, no rejected order is created, no `risk.invalid_order` event is recorded, and no `order.sell_deferred` activity entry is recorded
+
+#### Scenario: Throttle capped-sell deferral activity
+
+- **WHEN** positive capped live sells continue to be deferred below venue minimums across ticks inside the deferral cooldown window
+- **THEN** one aggregated warning `order.sell_deferred` activity entry is recorded for the window with the deferred count and reasons, and later deferrals inside the window add no additional entry
+
+#### Scenario: Deferral cooldown expiry records a new entry
+
+- **WHEN** the deferral cooldown window has elapsed and positive capped live sells are still being deferred below venue minimums
+- **THEN** a new aggregated warning `order.sell_deferred` activity entry is recorded
+
+#### Scenario: Failed deferral activity write allows a retry
+
+- **WHEN** writing the aggregated `order.sell_deferred` activity entry fails
+- **THEN** the cooldown reservation is released so a later attempt can record the warning
+
+#### Scenario: Uncapped sell below minimums remains invalid
+
+- **WHEN** a live sell intent whose quantity was not reduced by the inventory cap is already below the venue minimum amount or notional
+- **THEN** the skip remains an invalid order counted toward `risk.invalid_order`
+
+#### Scenario: Unreadable venue balance defers sells
+
+- **WHEN** the live placement pass cannot read the venue free base balance
+- **THEN** no sell is submitted in that pass

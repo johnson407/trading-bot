@@ -46,7 +46,7 @@ it('documents the live-trading runbook in go-live order', function () {
     $orderedHeadings = [
         '## 1. Pre-enablement preflight',
         '## 2. Pre-live testnet drill phase',
-        '## 3. Hard reset and production baseline',
+        '## 3. In-place cleanup and production baseline',
         '## 4. Enable the gate (named decision)',
         '## 5. Default `php artisan live:preflight`',
         '## 6. Canary',
@@ -95,10 +95,10 @@ it('documents the fail-safe, canary limits, and preflight modes', function () {
         ->toContain('canary allocation');
 });
 
-it('documents the testnet drill phase, hard reset, and production bootstrap', function () {
+it('documents the testnet drill phase, in-place cleanup, and production bootstrap', function () {
     $docs = file_get_contents(base_path('docs/live-trading.md'));
     $drill = liveTradingSection($docs, '## 2. Pre-live testnet drill phase');
-    $reset = liveTradingSection($docs, '## 3. Hard reset and production baseline');
+    $cleanup = liveTradingSection($docs, '## 3. In-place cleanup and production baseline');
 
     expect($drill)
         ->toContain('no real-money exchange credentials')
@@ -143,9 +143,21 @@ it('documents the testnet drill phase, hard reset, and production bootstrap', fu
         ->and($modePosition)->not->toBeFalse()
         ->and($ownerPosition)->toBeLessThan($modePosition);
 
-    expect($reset)
+    expect($cleanup)
+        ->toContain('destructive volume reset is **not required**')
+        ->toContain('in-place')
         ->toContain('down -v')
-        ->toContain('rm -f .env .env.bak')
+        ->toContain("Do **not** remove the production stack's volumes")
+        ->toContain('baseline-cleanup-record.md')
+        ->toContain('Production credentials preserved')
+        ->toContain('APP_KEY')
+        ->toContain('Volumes removed')
+        ->toContain('NAS `.env` mode')
+        ->toContain('Deploy poll suspended')
+        ->toContain('Baseline counts')
+        ->toContain('Testnet credentials remaining')
+        ->toContain('Real credentials')
+        ->toContain('all zeroes')
         ->toContain('IMAGE_TAG=sha-<commit>')
         ->toContain('image:')
         ->toContain('up -d --wait')
@@ -159,11 +171,6 @@ it('documents the testnet drill phase, hard reset, and production bootstrap', fu
         ->toContain('APP_ENV=production')
         ->toContain('APP_URL=http://<lan-host>:8000')
         ->toContain('Alert watcher')
-        ->toContain('Volumes removed')
-        ->toContain('APP_KEY` rotated')
-        ->toContain('Empty-state counts')
-        ->toContain('users=0 bots=0 orders=0 credentials=0 inventory=0')
-        ->toContain('Deploy poll suspended')
         ->toContain('production owner account')
         ->toContain('testnet = false')
         ->toContain('canary bot')
@@ -171,8 +178,7 @@ it('documents the testnet drill phase, hard reset, and production bootstrap', fu
         ->toContain('live:preflight --pre-enable')
         ->toContain('Authoritative preflight record')
         ->toContain('Population checked')
-        ->toContain('Running image')
-        ->toContain('printf \'base64:%s\\n\' "$(openssl rand -base64 32)"');
+        ->toContain('Running image');
 });
 
 it('documents the production enablement checks', function () {
@@ -327,7 +333,7 @@ it('links the runbook from the deployment and security docs', function () {
         ->toContain('live:preflight --pre-enable')
         ->toContain('php artisan live:preflight')
         ->toContain('pre-live testnet drill phase')
-        ->toContain('hard reset')
+        ->toContain('in-place cleanup')
         ->toContain('mode `600`')
         ->toContain('IMAGE_TAG=sha-<commit>')
         ->toContain('`IMAGE_TAG` must match `.desired-tag`')

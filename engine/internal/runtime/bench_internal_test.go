@@ -206,6 +206,10 @@ func (c *benchClient) OpenOrders(context.Context, string) ([]exchange.Order, err
 	return nil, nil
 }
 
+func (c *benchClient) OrderTrades(context.Context, string, string) ([]exchange.Trade, error) {
+	return nil, nil
+}
+
 func (c *benchClient) Rules(context.Context, string) (exchange.Rules, error) {
 	return exchange.Rules{}, nil
 }

@@ -165,6 +165,10 @@ func (f *recordingExchange) OpenOrders(context.Context, string) ([]exchange.Orde
 	return result, nil
 }
 
+func (f *recordingExchange) OrderTrades(context.Context, string, string) ([]exchange.Trade, error) {
+	return nil, nil
+}
+
 func (f *recordingExchange) Rules(context.Context, string) (exchange.Rules, error) {
 	return exchange.Rules{
 		Symbol:          "BTC/USDT",

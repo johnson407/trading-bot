@@ -104,6 +104,19 @@ therefore leave fewer take-profit orders than open inventory lots; the strategy
 does not track inventory lots or synthesize replacement sells, and the next
 opposite fill or ladder replacement re-arms levels normally.
 
+Disarm entries use plan-level grid prices as their identity, independent of the
+venue's rounded order price. A filled level is disarmed at its plan price and
+its paired adjacent price is recorded at the same precision, so venue tick
+rounding cannot cause a filled level to be re-emitted or a paired opposite fill
+to miss re-arming. Before a live tick applies pending fills, prunes disarmed
+levels, or evaluates the strategy, the engine normalizes legacy venue-rounded
+disarm keys and pairs to the active grid's plan prices using the cached symbol
+rules. A legacy key that rounds to more than one plan level disarms every
+matching candidate; a paired price that rounds to more than one plan level is
+cleared so neither a paired fill nor pruning can re-arm it. Unmatched or
+malformed entries are left unchanged. Normalization is persisted once and is
+idempotent.
+
 Dynamic-grid accepts an optional `initial_spacing` value. It is used only until
 two recent prices are available, is clamped to `min_spacing` and `max_spacing`
 like every other candidate, and falls back to `min_spacing` when unset.

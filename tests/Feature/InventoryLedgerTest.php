@@ -69,7 +69,7 @@ it('tracks average-cost inventory and exact realized pnl across fills', function
         ->and($bot->inventoryLedgerEntries()->count())->toBe(4);
 });
 
-it('ignores a BNB base-asset fee instead of deducting inventory or inventing quote value', function () {
+it('deducts a base-asset fee from received base inventory and values it at fill price', function () {
     $bot = Bot::factory()->create([
         'symbol' => 'BNB/BTC',
         'base_inventory' => '0',
@@ -83,12 +83,34 @@ it('ignores a BNB base-asset fee instead of deducting inventory or inventing quo
     $entry = $ledger->apply($bot, ledgerFill($bot, OrderSide::Buy, '0.5', '2', '0.01', 'BNB'));
     $bot->refresh();
 
-    expect(Decimal::of($bot->base_inventory)->toString())->toBe('2')
+    expect(Decimal::of($bot->base_inventory)->toString())->toBe('1.99')
         ->and(Decimal::of($bot->quote_inventory)->toString())->toBe('0')
-        ->and(Decimal::of($bot->realized_pnl)->toString())->toBe('0')
-        ->and(Decimal::of($bot->fees_paid)->toString())->toBe('0')
-        ->and(Decimal::of($entry->base_delta)->toString())->toBe('2')
+        ->and(Decimal::of($bot->average_entry_price)->toString())->toBe('0.5')
+        ->and(Decimal::of($bot->realized_pnl)->toString())->toBe('-0.005')
+        ->and(Decimal::of($bot->fees_paid)->toString())->toBe('0.005')
+        ->and(Decimal::of($entry->base_delta)->toString())->toBe('1.99')
         ->and(Decimal::of($entry->quote_delta)->toString())->toBe('-1');
+});
+
+it('deducts a base-asset fee on sell using average-entry cost for realized pnl', function () {
+    $bot = Bot::factory()->create([
+        'symbol' => 'BNB/BTC',
+        'base_inventory' => '2.01',
+        'quote_inventory' => '0',
+        'average_entry_price' => '0.5',
+        'realized_pnl' => '0',
+        'fees_paid' => '0',
+    ]);
+    $ledger = app(InventoryLedger::class);
+
+    $entry = $ledger->apply($bot, ledgerFill($bot, OrderSide::Sell, '1', '2', '0.01', 'BNB'));
+    $bot->refresh();
+
+    expect(Decimal::of($bot->base_inventory)->toString())->toBe('0')
+        ->and(Decimal::of($bot->quote_inventory)->toString())->toBe('2')
+        ->and(Decimal::of($bot->realized_pnl)->toString())->toBe('0.995')
+        ->and(Decimal::of($bot->fees_paid)->toString())->toBe('0.01')
+        ->and(Decimal::of($entry->base_delta)->toString())->toBe('-2.01');
 });
 
 it('does not charge a third-asset fee to quote pnl', function () {
