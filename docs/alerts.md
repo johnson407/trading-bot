@@ -137,9 +137,13 @@ owner through the queued `SendAlertEmail` job; warnings stay in-app only.
 
 **`MAIL_MAILER=log` does not deliver email.** It writes the message to the
 application log, which is the default in many local environments. That is
-acceptable when an external log watcher tails the application log for critical
-`AlertMail` output and notifies the operator. Configure a real mailer if you want
-email delivery instead; the in-app inbox works regardless.
+acceptable when the managed alert watcher (`/share/Docker/trading-bot/alert-watch.sh`,
+scheduled once per minute from cron) reads the application log from a durable
+offset and appends critical `AlertMail` output to
+`/share/Docker/trading-bot-alerts.log`. The watcher does not actively notify
+anyone itself; operators monitor that log and can run the manual health check
+`sudo ./alert-watch.sh --check`. Configure a real mailer if you want email
+delivery instead; the in-app inbox works regardless.
 
 Alert messages and context are sanitized before storage. Credential-like keys
 (`api_key`, `api_secret`, `password`, `token`, and similar) are removed from

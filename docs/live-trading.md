@@ -305,9 +305,11 @@ service.
 - [ ] `live:preflight --pre-enable` is not used to prove the open drill gate; the
       scheduler heartbeat check is verified with the runbook's preflight and
       `alerts:check-engine-heartbeat`.
-- [ ] An external log watcher is running and alerts the operator on critical
-      `AlertMail` output in the application log. Email delivery is not required;
-      the watched log is the alert channel.
+- [ ] The managed alert watcher `/share/Docker/trading-bot/alert-watch.sh` is
+      scheduled once per minute from `/etc/config/crontab` with the active spool
+      synced, `sudo ./alert-watch.sh --check` exits zero, and critical
+      `AlertMail` output is appended to `/share/Docker/trading-bot-alerts.log`.
+      Email delivery is not required; the watched log is the alert channel.
 - [ ] The evidence bundle is outside the Compose project and volume path and has
       room for logs and exports (`df -h`).
 - [ ] `free -m` and `docker stats --no-stream` leave at least 1 GB free. Do not
@@ -573,8 +575,9 @@ production baseline in place:
    `APP_KEY`. Rotate `APP_KEY` only when intentionally resetting the account
    database, never as a routine cleanup step. Keep the NAS `.env` at mode `600`,
    owned by the SSH operator `johnson-admin`; the QTS `admin` poll must also be
-   able to read it (root or an ACL). `MAIL_MAILER=log` is acceptable when an
-   external log watcher is the alert channel.
+   able to read it (root or an ACL). `MAIL_MAILER=log` is acceptable when the
+   managed alert watcher (`/share/Docker/trading-bot/alert-watch.sh` with
+   `sudo ./alert-watch.sh --check`) is the alert channel.
 
    ```sh
    sudo chown johnson-admin .env
@@ -656,7 +659,7 @@ separate preflight record below.
 | `APP_ENV` | `production` |
 | `APP_URL` | Actual production URL; HTTPS for public access, private-LAN HTTP allowed |
 | `IMAGE_TAG` / running image | `sha-<commit>` and the running image ID |
-| Alert watcher | External log watcher running; email delivery not required |
+| Alert watcher | `alert-watch.sh` scheduled once per minute, `--check` passing, durable offset state present; email delivery not required |
 | Notes | Any deviation |
 
 ### Production bootstrap
